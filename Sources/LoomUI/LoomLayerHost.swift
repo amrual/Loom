@@ -57,9 +57,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         setScale(pipeline.scale)
         layer.addSublayer(content)
         renderer.onInlineMedia = { [weak self] in self?.syncPlayback() }
-        renderer.onMediaPlaybackEvent = { [weak self] element, event in
-            if let self, let action = element.style.onChange { self.runtime.perform(action: action, on: element, arguments: [event]) }
-        }
         runtime.delegate = self
         renderer.loadShaders(of: document) { [weak self] in self?.rebuild() }
         if startsSources { runtime.activateSources() }
@@ -203,11 +200,11 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 }
 
-private extension LoomMacDisplay {
-    func bindPageLayers() -> () -> Void {
+extension LoomMacDisplay {
+    func bindPageLayers(passthrough: Bool = false) -> () -> Void {
         bindCaptureMasks()
         detachInline = { ($0 as? LoomInlineEmoji)?.removeAll() }
-        return bindShaders()
+        return bindShaders(passthrough: passthrough)
     }
 }
 
@@ -236,7 +233,7 @@ final class LoomRustLayerPage {
     private var cleanup: Timer? { didSet { oldValue?.invalidate() } }
     private var frames: LoomFrameLink?, deadline = Double.infinity
     private let root = LoomPlaneLayer.make(), display: LoomMacDisplay, finishShaders: () -> Void
-    private var resources = 0, session: LoomRustSession?, parts: [UInt64: (LoomLayer, Element?)] = [:]
+    private var resources = 0, session: LoomRustSession?, parts: [UInt64: LoomLayer] = [:]
     private var bytes = [UInt8](repeating: 0, count: 4096)
 
     init(_ host: LoomLayerHost) {
@@ -252,7 +249,7 @@ final class LoomRustLayerPage {
     func present(_ size: CGSize, layout: Bool) -> Bool {
         let runtime = host.runtime, text = host.textSystem, scale = text.scale
         func fail(_ detail: String) -> Bool { runtime.document.refused("draw.layer", "present", detail); reset(); return false }
-        let flags = 16 | (text.theme.isDark ? 1 : 0) | (host.layoutEngine.rightToLeft ? 2 : 0)
+        let flags = 16 | 1024 | (text.theme.isDark ? 1 : 0) | (host.layoutEngine.rightToLeft ? 2 : 0)
         let values: [Value] = [.double(size.width), .double(size.height), .double(Date().timeIntervalSince1970), .int(1), .double(scale), .int(flags), .null, .int(resources)]
         guard let current = runtime.pageSession, let page = current.handle else { return fail("open") }
         guard current.render(values, [], theme: session === current ? nil : (LoomRustSession.colors(text.theme, layer: true), .null)) else { return fail("advance") }
@@ -275,8 +272,8 @@ final class LoomRustLayerPage {
         cleanup = (motion?.flags ?? 0) & 128 != 0 ? cleanupTimer(deadline, draw) : nil
         if !deadline.isFinite || cleanup != nil { frames = nil }
         else if frames == nil { frames = LoomScreenFrames.shared.link { _ in draw() } }
-        for (id, part) in parts where part.0.superlayer == nil {
-            if part.1 == nil { part.0.endShading() } else { host.pipeline.renderer.unhost(part.0) }
+        for (id, part) in parts where part.superlayer == nil {
+            if id & 255 == UInt64(LoomMacResource.media.rawValue) { host.pipeline.renderer.unhost(part) } else { part.endShading() }
             parts[id] = nil
         }
         if layout {
@@ -300,18 +297,24 @@ final class LoomRustLayerPage {
         let result = loom_page_element_into(page.id, instance, &bytes, bytes.count)
         guard result.state == 0, let raw = result.id == 0 ? bytes : (try? result.bytes()) else { return nil }
         var reader = LoomRustReader(raw, count: result.length), style = Style()
-        let pipeline = host.pipeline, key = id << 8 | UInt64(kind.rawValue), old = parts[key]?.0
+        let pipeline = host.pipeline, key = id << 8 | UInt64(kind.rawValue), old = parts[key]
         if kind == .shader, raw.first == 255, let layer = pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
-            parts[key] = (layer, nil); return layer
+            parts[key] = layer; return layer
         }
-        let isParticles = kind == .control && raw.first == NodeKind.particles.rawValue
-        let tail = isParticles ? reader.splitTail() : nil
-        if kind == .media || isParticles, let element = reader.hostedLeaf(size: frame.size) {
+        if kind == .control {
             let layer = old ?? LoomLayer()
-            layer.owner = element; layer.bounds.size = frame.size
-            if kind == .media { pipeline.renderer.hostMedia(element, layer); (layer.hosted as? LoomHostedPlaybackLayer)?.tell({ [weak host] in host?.runtime }, as: id) }
-            else { pipeline.renderer.applyEmitter(layer, element, LoomHostedEmitter.read(tail)?.emitter) }
-            parts[key] = (layer, element); return layer
+            layer.bounds.size = frame.size
+            guard pipeline.renderer.applyEmitter(layer, &reader) else { return nil }
+            parts[key] = layer
+            return layer
+        }
+        if kind == .media, let slot = reader.mediaSlot(frame.size) {
+            let layer = old ?? LoomLayer()
+            layer.bounds.size = frame.size
+            pipeline.renderer.hostMedia(slot, layer)
+            (layer.hosted as? LoomHostedPlaybackLayer)?.tell({ [weak host] in host?.runtime }, as: id)
+            parts[key] = layer
+            return layer
         }
         if kind == .text || kind == .picture, let leaf = reader.readLeaf(into: &style),
            let paint = pipeline.renderer.leaf(pipeline.textSystem, kind, style, leaf.font, leaf.foreground, frame.size, textFlags) { return paint }

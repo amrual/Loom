@@ -39,7 +39,7 @@ final class RowMotionStageTests: OpenStageTestCase {
         }.frame(width: 60, height: 160).background("#ffffff")
         """), context: context, frame: window.root.bounds, trust: .app)
         view.hostedLayers = { [unowned self] element in
-            guard element.style.image == "sticker" else { return nil }
+            guard element.image == "sticker" else { return nil }
             let layer = SimpleLayer()
             if documents {
                 let host = LoomLayerHost(document: page, context: context, size: CGSize(width: 20, height: 20))

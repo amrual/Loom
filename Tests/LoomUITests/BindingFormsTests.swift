@@ -22,7 +22,7 @@ final class BindingFormsTests: XCTestCase {
         context.makeNativeControl = { element, changed in
             let control = Switch()
             control.changed = changed
-            made[element.style.id] = control
+            made[element.id] = control
             return control
         }
         let view = openPage(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))

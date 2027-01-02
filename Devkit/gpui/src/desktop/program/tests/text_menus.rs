@@ -15,7 +15,7 @@ fn play(source: &str, size: [f32; 2], steps: &Steps<'_>) -> Vec<String> {
     heard
 }
 
-fn selected(page: &Page) -> Option<String> {
+pub(super) fn selected(page: &Page) -> Option<String> {
     loom_bridge::selected_text(page.0.id)
 }
 
@@ -54,15 +54,15 @@ fn button(page: &Page, button: MouseButton, [x, y]: [f32; 2], clicks: usize) {
     page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }));
 }
 
-fn left(page: &Page, at: [f32; 2], clicks: usize) {
+pub(super) fn left(page: &Page, at: [f32; 2], clicks: usize) {
     button(page, MouseButton::Left, at, clicks);
 }
 
-fn right(page: &Page, at: [f32; 2]) {
+pub(super) fn right(page: &Page, at: [f32; 2]) {
     button(page, MouseButton::Right, at, 1);
 }
 
-fn drag(page: &Page, from: [f32; 2], to: &[[f32; 2]], clicks: usize, modifiers: Modifiers) {
+pub(super) fn drag(page: &Page, from: [f32; 2], to: &[[f32; 2]], clicks: usize, modifiers: Modifiers) {
     let pressed = MouseButton::Left;
     let position = at(from[0], from[1]);
     page.input(PlatformInput::MouseDown(MouseDownEvent { button: pressed, position, modifiers, click_count: clicks, first_mouse: false }));
@@ -105,6 +105,8 @@ fn secret_text_is_never_offered_or_copied() {
         r#"TextField("Password", text: $shown).secure().frame(width: 300, height: 40)"#,
         r#"TextField("Password").secretField("password").frame(width: 300, height: 40)"#,
         r#"KeyEntry(text: shown, selection: [0, 5]).frame(width: 300, height: 40).onChange { emit("edit", newValue) }"#,
+        r#"CodeField(count: 6, code: $shown).frame(width: 300, height: 40)"#,
+        r#"TextField("Code", text: $shown).contentType("oneTimeCode").frame(width: 300, height: 40)"#,
         r#"Text(shown).secretText("phrase").frame(width: 300, height: 40).onLink { }"#,
         r#"Text(shown).selectable().frame(width: 300, height: 40).preventsCapture()"#,
         r#"VStack { TextField("Name", text: $shown).frame(width: 300, height: 40) }.preventsCapture()"#,
@@ -119,7 +121,7 @@ fn secret_text_is_never_offered_or_copied() {
             &|page| left(page, RIGHT, 1),
             &|page| keys(page, &["shift-home", "ctrl-a", "ctrl-c"]),
             &|_| {
-                let copies_its_own = body.starts_with("KeyEntry") || body.starts_with("VStack");
+                let copies_its_own = body.starts_with("KeyEntry") || body.starts_with("VStack") || body.contains("oneTimeCode");
                 let leaked: Vec<_> = asked().into_iter().filter(|asked| asked.starts_with("offer") || !copies_its_own).collect();
                 assert_eq!(leaked, NOTHING, "{body}");
             },
@@ -406,6 +408,42 @@ fn a_text_that_handles_links_copies_the_word_or_all_of_it() {
 }
 
 #[test]
+fn a_double_click_selects_the_whole_link_and_a_drag_goes_on_from_it() {
+    let source = r#"Text("See [our **full** terms](https://example.com/terms) or [telegram.org/blog](https://telegram.org/blog) now").markdown().selectable().frame(width: 400, height: 100).onLink { emit("link") }"#;
+    let size = [400., 100.];
+    let address = found(source, size, 50., "telegram.org/blog");
+    let terms = spot(source, size, 50., "our full terms");
+    let words = [("See", spot(source, size, 50., "See")), ("now", spot(source, size, 50., "now"))];
+    let [telegram, blog] = [[address[0] + 4., 50.], [address[1] - 4., 50.]];
+    let now = words[1].1;
+    let heard = play(source, size, &[
+        &|page| left(page, terms, 2),
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("our full terms"));
+            left(page, telegram, 2);
+        },
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("telegram.org/blog"));
+            left(page, blog, 2);
+        },
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("telegram.org/blog"));
+            left(page, words[0].1, 2);
+        },
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("See"));
+            left(page, now, 2);
+        },
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("now"));
+            drag(page, blog, &[now], 2, Modifiers::default());
+        },
+        &|page| assert_eq!(selected(page).as_deref(), Some("blog now")),
+    ]);
+    assert_eq!(heard, NOTHING);
+}
+
+#[test]
 fn the_own_menu_of_a_text_comes_before_the_copy_menu() {
     let own = r#"Text("Hello world").selectable().frame(width: 300, height: 40).id("text").onMenu { emit("own") }"#;
     let world = spot(r#"Text("Hello world").selectable().frame(width: 300, height: 40)"#, [300., 40.], 20., "world");
@@ -415,6 +453,10 @@ fn the_own_menu_of_a_text_comes_before_the_copy_menu() {
         &|page| assert_eq!(rows(page), NOTHING),
     ]);
     assert_eq!(heard, ["own"]);
+    play(r#"Text("Hello world").frame(width: 300, height: 40).id("text")"#, [300., 40.], &[
+        &|page| right(page, middle(page, "text")),
+        &|page| assert_eq!(rows(page), NOTHING),
+    ]);
     let row = r#"
         ZStack { Text("Hello world").selectable().frame(width: 300, height: 40).id("text") }.frame(width: 300, height: 40).onMenu { emit("row") }
     "#;
@@ -547,7 +589,7 @@ fn copy_from_the_edit_menu_takes_the_selected_word_that_an_input_method_marks_me
         &|page| left(page, [150., 100.], 1),
         &|page| keys(page, &["home", "shift-right", "shift-right", "shift-right"]),
         &|page| right(page, [25., 100.]),
-        &|page| page.compose("one", None),
+        &|page| page.type_text(field::Edit { kind: 1, range: Some(0..3), text: "one", selected: None, physical: 0, session: field::published().unwrap().0 }),
         &|page| {
             asked();
             pick(page, "Copy");
@@ -596,6 +638,15 @@ fn a_keyboard_selection_in_a_field_is_offered() {
             keys(page, &["right", "shift-left"]);
         },
         &|_| assert_eq!(asked(), ["offer a"]),
+    ]);
+    play(&fielded(r#"TextField("Name", text: $shown).frame(width: 300, height: 40)"#), [300., 120.], &[
+        &|page| left(page, LEFT, 2),
+        &|page| page.commit("😎"),
+        &|page| {
+            assert_eq!(asked(), ["offer alpha"]);
+            keys(page, &["shift-left"]);
+        },
+        &|_| assert_eq!(asked(), ["offer 😎"]),
     ]);
 }
 
@@ -649,6 +700,23 @@ fn a_mouse_selection_in_text_is_offered() {
 }
 
 #[test]
+fn a_new_selection_of_a_page_takes_the_typing_from_a_view_of_the_app() {
+    let [end, _] = spot(WORDS, [300., 120.], 20., "world");
+    play(WORDS, [300., 120.], &[
+        &|page| page.0.host.types.set(true),
+        &|page| left(page, LEFT, 1),
+        &|_| assert_eq!(asked(), NOTHING),
+        &|page| drag(page, [1., 20.], &[[end, 20.]], 1, Modifiers::default()),
+        &|_| assert!(asked().contains(&"yield".to_owned())),
+        &|page| mouse_at(page, end, 20., false),
+        &|_| assert_eq!(asked(), NOTHING),
+        &|page| page.0.host.types.set(false),
+        &|page| left(page, LEFT, 2),
+        &|_| assert_eq!(asked(), ["offer Hello"]),
+    ]);
+}
+
+#[test]
 fn dragging_back_to_the_press_offers_only_what_is_still_selected() {
     let (from, near) = ([3., 20.], [4.5, 20.]);
     play(WORDS, [300., 120.], &[
@@ -659,6 +727,41 @@ fn dragging_back_to_the_press_offers_only_what_is_still_selected() {
         },
         &|_| assert_eq!(asked(), ["offer Hello"]),
     ]);
+    let moved = |page: &Page, [x, y]: [f32; 2]| mouse_at(page, x, y, true);
+    let mut past = 0.;
+    film(WORDS, [300., 120.], |index, page| {
+        let x = index as f32 / 4.;
+        if index > 0 && past == 0. && selected(page).as_deref() == Some("H") {
+            past = x - 0.25;
+        }
+        drag(page, [0.5, 20.], &[RIGHT, [x, 20.]], 1, Modifiers::default());
+        past == 0. && x < 30.
+    });
+    let (from, near) = ([past - 0.75, 20.], [past + 0.75, 20.]);
+    for (clicks, small, back) in [(1, None, "H"), (2, Some("Hello"), "Hello")] {
+        play(WORDS, [300., 120.], &[
+            &|page| {
+                let (button, position, modifiers) = (MouseButton::Left, at(from[0], from[1]), Modifiers::default());
+                page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: clicks, first_mouse: false }));
+                moved(page, near);
+            },
+            &|page| {
+                assert_eq!(selected(page).as_deref(), small, "{clicks}");
+                moved(page, RIGHT);
+            },
+            &|page| {
+                assert_eq!(selected(page).as_deref(), Some("Hello brave world"), "{clicks}");
+                moved(page, near);
+            },
+            &|page| {
+                assert_eq!(selected(page).as_deref(), Some(back), "{clicks}");
+                moved(page, from);
+                let (button, position, modifiers) = (MouseButton::Left, at(from[0], from[1]), Modifiers::default());
+                page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }));
+            },
+            &|page| assert_eq!(selected(page).as_deref(), small, "{clicks}"),
+        ]);
+    }
 }
 
 #[test]
@@ -762,5 +865,27 @@ fn selected_page_text_takes_the_selection_colour_of_the_theme_and_grey_in_a_wind
         let is_wanted = |pixel: &&image::Rgba<u8>| pixel.0.iter().zip(wanted).all(|(&part, wanted)| part.abs_diff(wanted) <= 3);
         let filled = picture.pixels().filter(is_wanted).count();
         assert!(filled > 300, "{filled} pixels of {wanted:?}, left: {is_left}, dark: {is_dark}, themed: {is_themed}");
+    }
+}
+
+#[test]
+fn a_right_click_on_the_header_of_a_linked_code_block_selects_nothing() {
+    let source = r#"VStack { Text(spans: [["text": "site", "link": "copy", "quote": ["id": "c", "code": true, "header": "Swift", "link": "copy"]]]).font(size: 13).selectable().fillWidth() }.onLink { emit("open", url) }"#;
+    let (header, body) = ([20., 90.], [20., 112.]);
+    play(source, [200., 200.], &[
+        &|page| right(page, header),
+        &|page| {
+            assert_eq!(rows(page), ["Copy Link"]);
+            assert_eq!(selected(page), None);
+            keys(page, &["escape"]);
+        },
+        &|page| right(page, body),
+        &|page| assert_eq!(selected(page).as_deref(), Some("site")),
+    ]);
+    for plain in [source.replace(r#", "link": "copy"]]"#, "]]"), source.replace(r#""link": "copy", "quote""#, r#""quote""#).replace(r#", "link": "copy"]]"#, "]]")] {
+        play(&plain, [200., 200.], &[
+            &|page| right(page, header),
+            &|page| assert_eq!(selected(page), None, "{plain}"),
+        ]);
     }
 }

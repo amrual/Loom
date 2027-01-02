@@ -3,8 +3,6 @@ import LoomCore
 import LoomGeometry
 
 #if LOOM_PORTABLE
-public protocol LoomPagePressPlugin: LoomViewPlugin {}
-
 public protocol LoomViewPlugin: AnyObject {
     func didRender(_ view: LoomView)
     func transform(for element: Element) -> LoomPluginTransform?

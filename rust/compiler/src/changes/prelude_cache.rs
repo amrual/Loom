@@ -14,6 +14,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+pub mod documents;
+pub mod plan;
+
 const PREFIX_BYTES: usize = 4;
 const MAX_FILE_BYTES: usize = 16 << 20;
 const MAX_HEADER_BYTES: usize = 256 << 10;
@@ -28,7 +31,7 @@ const BUNDLED_PREFIX: &str = "bundled ";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Compiled {
-    Memory,
+    Memory(Arc<Vec<u8>>),
     File,
     Served,
     Failure(String),
@@ -45,7 +48,7 @@ impl Entry {
     pub fn from_value(value: &Value) -> Option<Self> {
         let fields: Vec<&str> = value.as_list()?.iter().map(Value::as_str).collect::<Option<_>>()?;
         let (served_key, key, compiled) = match fields[..] {
-            ["memory", served_key, key] => (served_key, key, Compiled::Memory),
+            ["memory", served_key, key] => (served_key, key, Compiled::Memory(Arc::default())),
             ["file", served_key, key] => (served_key, key, Compiled::File),
             ["served", served_key, key] => (served_key, key, Compiled::Served),
             ["failure", served_key, key, reason] => (served_key, key, Compiled::Failure(reason.into())),
@@ -56,7 +59,7 @@ impl Entry {
 
     pub fn value(&self) -> Value {
         let (kind, reason) = match &self.compiled {
-            Compiled::Memory => ("memory", None),
+            Compiled::Memory(_) => ("memory", None),
             Compiled::File => ("file", None),
             Compiled::Served => ("served", None),
             Compiled::Failure(reason) => ("failure", Some(reason.as_str())),
@@ -64,9 +67,13 @@ impl Entry {
         Value::list([kind, &self.served_key, &self.key].into_iter().chain(reason).map(Value::string).collect())
     }
 
+    pub fn has_document(&self) -> bool {
+        matches!(self.compiled, Compiled::File | Compiled::Memory(_))
+    }
+
     fn is_listed(&self) -> bool {
         match self.compiled {
-            Compiled::Memory => false,
+            Compiled::Memory(_) => false,
             Compiled::Served => true,
             Compiled::File | Compiled::Failure(_) => !self.key.is_empty(),
         }
@@ -307,7 +314,7 @@ impl PreludeCache {
             ("modules", Value::Record(object(modules))),
         ];
         let body = match &copy.entry.compiled {
-            Compiled::Memory => {
+            Compiled::Memory(_) => {
                 fields.push(("bytes", Value::Int(document.len() as i64)));
                 fields.push(("body", Value::string(&sha256_hex(document))));
                 document

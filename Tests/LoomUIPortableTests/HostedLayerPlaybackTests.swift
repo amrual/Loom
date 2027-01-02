@@ -17,7 +17,7 @@ final class HostedLayerPlaybackTests: XCTestCase {
         var endsOnPause = false
         var isPlayable: Bool { changes.last == true }
 
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
         func setPlayable(_ playable: Bool) {
             changes.append(playable)
             if !playable, endsOnPause { onPlaybackEvent?(.string("end")) }
@@ -69,7 +69,7 @@ final class HostedLayerPlaybackTests: XCTestCase {
                 Rect().frame(width: 100, height: 200)
             }
         }.fillHeight().id("feed")
-        """) { $0.style.image == "preview" ? preview : missing }
+        """) { $0.image == "preview" ? preview : missing }
         window.root.addSubview(view)
         XCTAssertFalse(preview.isPlayable)
         XCTAssertFalse(missing.isPlayable)
@@ -218,7 +218,7 @@ final class HostedLayerPlaybackTests: XCTestCase {
 
     func testContentLookupFollowsTheLayerWhenAnotherViewTakesIt() throws {
         let shared = Player()
-        let grid = try tileGrid { $0.style.image == "tile42" ? shared : Player() }
+        let grid = try tileGrid { $0.image == "tile42" ? shared : Player() }
         let tiles = grid.elements { $0.kind == .media }
         XCTAssertEqual(tiles.count, 64)
         let tile = try XCTUnwrap(tiles.first { $0.style.image == "tile42" })
@@ -237,26 +237,26 @@ final class HostedLayerPlaybackTests: XCTestCase {
         let grid = try tileGrid { _ in Player() }
         let tiles = grid.elements { $0.kind == .media }
         let first = try XCTUnwrap(tiles.first), last = try XCTUnwrap(tiles.last)
-        grid.hostedLayerFilter = { $0.style.image != first.style.image }
+        grid.hostedLayerFilter = { $0.image != first.style.image }
         XCTAssertTrue(tiles.dropFirst().reversed().allSatisfy(grid.hostsContent))
         XCTAssertFalse(grid.hostsContent(of: first))
-        grid.hostedLayerFilter = { $0.style.image != last.style.image }
+        grid.hostedLayerFilter = { $0.image != last.style.image }
         XCTAssertFalse(grid.hostsContent(of: last))
         XCTAssertTrue(tiles.dropLast().reversed().allSatisfy(grid.hostsContent))
         XCTAssertTrue(grid.hostsContent(of: first))
         let nearEnd = try XCTUnwrap(tiles.dropLast(2).last)
         XCTAssertTrue(grid.hostsContent(of: nearEnd))
         let kept = Set(tiles.prefix(20).map(\.style.image))
-        grid.hostedLayerFilter = { kept.contains($0.style.image) }
+        grid.hostedLayerFilter = { kept.contains($0.image) }
         XCTAssertFalse(grid.hostsContent(of: nearEnd))
         XCTAssertTrue(tiles.prefix(20).allSatisfy(grid.hostsContent))
         let small = Set(tiles.prefix(8).map(\.style.image))
-        grid.hostedLayerFilter = { small.contains($0.style.image) }
+        grid.hostedLayerFilter = { small.contains($0.image) }
         XCTAssertTrue(tiles.prefix(8).allSatisfy(grid.hostsContent))
         XCTAssertFalse(tiles.dropFirst(8).contains(where: grid.hostsContent))
         grid.hostedLayerFilter = nil
         XCTAssertTrue(tiles.reversed().allSatisfy(grid.hostsContent))
-        grid.hostedLayerFilter = { kept.contains($0.style.image) }
+        grid.hostedLayerFilter = { kept.contains($0.image) }
         grid.media = { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) }
         XCTAssertTrue(grid.hostsContent(of: last))
         grid.media = nil

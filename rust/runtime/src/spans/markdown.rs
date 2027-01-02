@@ -103,40 +103,29 @@ pub(crate) fn compose(
     compose_with(c, a, input, mode, ink, link_weight, &mut Native)
 }
 
-fn utf8_run_ranges(source: &str, runs: &[SpanRun]) -> Result<Option<Vec<(usize, usize)>>> {
-    let mut ranges = Vec::with_capacity(runs.len());
-    let mut chars = source.char_indices().peekable();
-    let mut utf16 = 0u32;
-    let mut byte = 0usize;
-    for run in runs {
-        if run.location < utf16 {
+pub fn utf8_run_ranges<'a>(
+    source: &'a str,
+    runs: &'a [SpanRun],
+) -> impl Iterator<Item = Result<Option<(usize, usize)>>> + 'a {
+    let mut chars = source.chars();
+    let mut unit = 0u32;
+    let mut advance = move |target| {
+        while unit < target {
+            unit += chars.next().ok_or(Error::InvalidReference)?.len_utf16() as u32;
+        }
+        if unit != target {
+            return Err(Error::InvalidReference);
+        }
+        Ok(source.len() - chars.as_str().len())
+    };
+    let mut previous = 0;
+    runs.iter().map(move |run| {
+        if run.location < previous {
             return Ok(None);
         }
-        while utf16 < run.location {
-            let Some((_, ch)) = chars.next() else {
-                return Err(Error::InvalidReference);
-            };
-            utf16 += ch.len_utf16() as u32;
-            byte += ch.len_utf8();
-        }
-        if utf16 != run.location {
-            return Err(Error::InvalidReference);
-        }
-        let start = byte;
-        let end_target = run.location.checked_add(run.length).ok_or(Error::InvalidReference)?;
-        while utf16 < end_target {
-            let Some((_, ch)) = chars.next() else {
-                return Err(Error::InvalidReference);
-            };
-            utf16 += ch.len_utf16() as u32;
-            byte += ch.len_utf8();
-        }
-        if utf16 != end_target {
-            return Err(Error::InvalidReference);
-        }
-        ranges.push((start, byte));
-    }
-    Ok(Some(ranges))
+        previous = run.location.checked_add(run.length).ok_or(Error::InvalidReference)?;
+        Ok(Some((advance(run.location)?, advance(previous)?)))
+    })
 }
 
 enum RunText {
@@ -189,7 +178,7 @@ pub(crate) fn compose_with(
         marked.push(String(p.text));
         positions.push(0);
         texts.push(RunText::Interned(p.text));
-    } else if let Some(ranges) = utf8_run_ranges(source, &bases)? {
+    } else if let Some(ranges) = utf8_run_ranges(source, &bases).collect::<Result<Option<Vec<_>>>>()? {
         let mut to_intern = Vec::new();
         for (index, &(start, end)) in ranges.iter().enumerate() {
             let slice = &source[start..end];

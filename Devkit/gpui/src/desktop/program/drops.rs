@@ -1,4 +1,4 @@
-use super::{super::{drops, held_keys}, Input, Page, Point, input::{Reader, point}, running, waiting::Typed};
+use super::{super::{drops, held_keys}, Asks, Input, Page, Point, guest::DRAG, input::{Reader, point}, running, waiting::Typed};
 
 const FILES: i64 = 1;
 const IMAGE: i64 = 2;
@@ -6,6 +6,7 @@ const TEXT: i64 = 4;
 
 const MOVED: u32 = 0;
 const LANDED: u32 = 1;
+const LEFT: u32 = 2;
 
 #[derive(Default)]
 pub(super) struct Dropped {
@@ -21,6 +22,7 @@ impl Page {
         let held = self.0.hands.dropped.borrow();
         let dropped = taken.as_ref().unwrap_or(&held);
         match kind {
+            _ if self.offers_app(kind, at, dropped) => self.drag_leave(dropped, &mut told),
             MOVED => _ = self.drag_over(at, dropped, &mut told),
             LANDED => _ = self.drag_land(at, dropped, &mut told),
             _ => self.drag_leave(dropped, &mut told),
@@ -29,13 +31,33 @@ impl Page {
         told.iter().for_each(Self::changed);
     }
 
+    fn offers_app(&self, kind: u32, at: [f64; 2], Dropped { kinds, paths, text }: &Dropped) -> bool {
+        let text = (kind != LEFT && *kinds == TEXT && paths.is_empty()).then_some(text.as_bytes());
+        let phase = if text.is_some() { kind } else { LEFT };
+        let told = [&[phase as u8][..], &at.map(f64::to_le_bytes).concat(), text.unwrap_or_default()].concat();
+        self.ask_app(DRAG, &told)
+    }
+
+    fn shields(&self, [x, y]: [f64; 2], kinds: i64) -> bool {
+        let [width, height] = self.0.view.get().size;
+        let area = [0., 0., width, height].map(Input::Double);
+        let Some(answer) = self.ask(&[&[Input::Text("dropShield")][..], &area].concat()) else { return false };
+        let mut answer = Reader(&answer);
+        let is_kind = answer.byte().is_some_and(|shielded| i64::from(shielded) & kinds != 0);
+        let frame = answer.pair().zip(answer.pair());
+        is_kind && frame.is_some_and(|([left, top], [width, height])| (left..left + width).contains(&x) && (top..top + height).contains(&y))
+    }
+
     fn drag_over(&self, at: [f64; 2], dropped: &Dropped, told: &mut Vec<Self>) -> bool {
         if self.0.inner.borrow().is_empty() {
             return self.give_drop("over", at, dropped, told);
         }
         let [x, y] = at;
+        self.forget_heard();
+        self.ask_views(Point { x, y }, Asks::Drag);
         let offers = self.0.holder.borrow_mut().drag(Point { x, y }, |slot| self.held_in(slot));
-        let taker = offers.into_iter().find(|offer| {
+        let is_shielded = self.shields(at, dropped.kinds);
+        let taker = offers.into_iter().filter(|offer| !is_shielded || offer.page == self.0.id).find(|offer| {
             let at = [offer.at.x, offer.at.y];
             if offer.page == self.0.id {
                 return self.give_drop("over", at, dropped, told);
@@ -61,7 +83,8 @@ impl Page {
         self.leave_lost_drag(told);
         let [x, y] = at;
         let offers = self.0.holder.borrow_mut().drop_offers(Point { x, y }, |slot| self.held_in(slot));
-        offers.into_iter().any(|offer| {
+        let is_shielded = self.shields(at, dropped.kinds);
+        offers.into_iter().filter(|offer| !is_shielded || offer.page == self.0.id).any(|offer| {
             let at = [offer.at.x, offer.at.y];
             if offer.page == self.0.id {
                 return self.give_drop("land", at, dropped, told);

@@ -18,10 +18,7 @@ pub(super) struct Live {
     pub lively: bool,
     pub raster_motion: bool,
     pub more: bool,
-    pub host_ticks: bool,
     pub draw_seconds: Option<f64>,
-    pub pending: Option<f64>,
-    pub fixed: Option<Fixed>,
     pub origin: [f64; 2],
     pub press: Option<[f64; 2]>,
     pub is_touched: bool,
@@ -32,13 +29,6 @@ pub(super) struct Live {
     pub unseen: bool,
 }
 
-#[derive(Default)]
-pub(super) struct Fixed {
-    elapsed: Option<f64>,
-    steps: std::collections::VecDeque<Option<(f64, f64)>>,
-    began: Option<std::time::Instant>,
-}
-
 impl Live {
     pub fn rate(&mut self, now: f64, has_ticks: bool) -> f64 {
         let camera = self.document.driver.camera.camera;
@@ -46,15 +36,11 @@ impl Live {
         if std::mem::take(&mut self.is_touched) || self.press.is_some() || is_moved {
             self.used = now;
         }
-        self.document.driver.rate(now - self.used < 1.5, has_ticks || self.host_ticks)
+        self.document.driver.rate(now - self.used < 1.5, has_ticks)
     }
 }
 
 impl SceneHost for World {
-    fn time(&self) -> f64 {
-        self.0.lock().map_or(0., |w| (w.document.driver.time * 10000.).round() / 10000.)
-    }
-
     fn has_node(&self, id: &str) -> bool {
         self.0.lock().is_ok_and(|world| world.document.has_node(id))
     }
@@ -78,12 +64,6 @@ impl SceneHost for World {
         let mut events = world.document.take_events();
         events.extend(world.document.driver.budget.take_freeze().map(loom_runtime::host::SceneEvent::Frozen));
         events
-    }
-
-    fn take_host_tick(&self) -> Option<f64> {
-        let mut world = self.0.lock().ok()?;
-        world.host_ticks = true;
-        world.pending.take()
     }
 
     fn pointer(&self, point: [f64; 2], phase: u32) -> Option<(String, [f64; 3])> {
@@ -122,40 +102,11 @@ impl SceneHost for World {
         }
     }
 
-    fn host_fixed(&self, now: f64) -> Option<f64> {
-        let mut world = self.0.lock().ok()?;
-        if world.unseen { return None; }
-        let Live { fixed, document, clock, moved, draw_seconds, .. } = &mut *world;
-        let state = fixed.get_or_insert_with(Fixed::default);
-        if now == 0. || document.driver.paused { return None; }
-        let driver = &mut document.driver;
-        if let Some(began) = state.began.take() {
-            driver.scene.set_tick_time(None);
-            driver.budget.record(draw_seconds.unwrap_or_else(|| began.elapsed().as_secs_f64()) * 1000.);
-            driver.scene.step_physics();
-        } else if state.elapsed.is_none() {
-            let dt = clock.tick(now);
-            if dt <= 0. { return None; }
-            *moved = true;
-            state.elapsed = Some(dt);
-            state.steps.extend(driver.scene.fixed_steps(dt.min(0.1)));
-        }
-        while let Some(step) = state.steps.pop_front() {
-            if let Some((time, interval)) = step && !driver.budget.frozen {
-                driver.scene.set_tick_time(Some(time));
-                state.began = Some(std::time::Instant::now());
-                return Some(interval);
-            }
-            driver.scene.step_physics();
-        }
-        None
-    }
-
     fn wants_frame(&self, ticks: bool, fixed: bool) -> bool {
         self.0.lock().is_ok_and(|world| {
             let driver = &world.document.driver;
             !world.unseen && (world.more || world.moved || !driver.paused &&
-                (world.lively || fixed || world.fixed.is_some() || (ticks || world.host_ticks) && driver.ticking))
+                (world.lively || fixed || ticks && driver.ticking))
         })
     }
 
@@ -175,7 +126,7 @@ impl SceneHost for World {
     ) -> Result<Option<f64>> {
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
         if world.unseen { return Ok(None); }
-        let dt = world.fixed.as_mut().and_then(|s| s.elapsed.take()).unwrap_or_else(|| world.clock.tick(now));
+        let dt = world.clock.tick(now);
         if dt <= 0. || world.document.driver.paused {
             return Ok(None);
         }
@@ -211,9 +162,6 @@ impl SceneHost for World {
         let (tick, lively) = (frame.tick, frame.lively);
         world.moved |= world.lively || lively;
         world.lively = lively || world.raster_motion;
-        if world.host_ticks && let Some(dt) = tick {
-            world.pending = Some((world.pending.unwrap_or(0.) + dt).min(0.25));
-        }
         Ok(tick)
     }
 }

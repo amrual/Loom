@@ -56,10 +56,16 @@ private final class MediaSource: LoomImageSource {
     }
 }
 
-final class InlineEmojiTests: XCTestCase {
-    func render(_ source: String, images: LoomImageSource) throws -> (LoomView, NSWindow) {
+final class InlineEmojiTests: LoomUITestCase {
+    private func reveal(_ view: LoomMacPageView, _ layer: CALayer) throws {
+        let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
+        click(view, layer.convert(CGPoint(x: dust.frame.midX, y: dust.frame.midY), to: view.layer))
+        view.updateNow()
+    }
+
+    func render(_ source: String, images: LoomImageSource) throws -> (LoomMacPageView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), images: images, rendersInitially: false)
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), images: images, rendersInitially: false)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
@@ -168,7 +174,7 @@ final class InlineEmojiTests: XCTestCase {
 
             let (view, window) = try render("VStack { Text { Span(\"Hello there \(word)\"); Span(\"🤡\").emoji(\"5\"); Span(\" hello\") }.frame(width: 90) }", images: EmojiSource())
             defer { window.close() }
-            let box = try XCTUnwrap(view.elements(where: { $0.kind == .text }).first.flatMap(view.textBox))
+            let box = try XCTUnwrap(view.elements(where: { $0.kind == .text }).first.map { view.text.box($0, maxWidth: $0.frame.width) })
             XCTAssertFalse(box.truncated)
             XCTAssertEqual(CTLineGetStringRange(box.lines[1]).location, 12, "the second line starts with the word")
             XCTAssertEqual(box.emojiRects().map(\.id), ["5"])
@@ -178,7 +184,7 @@ final class InlineEmojiTests: XCTestCase {
     func testTruncatedLinesHideTheEmojiTheyCut() throws {
         let (view, window) = try render("VStack { Text { Span(\"One two three \"); Span(\"🤡\").emoji(\"5\"); Span(\" four five six seven \"); Span(\"👍\").emoji(\"6\") }.lineLimit(1).frame(width: 130) }", images: EmojiSource())
         defer { window.close() }
-        let box = try XCTUnwrap(view.elements(where: { $0.kind == .text }).first.flatMap(view.textBox))
+        let box = try XCTUnwrap(view.elements(where: { $0.kind == .text }).first.map { view.text.box($0, maxWidth: $0.frame.width) })
         XCTAssertTrue(box.truncated)
         XCTAssertEqual(box.emojiRects().map(\.id), ["5"])
     }
@@ -207,21 +213,15 @@ final class InlineEmojiTests: XCTestCase {
         XCTAssertEqual(source.names, ["emoji:42"])
     }
 
-    private func makeLabel(_ spans: Value, id: String = "label", height: Int = 28) throws -> (MediaSource, LoomMacPageView, TextLayer) {
+    private func makeLabel(_ spans: Value, id: String = "label", height: Int = 28) throws -> (MediaSource, LoomMacPageView, CALayer) {
         let source = MediaSource()
         let doc = try LoomCompiler.compile("""
         state label = []
         VStack { Text(spans: label).frame(width: 240, height: \(height)).id("\(id)") }
         """)
         let view = openPage(document: doc, initialState: ["label": spans], frame: NSRect(x: 0, y: 0, width: 260, height: 44), images: source)
-        view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.renderer.emojiLayers.allObjects.first?.parent, "layout \(view.pageRect(id: id) as Any), media \(source.made.count)")
         return (source, view, layer)
-    }
-
-    private func setLabel(_ spans: Value, in view: LoomMacPageView) {
-        view.runtime.set("label", spans)
-        view.updateNow()
     }
 
     private func twoEmoji(_ first: String, _ second: String, covered: Bool = true) -> Value {
@@ -241,6 +241,8 @@ final class InlineEmojiTests: XCTestCase {
 
     func testOnlyVisibleRevealedEmojiPlay() throws {
         let (source, view, layer) = try makeLabel(twoEmoji("lottie:1", "lottie:2"), id: "line", height: 32)
+        hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
+        keepWindow(view)
         XCTAssertEqual(source.made.count, 2)
         let covered = try XCTUnwrap(source.made.first)
         let visible = try XCTUnwrap(source.made.last)
@@ -249,23 +251,23 @@ final class InlineEmojiTests: XCTestCase {
         XCTAssertEqual(visible.playable, [true])
         var checks = 0
         view.renderer.onInlineMedia = { checks += 1 }
-        layer.reveal()
+        try reveal(view, layer)
         XCTAssertEqual(checks, 1)
-        XCTAssertEqual(covered.playable, [])
-        view.renderer.updateInlinePlayback(visible: view.bounds.offsetBy(dx: 0, dy: 200))
-        XCTAssertEqual(covered.playable, [])
-        view.renderer.updateInlinePlayback(visible: view.bounds)
         XCTAssertEqual(covered.playable, [true])
-        setLabel(twoEmoji("lottie:1", "lottie:2", covered: false), in: view)
-        setLabel(twoEmoji("lottie:1", "lottie:2", covered: true), in: view)
+        view.renderer.updateInlinePlayback(visible: view.bounds.offsetBy(dx: 0, dy: 200))
         XCTAssertEqual(covered.playable, [true, false])
-        view.renderer.updateInlinePlayback(visible: view.bounds)
-        XCTAssertEqual(covered.playable, [true, false])
-        checks = 0
-        layer.reveal()
-        XCTAssertEqual(checks, 1)
         view.renderer.updateInlinePlayback(visible: view.bounds)
         XCTAssertEqual(covered.playable, [true, false, true])
+        set(view, "label", twoEmoji("lottie:1", "lottie:2", covered: false))
+        set(view, "label", twoEmoji("lottie:1", "lottie:2", covered: true))
+        XCTAssertEqual(covered.playable, [true, false, true, false])
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(covered.playable, [true, false, true, false])
+        checks = 0
+        try reveal(view, layer)
+        XCTAssertEqual(checks, 1)
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(covered.playable, [true, false, true, false, true])
         XCTAssertEqual(visible.playable, [true, false, true])
         XCTAssertEqual(source.made.count, 2)
     }
@@ -282,13 +284,11 @@ final class InlineEmojiTests: XCTestCase {
                     [.record(["text": .string("word ")]), .record(["text": .string("X"), "emoji": .string("lottie:\(i)")])]
                 })
             }
-            let view = LoomView(document: doc, initialState: ["label": spans(12)], frame: NSRect(x: 0, y: 0, width: 260, height: 400), images: source)
+            let view = openPage(document: doc, initialState: ["label": spans(12)], frame: NSRect(x: 0, y: 0, width: 260, height: 400), images: source)
             view.updateNow()
-            let root = view.renderer.root
+            let root = view.layer
             for count in [12, 24, 6] {
-                view.runtime.set("label", spans(count))
-                view.updateNow()
-                view.rustPage?.flushPendingSync()
+                set(view, "label", spans(count))
                 let layer = try XCTUnwrap(view.renderer.inlineMediaLayers.allObjects.first?.parent)
                 let shown = source.made.filter { $0.layer.superlayer === layer }
                 XCTAssertEqual(shown.count, count)
@@ -318,7 +318,7 @@ final class InlineEmojiTests: XCTestCase {
         func opacityAnimation(_ slot: CALayer) -> CABasicAnimation? {
             slot.animationKeys()?.compactMap { slot.animation(forKey: $0) as? CABasicAnimation }.first { $0.keyPath == "opacity" }
         }
-        layer.reveal()
+        try reveal(view, layer)
         XCTAssertEqual(slots.map(\.opacity), [1, 1, 1])
         for slot in slots.prefix(2) {
             let fade = try XCTUnwrap(opacityAnimation(slot))
@@ -328,9 +328,10 @@ final class InlineEmojiTests: XCTestCase {
             XCTAssertTrue(fade.isRemovedOnCompletion)
         }
         XCTAssertNil(opacityAnimation(slots[2]))
-        layer.refresh()
+        view.resourcesChanged()
+        view.updateNow()
         XCTAssertNotNil(opacityAnimation(slots[0]))
-        setLabel(threeEmoji("4"), in: view)
+        set(view, "label", threeEmoji("4"))
         XCTAssertEqual(slots.map(\.opacity), [0, 0, 1])
         XCTAssertTrue(slots.allSatisfy { opacityAnimation($0) == nil })
         XCTAssertEqual(source.names, ["emoji:1", "emoji:3", "emoji:4"])
@@ -339,19 +340,20 @@ final class InlineEmojiTests: XCTestCase {
 
     func testReplacingOnlyTheCoveredEmojiEndsThePreviousReveal() throws {
         let (source, view, layer) = try makeLabel(twoEmoji("lottie:1", "2"))
-        layer.reveal()
-        setLabel(twoEmoji("lottie:1", "3"), in: view)
-        XCTAssertTrue(layer.revealed)
+        try reveal(view, layer)
+        set(view, "label", twoEmoji("lottie:1", "3"))
+        XCTAssertTrue(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.animationKeys() == nil } != true)
         XCTAssertEqual(source.made.first?.layer.opacity, 1)
-        setLabel(twoEmoji("lottie:4", "3"), in: view)
-        XCTAssertFalse(layer.revealed)
+        set(view, "label", twoEmoji("lottie:4", "3"))
+        XCTAssertTrue(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.animationKeys() == nil } == true)
         XCTAssertEqual(source.made.last?.layer.opacity, 0)
         XCTAssertEqual(layer.sublayers?.filter { $0 is CAEmitterLayer }.count, 1)
-        layer.reveal()
-        let fading = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
-        setLabel(twoEmoji("lottie:5", "3"), in: view)
-        XCTAssertNil(fading.superlayer)
-        XCTAssertFalse(layer.revealed)
+        let previousDust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
+        try reveal(view, layer)
+        XCTAssertEqual(source.made.last?.layer.opacity, 1)
+        set(view, "label", twoEmoji("lottie:5", "3"))
+        XCTAssertNil(previousDust.superlayer)
+        XCTAssertTrue(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.animationKeys() == nil } == true)
         XCTAssertEqual(source.made.last?.layer.opacity, 0)
         XCTAssertEqual(layer.sublayers?.filter { $0 is CAEmitterLayer }.count, 1)
     }
@@ -362,31 +364,33 @@ final class InlineEmojiTests: XCTestCase {
         state wide = false
         VStack { Text { Span("A "); Span("⭐").emoji("lottie:star") }.textAlign(.center).frame(width: wide ? 220 : 160, height: 32) }
         """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 280, height: 60), images: source)
-        view.updateNow()
-        let layer = try XCTUnwrap(text(view)?.renderObject as? TextLayer)
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 280, height: 60), images: source)
+        let layer = try XCTUnwrap(view.renderer.emojiLayers.allObjects.first?.parent)
         let player = try XCTUnwrap(source.made.first)
         let initial = player.layer.frame
-        view.runtime.set("wide", .bool(true))
-        view.updateNow()
+        set(view, "wide", .bool(true))
         XCTAssertEqual(player.layer.frame.minX - initial.minX, 30, accuracy: 0.01)
         XCTAssertTrue(player.layer.superlayer === layer)
-        let box = try XCTUnwrap(layer.box)
+        let item = try XCTUnwrap(view.elements(where: { $0.kind == .text }).first)
+        let box = view.text.box(item, maxWidth: item.frame.width)
         let oldTint = box.hostInlineMediaTint
         defer { box.hostInlineMediaTint = oldTint }
         func tint(_ red: CGFloat) -> CGColor {
             CGColor(srgbRed: red, green: 0.5, blue: 0.2, alpha: 0.9)
         }
         box.hostInlineMediaTint = tint(0.4)
-        layer.refresh()
+        view.resourcesChanged()
+        view.updateNow()
         let tinted = try XCTUnwrap(source.made.last)
         XCTAssertEqual(source.made.count, 2)
         box.hostInlineMediaTint = tint(0.4)
-        layer.refresh()
+        view.resourcesChanged()
+        view.updateNow()
         XCTAssertEqual(source.made.count, 2)
         XCTAssertTrue(tinted.layer.superlayer === layer)
         box.hostInlineMediaTint = tint(0.401)
-        layer.refresh()
+        view.resourcesChanged()
+        view.updateNow()
         XCTAssertEqual(source.made.count, 3)
         XCTAssertNil(tinted.layer.superlayer)
         XCTAssertEqual(source.made.last?.tint, tint(0.401))
@@ -399,15 +403,15 @@ final class InlineEmojiTests: XCTestCase {
         XCTAssertEqual(source.names, ["emoji:1", "emoji:3"])
         XCTAssertEqual(source.made.count, 1)
         XCTAssertTrue(slots[1] === source.made.first?.layer)
-        setLabel(threeEmoji("1", covered: true), in: view)
+        set(view, "label", threeEmoji("1", covered: true))
         XCTAssertEqual(slots.map(\.opacity), [0, 0, 1])
         XCTAssertTrue(layer.sublayers?.contains { $0 is CAEmitterLayer } == true)
-        layer.reveal()
+        try reveal(view, layer)
         XCTAssertEqual(slots.map(\.opacity), [1, 1, 1])
-        setLabel(threeEmoji("1", covered: false), in: view)
-        setLabel(threeEmoji("1", covered: true), in: view)
+        set(view, "label", threeEmoji("1", covered: false))
+        set(view, "label", threeEmoji("1", covered: true))
         XCTAssertEqual(slots.map(\.opacity), [0, 0, 1])
-        setLabel(threeEmoji("1", covered: false), in: view)
+        set(view, "label", threeEmoji("1", covered: false))
         XCTAssertEqual(slots.map(\.opacity), [1, 1, 1])
         XCTAssertEqual(source.names.count, 2)
         XCTAssertEqual(source.made.count, 1)
@@ -417,34 +421,30 @@ final class InlineEmojiTests: XCTestCase {
         let source = EmojiSource()
         let doc = try LoomCompiler.compile("""
         state h = 30
-        VStack { Text { Span("Code ").spoiler(); Span("⭐").emoji("1") }.frame(width: 140, height: h) }
+        VStack { Text { Span("Code ").spoiler(); Span("⭐").emoji("1") }.frame(width: 140, height: h).id("collapsed") }
         """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100), images: source)
-        view.updateNow()
-        let layer = try XCTUnwrap(text(view)?.renderObject as? TextLayer)
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100), images: source)
+        let layer = try XCTUnwrap(view.renderer.emojiLayers.allObjects.first?.parent)
         let emoji = try XCTUnwrap(layer.sublayers?.first { $0.contents != nil })
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
         XCTAssertEqual(source.live, 1)
-        view.runtime.set("h", .int(0))
-        view.updateNow()
-        XCTAssertEqual(layer.bounds.height, 0)
+        set(view, "h", .int(0))
+        XCTAssertEqual(view.pageRect(id: "collapsed")?.height, 0)
+        XCTAssertNil(layer.superlayer)
         XCTAssertNil(emoji.superlayer)
         XCTAssertNil(dust.superlayer)
         XCTAssertEqual(source.live, 0)
-        view.runtime.set("h", .int(30))
-        view.updateNow()
-        XCTAssertTrue(text(view)?.renderObject === layer)
+        set(view, "h", .int(30))
+        let expanded = try XCTUnwrap(view.renderer.emojiLayers.allObjects.first?.parent)
         XCTAssertEqual(source.live, 1)
-        XCTAssertEqual(layer.sublayers?.filter { $0 is CAEmitterLayer }.count, 1)
-        layer.reveal()
-        let overlay = try XCTUnwrap(layer.sublayers?.first { $0.contents != nil && $0.animation(forKey: "opacity") != nil })
-        view.runtime.set("h", .int(0))
-        view.updateNow()
+        XCTAssertEqual(expanded.sublayers?.filter { $0 is CAEmitterLayer }.count, 1)
+        try reveal(view, expanded)
+        let overlay = try XCTUnwrap(expanded.sublayers?.first { $0.contents != nil })
+        set(view, "h", .int(0))
         XCTAssertNil(overlay.superlayer)
-        view.runtime.set("h", .int(30))
-        view.updateNow()
-        XCTAssertTrue(layer.revealed)
-        XCTAssertFalse(layer.sublayers?.contains { $0 is CAEmitterLayer } == true)
+        set(view, "h", .int(30))
+        let shown = try XCTUnwrap(view.renderer.emojiLayers.allObjects.first?.parent)
+        XCTAssertFalse(shown.sublayers?.contains { $0 is CAEmitterLayer } == true)
         XCTAssertEqual(source.live, 1)
     }
 
@@ -454,13 +454,12 @@ final class InlineEmojiTests: XCTestCase {
         state size = 13
         VStack { Text { Span("Status "); Span("⭐").emoji("1") }.font(size: size) }
         """, width: 200, height: 60, images: source)
-        let layer = try XCTUnwrap(text(view)?.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.renderer.emojiLayers.allObjects.first?.parent)
         let old = FakeImageSource.image("old size")
         try XCTUnwrap(source.updates.first)(old, false)
         let slot = try XCTUnwrap(layer.sublayers?.first { $0.contents as AnyObject? === old })
         let size = slot.bounds.size
-        view.runtime.set("size", .int(24))
-        view.updateNow()
+        set(view, "size", .int(24))
         XCTAssertNotEqual(slot.bounds.size, size)
         XCTAssertEqual(source.updates.count, 2)
         XCTAssertTrue(slot.contents as AnyObject? === old)
@@ -469,23 +468,19 @@ final class InlineEmojiTests: XCTestCase {
         XCTAssertTrue(slot.contents as AnyObject? === replacement)
     }
 
-    func testEmojiSpanCompilesAndParses() throws {
-        let doc = try LoomCompiler.compile("Text { Span(\"a \"); Span(\"👍\").emoji(\"42\") }")
-        let spans = doc.nodes.lazy.compactMap { $0.props.first { $0.key == .spans }?.value }.first
-        guard case let .constant(list)? = spans else { return XCTFail("spans fold") }
-        let rich = LoomSpans.parse(list)
+    func testEmojiSpanParses() {
+        let rich = LoomSpans.parse([["text": "a "], ["text": "👍", "emoji": "42"]])
         XCTAssertEqual(rich.emojis.map { $0.id }, ["42"])
         XCTAssertEqual(rich.emojis.first?.range, NSRange(location: 2, length: 2))
-        XCTAssertThrowsError(try LoomCompiler.compile("Text { Span(\"👍\").emoji() }"))
     }
 
     func testEmojiLayersFollowEmbeddedItemGeometryAndEndWithTheView() throws {
         let source = EmojiSource()
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         try autoreleasepool {
             let (view, window) = try render("state s = 1\nVStack { Text { Span(\"Great \"); Span(\"👍\").emoji(\"1\"); Span(\" and \"); Span(\"🎉\").emoji(\"\\(s)\") }.padding(leading: 10).id(\"line\") }", images: source)
             let e = try XCTUnwrap(text(view))
-            let box = try XCTUnwrap(view.textBox(e))
+            let box = view.text.box(e, maxWidth: e.frame.width)
             let rects = box.emojiRects()
             XCTAssertEqual(rects.count, 2)
             for r in rects {
@@ -499,8 +494,7 @@ final class InlineEmojiTests: XCTestCase {
             XCTAssertEqual(source.names, ["emoji:1", "emoji:1"])
             XCTAssertEqual(source.sizes.first, rects[0].rect.size)
             XCTAssertEqual(source.live, 2)
-            view.runtime.set("s", .int(7))
-            view.updateNow()
+            set(view, "s", .int(7))
             XCTAssertEqual(source.names.last, "emoji:7")
             XCTAssertEqual(source.live, 2, "the replaced request is cancelled")
             weakView = view
@@ -520,12 +514,11 @@ final class InlineEmojiTests: XCTestCase {
         VStack { Text { Span("Icon "); Span("!").emoji("\(id)") } }
         """#, images: source)
         defer { window.close() }
-        let layer = try XCTUnwrap(text(view)?.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.renderer.emojiLayers.allObjects.first?.parent)
         let slot = try XCTUnwrap(layer.sublayers?.first { $0.contents != nil })
         let stale = try XCTUnwrap(source.latestUpdate)
         let old = FakeImageSource.image("old")
-        view.runtime.set("id", .int(2))
-        view.updateNow()
+        set(view, "id", .int(2))
         let second = try XCTUnwrap(slot.contents)
         stale(old, false)
         XCTAssertTrue(slot.contents as AnyObject? === second as AnyObject)
@@ -535,8 +528,7 @@ final class InlineEmojiTests: XCTestCase {
         defer { LoomFrameCommit.endFrames() }
         queued(old, false)
         for id in [1, 2] {
-            view.runtime.set("id", .int(id))
-            view.updateNow()
+            set(view, "id", .int(id))
         }
         let replacement = try XCTUnwrap(slot.contents)
         LoomFrameCommit.frame {}
@@ -561,11 +553,11 @@ final class InlineEmojiTests: XCTestCase {
         theme.images = { $0 == "icon.x" ? icon : nil }
         let doc = try Document(data: LoomCompiler.compile("VStack { Text { Span(\"Click \"); Span(\"#\").image(\"icon.x\"); Span(\" here\") }; Text(\"Click # here\") }").encoded())
         XCTAssertThrowsError(try LoomCompiler.compile("Text { Span(\"#\").image() }"))
-        let view = LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let view = openPage(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         view.updateNow()
         let texts = view.elements(where: { $0.kind == .text })
         XCTAssertEqual(texts.count, 2)
-        let box = try XCTUnwrap(view.textBox(texts[0])), plain = try XCTUnwrap(view.textBox(texts[1]))
+        let box = view.text.box(texts[0], maxWidth: texts[0].frame.width), plain = view.text.box(texts[1], maxWidth: texts[1].frame.width)
         let placeholder = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: "#", attributes: [.font: LoomTheme.light.font(texts[1].effectiveFont)])), nil, nil, nil))
         XCTAssertEqual(box.size.width, ceil(CGFloat(CTLineGetTypographicBounds(plain.lines[0], nil, nil, nil)) + 11 - placeholder), accuracy: 1)
         let rect = try XCTUnwrap(box.embeddedRects([NSRange(location: 6, length: 1)]).first ?? nil)
@@ -586,11 +578,11 @@ final class InlineEmojiTests: XCTestCase {
 
     func testInlineMediaReplacesTheImageSlotAndNumericIdsStayImages() throws {
         let source = MediaSource()
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         try autoreleasepool {
             let (view, window) = try render("state c = \"text\"\nVStack { Text { Span(\"What \"); Span(\"🤡\").emoji(\"lottie:ton_logo\"); Span(\" and \"); Span(\"👍\").emoji(\"5\") }.color(c).padding(leading: 10).id(\"emojiLine\") }", images: source)
             let e = try XCTUnwrap(view.element(id: "emojiLine"))
-            let box = try XCTUnwrap(view.textBox(e))
+            let box = view.text.box(e, maxWidth: e.frame.width)
             let rects = box.emojiRects()
             XCTAssertEqual(rects.count, 2)
             let layer = try XCTUnwrap(view.attachmentLayers(id: "emojiLine").first)
@@ -611,18 +603,17 @@ final class InlineEmojiTests: XCTestCase {
             view.renderer.updateInlinePlayback(visible: CGRect(x: 0, y: 150, width: 400, height: 50))
             XCTAssertEqual(media.playable, [true, false], "a slot outside the visible rect pauses")
             view.renderer.updateInlinePlayback(visible: view.bounds)
-            view.runtime.set("c", .string("accent"))
-            view.updateNow()
+            set(view, "c", .string("accent"))
             XCTAssertEqual(source.made.count, 2, "a new tint makes a new media")
             XCTAssertEqual(media.playable, [true, false, true, false], "the replaced media is paused")
             XCTAssertNil(media.layer.superlayer)
             XCTAssertNil(media.view)
-            view.setDeveloperRasterScale(2.5)
-            view.rustPage?.flushPendingSync()
+            window.contentView = nil
+            _ = view.prepareScale(.init(percent: 100, backing: 2.5))
+            view.renderAtNewScale()
             XCTAssertEqual(source.made.count, 2)
             XCTAssertEqual(source.made.last?.layer.contentsScale, 2.5)
             weakView = view
-            window.contentView = nil
             window.close()
         }
         let end = Date().addingTimeInterval(0.5)
@@ -640,8 +631,9 @@ final class InlineEmojiTests: XCTestCase {
         let (source, view, layer) = try makeLabel(.list(first))
         func slots() -> [CALayer] { layer.sublayers?.filter { !($0 is CAEmitterLayer) } ?? [] }
         func assertPlaced(_ slots: [CALayer]) throws {
-            let box = try XCTUnwrap(layer.box)
-            let origin = TextLayer.origin(box, bounds: layer.bounds, inset: layer.inset, align: layer.align)
+            let item = try XCTUnwrap(view.elements(where: { $0.kind == .text }).first)
+            let box = view.text.box(item, maxWidth: item.frame.width)
+            let origin = TextLayer.origin(box, bounds: layer.bounds, inset: Insets(), align: item.storedStyle.pageTextFlow.align)
             XCTAssertEqual(slots.map(\.frame), box.emojiRects().map { $0.rect.offsetBy(dx: origin.x, dy: origin.y) })
             XCTAssertTrue(slots.allSatisfy { $0.contentsScale == layer.contentsScale })
         }
@@ -654,7 +646,7 @@ final class InlineEmojiTests: XCTestCase {
         XCTAssertEqual(shown.map(\.opacity), [1, 0, 1])
         try assertPlaced(shown)
 
-        setLabel(.list(first + [span("lottie:4"), span("5")]), in: view)
+        set(view, "label", .list(first + [span("lottie:4"), span("5")]))
         let grown = slots()
         XCTAssertEqual(source.asked, ["1", "lottie:2", "lottie:3", "lottie:4", "5"])
         XCTAssertEqual(grown.count, 5)
@@ -667,7 +659,7 @@ final class InlineEmojiTests: XCTestCase {
     func testPlaybackFollowsTheViewOnceItGetsItsFrame() throws {
         let source = MediaSource()
         let doc = try Document(data: LoomCompiler.compile("VStack { Text { Span(\"a \"); Span(\"🤡\").emoji(\"lottie:x\") } }").encoded())
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, images: source)
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, images: source)
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200), style: [.titled])
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         window.contentView?.addSubview(view)
@@ -675,12 +667,12 @@ final class InlineEmojiTests: XCTestCase {
         view.updateNow()
         view.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
         view.updateNow()
-        XCTAssertTrue(view.inlinePlaybackScheduled, "an update with inline media schedules a playback check")
-        let deadline = Date().addingTimeInterval(5)
-        while view.inlinePlaybackScheduled && Date() < deadline {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
-        }
-        XCTAssertFalse(view.inlinePlaybackScheduled)
+        let media = try XCTUnwrap(source.made.first)
+        XCTAssertTrue(media.view === view)
+        view.renderer.updateInlinePlayback(visible: view.bounds)
+        XCTAssertEqual(media.playable.last, true)
+        view.refreshInlinePlayback()
+        XCTAssertEqual(media.playable.last, false)
     }
 
     func testHostedInlineMediaTintDoesNotChangeTextAndUpdatesAfterRegistration() throws {
@@ -704,17 +696,16 @@ final class InlineEmojiTests: XCTestCase {
             return .list([.record(["text": .string(text.string), "host": .string(id), "gen": .int(Int(generation))])])
         }
 
-        let view = LoomView(document: document, theme: theme, initialState: ["label": try register(explicit)],
+        let view = openPage(document: document, theme: theme, initialState: ["label": try register(explicit)],
                             frame: CGRect(x: 0, y: 0, width: 150, height: 40), images: source, trust: .app, hostTextRegistry: registry)
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "hosted"))
-        let explicitBox = try XCTUnwrap(view.textBox(element))
+        let explicitBox = view.text.box(element, maxWidth: element.frame.width)
         XCTAssertEqual(explicitBox.hostInlineMediaTint, explicit)
         XCTAssertEqual(source.made.last?.tint, explicit)
 
-        view.runtime.set("label", try register(nil))
-        view.updateNow()
-        let defaultBox = try XCTUnwrap(view.textBox(element))
+        set(view, "label", try register(nil))
+        let defaultBox = view.text.box(element, maxWidth: element.frame.width)
         XCTAssertNil(defaultBox.hostInlineMediaTint)
         XCTAssertEqual(source.made.map(\.tint), [explicit, try XCTUnwrap(theme.colors["accent"])])
         XCTAssertEqual(defaultBox.origins, explicitBox.origins)

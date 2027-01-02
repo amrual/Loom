@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -24,87 +25,45 @@ enum LoomDragScroll {
 extension LoomTextEditor {
     func press(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
         guard viewport != nil else { return false }
+        var touch = LoomEditorTouch()
         switch event.eventKind {
         case .primaryDown:
             takeFocus()
             if composition != nil, inputMethodTakes(event) { return true }
             unmark()
-            beginSelecting(event, at: point)
-            return true
+            touch.phase = .down
+            touch.clicks = event.clickCount
+            touch.shift = event.eventModifiers.contains(.shift)
+            touch.inside = !isSecret && pointInSelection(point)
         case .primaryDragged:
-            if let pending = pendingDrag {
-                let start = location(of: pending.event)
-                if hypot(point.x - start.x, point.y - start.y) >= 3 {
-                    pendingDrag = nil
-                    beginTextDrag(range: pending.range, event: pending.event)
-                }
-                return true
+            touch.phase = .drag
+            if pendingDrag == nil {
+                let outside = !isVisible(point)
+                scrollEnclosingView(toward: event)
+                scroll(.drag, value: point.y)
+                LoomDragScroll.timer = nil
+                if outside { LoomDragScroll.keep { [weak self] in self.map { _ = $0.press(event, at: $0.location(of: event)) } } }
             }
-            guard let origin = dragOrigin else { return true }
-            let outside = !isVisible(point)
-            scrollEnclosingView(toward: event)
-            autoscrollWithinBounds(toward: point)
-            LoomDragScroll.timer = nil
-            if outside { LoomDragScroll.keep { [weak self] in self.map { _ = $0.press(event, at: $0.location(of: event)) } } }
-            extendSelection(from: origin, to: point)
-            return true
         case .primaryUp:
             if composition != nil { _ = inputMethodTakes(event) }
-            if let pending = pendingDrag {
-                pendingDrag = nil
-                let hit = hit(location(of: pending.event))
-                moveHead(to: pending.index, extending: false, upstream: hit.isUpstream && hit.index == pending.index)
-            }
             LoomDragScroll.timer = nil
-            dragOrigin = nil
-            return true
-        default:
-            return false
+            touch.phase = .up
+        default: return false
         }
-    }
-
-    private func beginSelecting(_ event: LoomInputEvent, at point: CGPoint) {
-        let hit = hit(point), index = hit.index
-        let extending = event.eventModifiers.contains(.shift)
-        switch event.clickCount {
-        case 2:
-            dragGranularity = .word
-            let word = wordRange(at: hit.character)
-            dragOrigin = word
-            setSelection(word, user: true)
-        case 3...:
-            dragGranularity = .paragraph
-            let paragraph = paragraphRange(at: index)
-            dragOrigin = paragraph
-            setSelection(paragraph, user: true)
-        default:
-            dragGranularity = .character
-            if !extending, pointInSelection(point) {
-                pendingDrag = (event, selection, index)
-                dragOrigin = nil
-                return
-            }
-            dragOrigin = NSRange(location: extending ? anchor : index, length: 0)
-            moveHead(to: index, extending: extending, upstream: !extending && hit.isUpstream)
+        if touch.phase == .down || touch.phase == .drag && pendingDrag == nil { touch.given = hit(point) }
+        touch.anchor = anchor
+        touch.head = head
+        let effect = loom_editor_hit(lines.session, point.x, point.y, touch)
+        let range = NSRange(location: effect.start, length: effect.length)
+        let pressed = pendingDrag
+        pendingDrag = effect.pending ? pressed ?? event : nil
+        if effect.drag, let pressed { beginTextDrag(range: range, event: pressed) }
+        if effect.pose.anchor != NSNotFound {
+            positions.pose = effect.pose
+            positions.selection = effect.selection
+            finishSelection(from: range, user: true)
         }
-    }
-
-    private func extendSelection(from origin: NSRange, to point: CGPoint) {
-        let hit = hit(point), index = hit.index
-        let target: NSRange
-        switch dragGranularity {
-        case .character: target = NSRange(location: index, length: 0)
-        case .word: target = wordRange(at: hit.character)
-        case .paragraph: target = paragraphRange(at: index)
-        }
-        let start = min(origin.location, target.location)
-        let end = max(NSMaxRange(origin), NSMaxRange(target))
-        (anchor, head) = target.location < origin.location ? (end, start) : (start, end)
-        applySelectionFilter(from: origin)
-        verticalGoal = nil
-        breakUndoCoalescing()
-        updateTypingAttributes()
-        selectionDidChange()
+        return true
     }
 
     func setFocused(_ value: Bool) {

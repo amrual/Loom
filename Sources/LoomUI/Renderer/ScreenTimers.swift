@@ -4,7 +4,7 @@ import LoomCore
 
 extension Screen {
     var keepsTimers: Bool { runtime.keepsTimers }
-    var clockHoldsTimers: Bool { playsFixture || GlassHost.capturing }
+    var clockHoldsTimers: Bool { painter.isFixture || GlassHost.capturing }
 
     var isAttached: Bool {
         if RenderWindows.all.contains(where: { $0.screen === self }) { return true }

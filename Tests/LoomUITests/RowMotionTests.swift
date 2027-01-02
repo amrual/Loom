@@ -6,17 +6,6 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class RowMotionTests: XCTestCase {
-    static let behaviors = [
-        "1. The policy comes from a document: meta duration, curve and resizeTolerance, and the entryDirectives (128) and clippingDirectives (32) state tables; a missing document gives 0.2 s easeOut and empty tables",
-        "2. Rows that survive a keyed insert slide from their presented frame to the new one with an additive position animation on the policy's duration and curve",
-        "3. A row the plan fades in gets an opacity animation from 0 when its entry directive asks for it",
-        "4. A removed row in the plan's fadeOut leaves a snapshot ghost that fades out above the rows and is gone after the motion",
-        "5. slideViewport slides the view's layer additively and copies the running slide onto every follower, with the same start, including followers added while it runs",
-        "6. A view hosted in a row slides from the place it was shown at to its new one, along both axes, and fades in with its row",
-        "7. The parts of a reshaping row that changes its size slide up or down from the places they were shown at, on the policy's duration and curve; a new part goes with its row, a part that moves itself is left alone",
-        "8. A row that gets a new height is clipped from the height it was shown at; its running fade, clip and slides of parts go on through a change that does not ask for new ones",
-    ]
-
     private func policy(clips: String = "false") throws -> LoomRowMotion.Policy {
         LoomRowMotion.Policy(document: try LoomCompiler.compile(Self.fixture("row-motion-policy").replacingOccurrences(of: "bits => false", with: "bits => \(clips)")))
     }
@@ -44,7 +33,7 @@ final class RowMotionTests: XCTestCase {
     }
 
     private func targets(_ view: LoomMacPageView, root: CALayer) -> [AnyHashable: LoomRowMotion.Target] {
-        rows(view).compactMapValues { LoomRowMotion.drawnTarget(of: $0, view: view, root: root, presented: false, shownBy: view.attachmentLayers(id: $0.style.id)) }
+        rows(view).compactMapValues { LoomRowMotion.drawnTarget(frame: $0.frame, layerless: $0.kind == .scroll || !$0.needsLayer, root: root, presented: false, shownBy: view.attachmentLayers(id: $0.style.id)) }
     }
 
     private func rows(_ view: LoomMacPageView) -> [AnyHashable: Element] {
@@ -211,6 +200,23 @@ final class RowMotionTests: XCTestCase {
         XCTAssertIdentical(row.animation(forKey: LoomRowMotion.fadeKey), fade)
         XCTAssertIdentical(row.mask, mask)
         XCTAssertIdentical(mask.animation(forKey: LoomRowMotion.clipKey), clip)
+    }
+
+    func testScrolledListInsertsMovesAndRemovesKeyedRows() throws {
+        let prefix = Array(5 ... 14), suffix = Array(15 ... 22)
+        let view = try makeList(prefix + [1, 2, 3] + suffix)
+        view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 360)
+        view.updateNow()
+        let motion = LoomRowMotion(policy: try policy())
+        motion.scheduleRestore = { _, work in work() }
+        motion.begin(view: view, removing: [2], rows: { self.rows(view) })
+        view.runtime.set("rows", .list((prefix + [0, 3, 1] + suffix).map(Value.int)))
+        view.updateNow()
+        motion.end(LoomRowMotionPlan(slides: true, fadeIn: [0], fadeOut: [2]), view: view, rows: { self.rows(view) })
+        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 360)
+        XCTAssertNotNil(try layer("r0", in: view).animation(forKey: "opacity"))
+        XCTAssertNotNil(try layer("r3", in: view).animation(forKey: LoomRowMotion.positionKey))
+        XCTAssertNotNil(view.layer?.sublayers?.last?.animation(forKey: "opacity"))
     }
 
     func testARemovedRowFadesOutAsAGhost() throws {

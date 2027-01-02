@@ -308,8 +308,6 @@ struct Rare: StylePart {
     var declinesFocus: Bool = false
     var dragThreshold: CGFloat? = nil
     var longPressDelay: Double? = nil
-    var onAppear: Int32? = nil
-    var onDisappear: Int32? = nil
     var flightTargetId: String? = nil
     var hasRowPin: Bool = false
     var scrollPath: Value = .null
@@ -318,7 +316,6 @@ struct Rare: StylePart {
     var busy: Bool = false
     var hitThrough: Bool = false
     var roundHit: Bool = false
-    var holdsFirst: Bool = false
     var linearGray: Bool = false
     var originalColors: Bool = false
     var greyTint: Bool = false
@@ -391,13 +388,9 @@ struct RareText: StylePart {
     var allow: String = ""
     var prefix: String = ""
     var suffix: String = ""
-    var contentType: String = ""
     var overlapping: Bool = false
-    var fit: Bool = false
     var spans: Value = .null
     var contentMode: String = ""
-    var crossfade: Double = 0
-    var crossfadesHosted: Bool = false
     var counter: String = ""
     var roll: Value = .null
     var alongPath: Value = .null
@@ -426,8 +419,6 @@ struct RareControl: StylePart {
     var tapPoint: Bool = false
     var onReveal: Int32? = nil
     var checkmark: String = ""
-    var offTint: ColorRef? = nil
-    var disabledTint: ColorRef? = nil
     var glassGroup: CGFloat = -1
     var linear: Value = .null
     var playback: Value = .null
@@ -449,7 +440,6 @@ struct RareAccess: StylePart {
     var accessibilitySelected: Bool? = nil
     var accessibilityAction: String = ""
     var onAccessibilityPress: Int32? = nil
-    var accessibilityUnclippedFrame = false
     static let defaults = RareAccess()
 }
 
@@ -471,17 +461,14 @@ struct RareInteract: StylePart {
     var pressScale: CGFloat = 1
     var hoverColor: ColorRef? = nil
     var ripple: ColorRef? = nil
-    var pressOpacity: CGFloat = 0.6
     var onLongPress: Int32? = nil
     var onSwipe: Int32? = nil
     var onHover: Int32? = nil
     var onRemove: Int32? = nil
-    var onScrub: Int32? = nil
     var onPage: Int32? = nil
     var hoverImage: String = ""
     var stateFlags: UInt8 = 0
     var onDrop: Int32? = nil
-    var onDropHover: Int32? = nil
     var onFocus: Int32? = nil
     var onDoubleTap: Int32? = nil
     var onTextAction: Int32? = nil
@@ -605,8 +592,6 @@ struct RareLayout: StylePart {
     private mutating func setFx(_ bit: UInt16, _ on: Bool) {
         if on { own(\.fx).v.flags |= bit } else if rare?.v.fx != nil { own(\.fx).v.flags &= ~bit }
     }
-    package var hasDash: Bool { (rare?.v.fx?.v.flags ?? 0) & 256 != 0 }
-    package var hasStroke: Bool { (rare?.v.fx?.v.flags ?? 0) & 512 != 0 }
     package var hasPhysics: Bool { (rare?.v.fx?.v.flags ?? 0) & 4096 != 0 }
     private mutating func setMotion(_ bit: UInt8, _ on: Bool) {
         if on { own(\.motion).v.layerFlags |= bit } else if rare?.v.motion != nil { own(\.motion).v.layerFlags &= ~bit }
@@ -790,7 +775,7 @@ struct RareLayout: StylePart {
         case .contentTransition:
             let name = v.text, fx = own(\.fx)
             fx.v.contentTransition = name
-            fx.v.textTransitionFlags = name.isEmpty ? 1 : name == "textMorph" ? 3 : 0
+            fx.v.textTransitionFlags = name == "textMorph" ? 3 : name.isEmpty || name == "stream" || name == "pushNumeric" ? 1 : 0
         case .placeholderLines: self.placeholderLines = Style.count(key, v)
         case .rich: self.rich = v
         case .glassGroup: self.glassGroup = v == .null || v == .bool(false) ? -1 : max(Style.finite(v) ?? 0, 0)
@@ -802,7 +787,6 @@ struct RareLayout: StylePart {
         case .accessibilityValue: self.accessibilityValue = v
         case .accessibilityHelp: self.accessibilityHelp = v.text
         case .accessibilitySelected: self.accessibilitySelected = v == .null ? nil : v.isTruthy
-        case .accessibilityUnclippedFrame: self.accessibilityUnclippedFrame = v.isTruthy
         case .keyframes: self.keyframes = LoomKeyframes.parse(v)
         case .matchedGeometry: setMotion(2, !v.text.isEmpty)
         case .transition: self.transition = v.text
@@ -820,7 +804,6 @@ struct RareLayout: StylePart {
         case .pressScale: self.pressScale = Style.finite(v) ?? 1
         case .hoverColor: self.hoverColor = ColorRef(v)
         case .ripple: self.ripple = ColorRef(v)
-        case .pressOpacity: self.pressOpacity = Style.finite(v) ?? 0.6
         case .markdown:
             let options: LoomRecord?, custom: Value?, enabled: Bool
             switch v {
@@ -870,7 +853,6 @@ struct RareLayout: StylePart {
         case .backface: setFx(1024, !v.isNull && !v.isTruthy)
         case .cube: self.cube = v
         case .overlapping: self.overlapping = v.isTruthy
-        case .fit: self.fit = v.isTruthy
         case .pager: self.pager = v.isTruthy
         case .elastic:
             let s = v.text
@@ -882,6 +864,7 @@ struct RareLayout: StylePart {
             if case let .record(r) = v { self.aboveNatives = r["value"]?.isTruthy ?? true }
             else { self.aboveNatives = v.isTruthy }
         case .pixelSnap, .belowNatives, .bendsBottom: break
+        case .accessibilityUnclippedFrame, .pressOpacity, .offTint, .disabledTint, .fit, .holdsFirst, .contentType: break
         case .scrollIndicators: self.scrollIndicators = v.isNull || v.isTruthy
         case .yieldsToControls: self.yieldsToControls = v.isTruthy
         case .takesFocus: self.declinesFocus = !v.isNull && !v.isTruthy
@@ -904,9 +887,6 @@ struct RareLayout: StylePart {
             let enabled = v.isNull || v.isTruthy
             if enabled || self.windowPointerPress { self.windowPointerPress = enabled }
         case .renderingMode: self.originalColors = v.asString == "original"
-        case .holdsFirst:
-            let holds = v.isNull || v.isTruthy
-            if holds || self.holdsFirst { self.holdsFirst = holds }
         case .hitShape: self.roundHit = v.asString == "circle"
         case .stripWheel:
             self.stripWheel = v.isTruthy
@@ -923,21 +903,7 @@ struct RareLayout: StylePart {
             self.spans = v
             if !rawText.isEmpty { rawText = "" }
         case .contentMode: self.contentMode = v.text
-        case .crossfade:
-            var seconds = v
-            var hosted = false
-            if case let .record(r) = v {
-                seconds = r["value"] ?? .null
-                hosted = r["hosted"]?.isTruthy ?? false
-            }
-            let n = seconds.asDouble, boolean: Bool
-            if case .bool = seconds { boolean = true } else { boolean = false }
-            let duration = n.map { boolean ? ($0 != 0 ? 0.2 : 0) : Double.maximum($0, 0) } ?? 0.2
-            if duration != 0 || hosted || rare?.v.text != nil {
-                let text = own(\.text)
-                text.v.crossfade = duration
-                text.v.crossfadesHosted = hosted
-            }
+        case .crossfade: break
         case .counter:
             if case let .string(mode) = v { self.counter = mode } else { self.counter = v.isTruthy ? "numeric" : "" }
         case .roll: self.roll = v
@@ -967,8 +933,6 @@ struct RareLayout: StylePart {
         case .secure: self.secure = v.isTruthy
         case .smoothFonts: self.smoothFonts = v.isTruthy
         case .hold: self.hold = v.isTruthy
-        case .offTint: self.offTint = ColorRef(v)
-        case .disabledTint: self.disabledTint = ColorRef(v)
         case .limit: self.limit = Style.count(key, v)
         case .secretField: self.secretField = v.text
         case .secretText: self.secretText = v.text
@@ -976,7 +940,6 @@ struct RareLayout: StylePart {
         case .allow: self.allow = v.text
         case .prefix: self.prefix = v.text
         case .suffix: self.suffix = v.text
-        case .contentType: self.contentType = v.text
         case .chartType: self.chartType = v.text
         case .chartOptions: self.chartOptions = v
         case .onAppear, .onDisappear, .onFlight, .rowSpacing, .hardEdges: break

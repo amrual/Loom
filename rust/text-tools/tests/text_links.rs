@@ -210,6 +210,25 @@ fn prefilter_keeps_numeric_email_and_www_domains() {
 }
 
 #[test]
+fn prefilter_keeps_repeated_dot_ton_domains() {
+    for (text, expected) in [
+        ("a..ton", &["a..ton"][..]),
+        ("foo..ton", &["foo..ton"][..]),
+        ("foo....ton", &["foo....ton"][..]),
+        ("www..ToN", &["www..ToN"][..]),
+        ("é..ToN", &["..ToN"][..]),
+        ("1..ton", &["1..ton"][..]),
+    ] {
+        assert_eq!(cut(text, &text_links(text, None, NONE)), expected, "text_links {text}");
+        assert!(may_hold_links(text.as_bytes(), NONE), "may_hold_links {text}");
+        check(NONE, text, expected);
+    }
+    for text in ["..ton", ".ton", "a.. ", "a...", "a..1", "a. .b"] {
+        assert!(!may_hold_links(text.as_bytes(), NONE), "{text}");
+    }
+}
+
+#[test]
 fn links_that_the_system_found_come_first_and_never_overlap() {
     let text = "+7 900 123-45-67 a.ton";
     assert_eq!(text_links(text, Some(vec![0..16]), NONE), [0..16, 17..22]);

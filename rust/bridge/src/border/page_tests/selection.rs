@@ -239,6 +239,29 @@ fn linked_words_are_selected_together() {
 }
 
 #[test]
+fn a_word_drag_out_of_a_link_selects_the_same_words_in_both_directions() {
+    let text = "one two six";
+    for way in ["selectable()", r#"selectable("page")"#] {
+        let source = format!(r#"VStack(alignment: .leading, spacing: 0) {{ Text("one two six").{way}.frame(height: 20) Spacer() }}.fillWidth().fillHeight()"#);
+        let page = Direct::open(&source, &[plain(text)]);
+        MEASUREMENTS.with_borrow_mut(|rows| {
+            let link = list(&[int(0), int(7), wire(&Value::String("route"))]);
+            rows.iter_mut().find(|row| row.kind == 30).unwrap().answer = packed(&[vec![1], wire(&Value::String(text)), list(&[link]), list(&[])]);
+        });
+        for (start, end, expected) in [(41, 41, "one two"), (41, 9, "one two"), (73, 41, "two six"), (41, 73, "two six")] {
+            page.press([start, 10], 2, 0);
+            if start != end { page.pointer("pointer", [end, 10], 0, &[int(6), int(2)]); }
+            page.release([end, 10]);
+            assert_eq!(page.copy().as_deref(), Some(expected), "{way} {start} to {end}");
+        }
+        if way.contains("page") {
+            assert_eq!(page.keys("<"), [true]);
+            assert_eq!(page.copy().as_deref(), Some("two si"));
+        }
+    }
+}
+
+#[test]
 fn a_new_width_moves_the_highlight_and_shift_hit() {
     let page = double_click(r#"Text("more about links").selectable().fillWidth().frame(height: 80)"#, "more about links");
     letters("more about links", 8);
@@ -435,6 +458,24 @@ struct Direct {
 impl Direct {
     fn open(source: &str, texts: &[Shown<'_>]) -> Self {
         measured(texts);
+        Self::start(source)
+    }
+
+    fn lines(text: &str, lines: [[i64; 2]; 3]) -> Self {
+        let mut start = 0;
+        let rows: Vec<_> = text.split_inclusive('\n').zip(lines).map(|(line, [x, y])| {
+            let letters = line.trim_end().len() as i64;
+            let places: Vec<_> = (0..=line.len() as i64).map(|at| int(x + at.min(letters) * 8)).collect();
+            let row = list(&[int(start), int(y), int(16), list(&places)]);
+            start += line.len() as i64;
+            row
+        }).collect();
+        let answers = [(0, packed(&[int(200), int(72)])), (28, packed(&rows)), (30, packed(&[vec![1], wire(&Value::String(text)), list(&[]), list(&[])]))];
+        MEASUREMENTS.set(answers.map(|(kind, answer)| Measurement { kind, key: text.as_bytes().to_vec(), answer }).into());
+        Self::start(&format!(r#"VStack(alignment: .leading, spacing: 0) {{ Text({text:?}).selectable().frame(width: 200, height: 72) Spacer() }}.fillWidth().fillHeight()"#))
+    }
+
+    fn start(source: &str) -> Self {
         let surface = Self::surface(240, 1);
         let direct = Self { page: open(source, surface.clone()), surface };
         direct.render();
@@ -714,6 +755,23 @@ fn shift_drag(page: &Direct, from: [i64; 2], to: [i64; 2]) {
 }
 
 #[test]
+fn a_shift_click_after_selecting_a_word_stops_at_the_clicked_letter() {
+    for way in ["selectable()", r#"selectable("page")"#] {
+        let page = Direct::open(&TWO.replace(r#"selectable("page")"#, way), &WORDS);
+        page.press([9, 10], 2, 0);
+        page.pointer("pointer", [41, 10], 0, &[int(6), int(2)]);
+        page.release([41, 10]);
+        assert_eq!(page.copy().as_deref(), Some("one two"));
+        page.press([9, 10], 2, 0);
+        page.release([9, 10]);
+        assert_eq!(page.copy().as_deref(), Some("one"));
+        page.press([41, 10], 1, SHIFT);
+        page.release([41, 10]);
+        assert_eq!(page.copy().as_deref(), Some("one t"), "{way}");
+    }
+}
+
+#[test]
 fn a_shift_drag_extends_the_selection_it_started_from() {
     for (text, first, second) in [("one two", "one", "one two"), ("אב 12 גד", "אב", "אב 12 גד"), ("a🙂b cd e", "a🙂b", "a🙂b cd e")] {
         let source = format!(r#"VStack(alignment: .leading, spacing: 0) {{ Text("{text}").selectable().frame(height: 20) Spacer() }}.fillWidth().fillHeight()"#);
@@ -739,6 +797,26 @@ fn a_shift_drag_keeps_the_first_selection_when_it_turns_back_past_its_start() {
         assert_eq!(page.copy().as_deref(), Some(turned), "{way}");
         page.pointer("pointer", [20, 10], 0, &[int(6), int(2)]);
         assert_eq!(page.copy().as_deref(), Some(turned), "{way}");
+    }
+}
+
+#[test]
+fn shift_clicking_show_more_does_not_select_the_text_beneath_it() {
+    let page = Direct::open(r#"
+        meta textInteractionOccluder = "more"
+        state covered = true
+        ZStack(alignment: .topLeading) {
+            Text("one two six").selectable().frame(height: 20)
+            if covered { Rect().frame(width: 32, height: 20).offset(x: 56).id("more").onTap {} }
+        }.fillWidth().fillHeight()
+    "#, &[plain("one two six")]);
+    page.drag([1, 10], [25, 10]);
+    assert_eq!(page.copy().as_deref(), Some("one"));
+    for covered in [true, true, false] {
+        page.set(0, Value::Bool(covered));
+        page.press([87, 10], 1, SHIFT);
+        page.release([87, 10]);
+        assert_eq!(page.copy().as_deref(), Some(if covered { "one" } else { "one two six" }));
     }
 }
 
@@ -773,5 +851,64 @@ fn double_clicking_the_last_letter_or_next_to_punctuation_selects_the_word() {
         page.press([x, 10], 2, 0);
         page.release([x, 10]);
         assert_eq!(page.copy().as_deref(), Some(expected), "{text}");
+    }
+}
+
+#[test]
+fn a_drag_over_lines_with_their_own_offsets_selects_the_same_both_ways() {
+    let page = Direct::lines("Alpha\nBravo\nGamma", [[16, 2], [8, 22], [24, 42]]);
+    for [from, to] in [[[33, 10], [47, 50]], [[47, 50], [33, 10]]] {
+        page.drag(from, to);
+        assert_eq!(page.copy().as_deref(), Some("pha\nBravo\nGam"));
+    }
+}
+
+#[test]
+fn lines_that_overlap_meet_halfway_between_their_middles() {
+    let page = Direct::lines("A\nLong second line\nLast", [[0, 4], [0, 8], [0, 44]]);
+    for (at, word) in [([2, 13], "A"), ([2, 14], "Long"), ([2, 19], "Long"), ([2, 33], "Long"), ([2, 34], "Last")] {
+        page.press(at, 2, 0);
+        page.release(at);
+        assert_eq!(page.copy().as_deref(), Some(word), "{at:?}");
+    }
+}
+
+#[test]
+fn a_press_beside_a_line_selects_nothing_and_a_drag_there_ends_at_the_line() {
+    let page = Direct::lines("Alpha\nBravo\nGamma", [[16, 2], [8, 22], [24, 42]]);
+    for at in [[15, 10], [57, 10], [7, 30], [49, 30], [23, 50], [65, 50]] {
+        page.press(at, 2, 0);
+        page.release(at);
+        assert_eq!(page.copy(), None, "{at:?}");
+    }
+    for (to, copied) in [([190, 30], "Bravo"), ([190, 10], "pha"), ([1, 50], "Bravo\n")] {
+        let from = if to[1] == 10 { [33, 10] } else { [9, 30] };
+        page.drag(from, to);
+        assert_eq!(page.copy().as_deref(), Some(copied), "{to:?}");
+    }
+}
+
+#[test]
+fn a_move_of_two_points_is_still_a_press() {
+    let page = Direct::lines("Alpha\nBravo\nGamma", [[16, 2], [8, 22], [24, 42]]);
+    for (to, copied) in [([37, 10], None), ([38, 10], Some("p")), ([33, 10], None), ([27, 10], Some("l"))] {
+        page.drag([35, 10], to);
+        assert_eq!(page.copy().as_deref(), copied, "{to:?}");
+    }
+}
+
+#[test]
+fn a_drag_after_a_double_click_takes_whole_words_over_lines() {
+    let page = Direct::lines("one two\nthree four\nfive", [[16, 2], [8, 22], [24, 42]]);
+    for (from, to, copied) in [
+        ([50, 10], [20, 30], "two\nthree"),
+        ([20, 30], [50, 10], "two\nthree"),
+        ([18, 10], [190, 10], "one two"),
+        ([26, 50], [60, 30], "four\nfive"),
+    ] {
+        page.press(from, 2, 0);
+        page.pointer("pointer", to, 0, &[int(6), int(2)]);
+        page.release(to);
+        assert_eq!(page.copy().as_deref(), Some(copied), "{from:?} {to:?}");
     }
 }

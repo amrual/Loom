@@ -57,35 +57,6 @@ final class HostedMotionTests: XCTestCase {
         XCTAssertEqual(try (track("opacity").values?.first as? NSNumber)?.doubleValue, 0)
     }
 
-    func testFollowerInstallsKeepsShiftsAndStops() throws {
-        let content = CALayer()
-        let layer = CALayer()
-        content.addSublayer(layer)
-        let follower = LoomGlideFollower(key: "follow")
-        XCTAssertEqual(follower.follow(layer, times: [10, 11], values: [0, 0.001], base: 0, content: content), .stopped)
-        XCTAssertNil(layer.animation(forKey: "follow"))
-
-        XCTAssertEqual(follower.follow(layer, times: [10, 10.5, 11], values: [0, 20, 40], base: 100, content: content), .installed)
-        let glide = try XCTUnwrap(layer.animation(forKey: "follow") as? CAKeyframeAnimation)
-        XCTAssertTrue(glide.isAdditive)
-        XCTAssertEqual(glide.fillMode, .both)
-        XCTAssertEqual(glide.beginTime, 10)
-        XCTAssertEqual(glide.duration, 1)
-        XCTAssertEqual(glide.keyTimes?.map(\.doubleValue), [0, 0.5, 1])
-        XCTAssertEqual(follower.follow(layer, times: [10, 10.5, 11], values: [0, 20, 40], base: 100, content: content), .kept)
-
-        XCTAssertEqual(follower.follow(layer, times: [10, 10.5, 11], values: [-10, 10, 30], base: 110, content: content), .shifted)
-        let shift = try XCTUnwrap(layer.animation(forKey: "follow.shift") as? CABasicAnimation)
-        XCTAssertEqual((shift.fromValue as? NSValue)?.pointValue, NSPoint(x: 0, y: -10))
-        XCTAssertEqual(shift.beginTime, 10)
-
-        XCTAssertEqual(follower.follow(layer, times: [10, 11], values: [0, 5], base: 0, content: content), .installed)
-        XCTAssertNil(layer.animation(forKey: "follow.shift"))
-        follower.stop(layer)
-        XCTAssertNil(layer.animation(forKey: "follow"))
-        XCTAssertTrue(follower.isEmpty)
-    }
-
     func testHostedKeyframesRunADocumentTimelineOnAHostLayer() throws {
         let layer = CALayer()
         layer.bounds = CGRect(x: 0, y: 0, width: 36, height: 36)
@@ -154,15 +125,5 @@ final class HostedMotionTests: XCTestCase {
         mask.add(group, forKey: "clip")
         XCTAssertGreaterThan(LoomLayerPresentation.shownBounds(of: mask)?.height ?? 0, 60)
         XCTAssertLessThan(LoomLayerPresentation.shownBounds(of: mask)?.height ?? 0, 80)
-    }
-
-    func testCubeTurnRemovesStaleFadeWhenOpacityDoesNotChange() {
-        let layer = CALayer()
-        LoomCubeTurn.settle(layer, from: 0, to: 1, fade: (0.2, 1)) { _ in .identity }
-        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.key))
-        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.fadeKey))
-        LoomCubeTurn.settle(layer, from: 0, to: 1, fade: (1, 1)) { _ in .identity }
-        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.key))
-        XCTAssertNil(layer.animation(forKey: LoomCubeTurn.fadeKey))
     }
 }

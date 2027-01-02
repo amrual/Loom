@@ -5,6 +5,12 @@ pub const MAX_LETTERS: usize = 600;
 const MAX_BANDS: usize = 160;
 const SAME: f64 = 0.01;
 
+pub fn resting(source: [f64; 4], target: [f64; 4], moves: bool) -> [f64; 2] {
+    let shift = [source[0] - target[0], source[1] - target[1]];
+    let near = shift[0].abs() <= source[2].max(target[2]) && shift[1].abs() <= source[3].max(target[3]);
+    if near && !moves { shift } else { [0.; 2] }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Letter {
     pub bytes: Range<usize>,
@@ -378,6 +384,17 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn letters_follow_nearby_text_unless_the_container_slides() {
+        let a = [30., 18., 20., 12.];
+        let b = [0., 6., 30., 8.];
+        assert_eq!(resting(a, b, false), [30., 12.]);
+        assert_eq!(resting(b, a, false), [-30., -12.]);
+        assert_eq!(resting(a, b, true), [0.; 2]);
+        assert_eq!(resting(a, [0., 6., 29., 8.], false), [0.; 2]);
+        assert_eq!(resting(a, [0., 5., 30., 8.], false), [0.; 2]);
     }
 
     #[test]

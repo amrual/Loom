@@ -61,6 +61,7 @@ final class PlatformTests: XCTestCase {
         #endif
         XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
         XCTAssertTrue(platform.formulaFonts === base.formulaFonts)
+        XCTAssertEqual(platform.makeMediaPlayer() == nil, base.makeMediaPlayer() == nil)
         XCTAssertEqual(platform.distanceString(meters: 1_500), base.distanceString(meters: 1_500))
         let sound = PlatformAACEncoderConfiguration(outputSampleRate: 48_000, outputChannels: 2, bitRate: 128_000)
         XCTAssertEqual(platform.makeAACEncoder(sound) == nil, base.makeAACEncoder(sound) == nil)

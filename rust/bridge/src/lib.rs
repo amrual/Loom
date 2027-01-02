@@ -31,7 +31,7 @@ pub use page::{
     Hosted, PageFonts, PageStyle, PageText, PageTexts, PlaybackPace, TypingHost, effect_seen, letters_arrived,
     letters_measured, media_played, page_fonts, page_presented, page_shown, page_wait, picture_shown, settling_edge, with_page_surface, shows_edit_menu,
     PageLetter, PageLetters, PageLine, PagePoint, PageSpots, PointedLink, set_dictionary, set_page_spots, set_page_texts, set_text_queries, set_typing_host, wake_for_every_frame, window_finger, window_pointer, window_scroll,
-    Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, keeps_wheel, place_spoken, scroll_places,
+    Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, ask_hits, holds_slot, inner_slots, keeps_wheel, place_spoken, scroll_places,
     with_detached_page, with_page_snapshot, with_painted_page, with_presented_page,
 };
 pub use page::commands;
@@ -67,6 +67,7 @@ pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_
 #[doc(hidden)]
 pub use border::{loom_page_accessibility_action, loom_bridge_read, loom_page_answer, loom_page_input, loom_page_motion, loom_page_observe, loom_page_open_hosted};
 pub use page::pointer_lock::{PointerCaptureHost, pointer_lock, set_pointer_capture};
+pub use page::press_pass::{passed_press, set_press_wake, take_passed_press};
 
 use std::{
     any::Any,
@@ -149,9 +150,13 @@ pub fn keep<T: Any + Send + Sync>(
         return REFUSED_ANSWER;
     };
     let length = length(&value);
+    keep_shared(Arc::new(value), length)
+}
+
+fn keep_shared(value: Arc<dyn Any + Send + Sync>, length: usize) -> LoomBridgeAnswer {
     let id = LAST.fetch_add(1, Ordering::Relaxed) + 1;
     let mut kept = KEPT.write().unwrap_or_else(PoisonError::into_inner);
-    kept.insert(id, Arc::new(value));
+    kept.insert(id, value);
     LoomBridgeAnswer {
         id,
         length,

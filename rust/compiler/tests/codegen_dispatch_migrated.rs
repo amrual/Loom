@@ -130,6 +130,23 @@ fn plain_hover_omits_the_pointer_property() {
 }
 
 #[test]
+fn symbol_emits_one_record_and_rejects_unknown_or_repeated_labels() {
+    use loom_compiler::{PropValue, Record, Value};
+    let image = |args: &str| format!(r#"Image("lock.fill").symbol({args}).frame(width: 24, height: 24)"#);
+    let doc = compiled(&image(r#"size: 18, weight: .semibold, fallback: "icon.optionLock""#)).unwrap().document;
+    let symbols = doc.nodes.iter().flat_map(|n| &n.props).filter(|p| p.key == PropKey::Symbol);
+    let record = Record::from_pairs([
+        ("size".into(), Value::Int(18)),
+        ("weight".into(), Value::string("semibold")),
+        ("fallback".into(), Value::string("icon.optionLock")),
+    ]);
+    assert!(symbols.map(|p| &p.value).eq([&PropValue::Constant(Value::Record(record))]));
+    for args in ["scale: 2", "size: 2, size: 3"] {
+        assert!(compiled(&image(args)).is_err(), "{args}");
+    }
+}
+
+#[test]
 fn grayscale_and_rendering_mode_reject_other_arguments() {
     for modifier in [
         "grayscale()", "grayscale(1)", "grayscale(linear: true, amount: 1)",

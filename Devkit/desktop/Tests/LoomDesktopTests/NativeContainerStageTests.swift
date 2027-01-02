@@ -13,7 +13,7 @@ final class NativeContainerStageTests: LayerWindowTestCase {
         private let layer: SimpleLayer
 
         init(_ layer: SimpleLayer) { (self.layer, nativeHost) = (layer, LoomLayerView(layer)) }
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
         func frame(for rect: CGRect) -> CGRect {
             layer.frame = CGRect(origin: .zero, size: rect.size)
             return rect

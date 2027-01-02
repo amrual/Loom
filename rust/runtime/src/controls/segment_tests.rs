@@ -1104,3 +1104,40 @@ fn a_spring_is_remembered_until_it_settles() {
     assert_eq!(s.select(2., false, 10.1, false).transition, Transition::Immediate);
     assert_eq!(s.position, Some(2.));
 }
+
+#[test]
+fn zero_width_adjacent_slots_do_not_produce_nan_position_during_drag() {
+    assert_eq!(position(-5., &[frame(0., 0., 0., 30.), frame(0., 0., 0., 30.)]), 0.);
+    assert_eq!(
+        position(-5., &[frame(0., 0., 0., 30.), frame(0., 0., 0., 30.), frame(0., 0., 20., 30.)]),
+        0.
+    );
+    assert_eq!(
+        position(5., &[frame(0., 0., 0., 30.), frame(0., 0., 0., 30.), frame(0., 0., 20., 30.)]),
+        1.5
+    );
+    assert_eq!(
+        position(25., &[frame(20., 0., 0., 30.), frame(20., 0., 0., 30.), frame(0., 0., 20., 30.)]),
+        0.
+    );
+    assert_eq!(
+        position(0., &[frame(-f64::MAX, 0., 0., 30.), frame(f64::MAX, 0., 0., 30.)]),
+        0.
+    );
+    assert_eq!(
+        position(0., &[frame(40., 0., 20., 30.), frame(10., 0., 20., 30.), frame(80., 0., 20., 30.)]).to_bits(),
+        0.0f64.to_bits()
+    );
+    let compact = Compact::read([30., 12., 0., 0., 0., 0.2, 0.]).unwrap();
+    let style = Style {
+        size: p(20., 30.),
+        custom: Some(compact),
+        ..Default::default()
+    };
+    let mut s = Segments::default();
+    s.choice.index = Some(2);
+    s.layout.set(style, &[0., 0., 20.]);
+    assert!(s.press(p(10., 15.)));
+    assert_eq!(s.drag(p(-5., 15.)), Selection(0., false));
+    assert_eq!(s.release(p(-5., 15.)), (Some(Pick { index: 0, changed: true }), Selection(0., true)));
+}

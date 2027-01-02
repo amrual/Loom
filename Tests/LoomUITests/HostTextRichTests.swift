@@ -28,18 +28,17 @@ final class HostTextRichTests: HostTextTestCase {
     }
 
     private func view(_ id: String, text: String) throws -> LoomMacPageView {
-        let source = """
+        let span: LoomRecord = ["text": .string(text), "host": .string(id)]
+        return try openPage("""
         state message = []
         ZStack { Text(spans: message).font(size: 13).id("t") }
-        """
-        let span: LoomRecord = ["text": .string(text), "host": .string(id)]
-        let view = openPage(document: try LoomCompiler.compile(source), theme: .light, initialState: ["message": .list([.record(span)])],
-                            frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: .app, rendersInitially: false)
-        view.updateNow()
-        return view
+        """, width: 300, height: 120, state: ["message": .list([.record(span)])], trust: .app)
     }
 
-    private func textBox(_ view: LoomMacPageView) throws -> TextBox { try XCTUnwrap(view.element(id: "t").map { view.text.box($0, maxWidth: $0.frame.width) }) }
+    private func textBox(_ view: LoomMacPageView) throws -> TextBox {
+        let item = try XCTUnwrap(view.element(id: "t"))
+        return view.text.box(item, maxWidth: item.frame.width)
+    }
 
     private func reveal(_ view: LoomMacPageView, _ rect: CGRect, times: Int = 1) throws {
         let frame = try XCTUnwrap(view.pageRect(id: "t", skipHidden: true))
@@ -155,8 +154,7 @@ final class HostTextRichTests: HostTextTestCase {
         ZStack { Text(spans: message).textAlign(.center).frame(width: width, height: 28).id("line") }
         """)
         let message: Value = .list([.record(["text": .string("Hidden words here"), "host": .string(id)])])
-        let mounted = openPage(document: doc, initialState: ["message": message], frame: NSRect(x: 0, y: 0, width: 320, height: 120), trust: .app, rendersInitially: false)
-        mounted.updateNow()
+        let mounted = openPage(document: doc, initialState: ["message": message], frame: NSRect(x: 0, y: 0, width: 320, height: 120), trust: .app)
         let layer = try XCTUnwrap(mounted.attachmentLayers(id: "line").first)
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
         let original = try XCTUnwrap(layer.contents as AnyObject?)
@@ -171,9 +169,8 @@ final class HostTextRichTests: HostTextTestCase {
         XCTAssertNotNil(layer.contents)
         XCTAssertFalse(layer.contents as AnyObject? === original)
         passes = 0
-        mounted.text.scale *= 2
+        _ = mounted.prepareScale(.init(percent: 100, backing: mounted.text.scale * 2))
         mounted.renderAtNewScale()
-        mounted.updateNow()
         XCTAssertEqual(passes, 1)
     }
 
@@ -201,7 +198,6 @@ final class HostTextRichTests: HostTextTestCase {
         XCTAssertEqual(reveals, 0)
         try reveal(mounted, rect, times: 2)
         XCTAssertEqual(reveals, 1)
-        mounted.updateNow(); mounted.updateNow()
         XCTAssertNil(layer.sublayers?.first { $0 is LiveTextLayer })
     }
 
@@ -258,23 +254,25 @@ final class HostTextRichTests: HostTextTestCase {
         """)
         let span: LoomRecord = ["text": .string(text), "host": .string(id)]
         let view = openPage(document: document, theme: .light, initialState: ["message": .list([.record(span)])],
-                            frame: CGRect(x: 0, y: 0, width: 300, height: 120), trust: .app, rendersInitially: false)
+                            frame: CGRect(x: 0, y: 0, width: 300, height: 120), trust: .app)
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
-        view.updateNow()
-
-        let strip = try XCTUnwrap(view.element(id: "strip")), content = try XCTUnwrap(view.element(id: "t"))
-        let frame = view.rect(of: content)
+        let strip = try XCTUnwrap(view.element(id: "strip"))
+        let frame = try XCTUnwrap(view.pageRect(id: "t"))
         XCTAssertFalse(view.session.handle?.observe([.string("concealed"), .double(frame.minX + rect.midX), .double(frame.minY + rect.midY)]) != nil, "text=\(frame), strip=\(view.rect(of: strip)), contentWidth=\(strip.contentSize.width), offset=\(strip.scrollOffset)")
-        view.scrollWheel(with: wheel(dx: -120), at: CGPoint(x: strip.frame.midX, y: strip.frame.midY))
-        view.updateNow()
+        click(view, CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY))
+        XCTAssertEqual(revealed, 0)
+        view.scrollWheel(with: wheel(dx: -120, phase: 2), at: CGPoint(x: strip.frame.midX, y: strip.frame.midY))
         let visible = try XCTUnwrap(view.pageRect(id: "t"))
+        XCTAssertEqual(visible.minX, frame.minX - 120)
         let point = CGPoint(x: visible.minX + rect.midX, y: visible.minY + rect.midY)
-        XCTAssertTrue(view.session.handle?.observe([.string("concealed"), .double(point.x), .double(point.y)]) != nil, "text=\(visible), point=\(point), offset=\(strip.scrollOffset)")
 
+        XCTAssertTrue(view.session.handle?.observe([.string("concealed"), .double(point.x), .double(point.y)]) != nil, "text=\(visible), point=\(point), offset=\(strip.scrollOffset)")
         click(view, point)
         XCTAssertEqual(revealed, 1)
         XCTAssertFalse(view.session.handle?.observe([.string("concealed"), .double(point.x), .double(point.y)]) != nil)
+        click(view, point)
+        XCTAssertEqual(revealed, 1)
     }
 
     func testHostSpoilersUseTheRegisteredRectsAndHideTheGlyphsUntilShown() throws {

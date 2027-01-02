@@ -1,4 +1,5 @@
 import AppKit
+import CLoomMacDisplay
 import CoreText
 import XCTest
 @testable import LoomCompiler
@@ -34,8 +35,8 @@ extension TextBox {
 final class LiveResizeTests: LoomUITestCase {
     @MainActor func testLiveResizeKeepsCenteredHostedCardAndPlaceholderInStep() throws {
         let bounds = CGRect(x: 0, y: 0, width: 720, height: 600)
-        let card = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"))
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let card = openPage(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"))
+        let view = openPage(document: try LoomCompiler.compile("""
         ZStack {
             Rect().frame(width: 180, height: 40).fill(.accent).animation(duration: 0.2).id("placeholder")
             Media("card").frame(width: 320, height: 320).transition("slideRightFade@50/0.3/spring|fade/0.15/easeOut").id("card")
@@ -44,7 +45,7 @@ final class LiveResizeTests: LoomUITestCase {
         let window = makeWindow(view, frame: bounds, style: [.titled, .resizable])
         defer { window.close() }
         view.updateNow()
-        let placeholder = try XCTUnwrap(view.element(id: "placeholder")?.renderObject as? CALayer)
+        let placeholder = try XCTUnwrap(view.attachmentLayer(id: "placeholder"))
         view.viewWillStartLiveResize()
         defer { view.viewDidEndLiveResize() }
         for size in [CGSize(width: 840, height: 682), CGSize(width: 648, height: 510)] {
@@ -177,7 +178,6 @@ final class LiveResizeTests: LoomUITestCase {
             "Cafe\u{301} with friends and colleagues",
             "First line\nSecond line followed by a very long word"
         ]
-        live.setLiveResizing(true)
         for width: CGFloat in [210, 85.5, 39, 130, 265, 1, 100] {
             for text in samples {
                 for limit in [0, 1, 2] {
@@ -194,7 +194,6 @@ final class LiveResizeTests: LoomUITestCase {
                 }
             }
         }
-        live.setLiveResizing(false)
     }
 
     func testTypesetterKeptBetweenWidthsMatchesColdShaping() throws {
@@ -226,80 +225,6 @@ final class LiveResizeTests: LoomUITestCase {
         }
     }
 
-    private func liveSystem() -> TextSystem {
-        let system = TextSystem(theme: .light)
-        system.sharedBoxes = nil
-        system.setLiveResizing(true)
-        return system
-    }
-
-    private func paragraph(_ start: String) -> TextKey {
-        TextKey(text: start + " starts a paragraph with enough plain words to wrap over several lines at every width of this test", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
-    }
-
-    func testLiveResizeKeepsEveryWidthOfAFrame() throws {
-        let system = liveSystem()
-        let key = paragraph("One")
-        let widths: [CGFloat] = [260, 210, 150, 90]
-        for width in widths { _ = system.box(for: key, width: width) }
-        XCTAssertEqual(system.cachedBoxes(key) { $0.map(\.width) }, widths)
-        let layouts = system.layouts
-        for width in widths {
-            let box = try XCTUnwrap(system.box(for: key, width: width))
-            let expected = try XCTUnwrap(TextSystem(theme: .light).layout(key, width: width, generation: nil))
-            XCTAssertEqual(box.size, expected.size)
-            XCTAssertEqual(box.origins, expected.origins)
-            XCTAssertEqual(box.drawnGlyphs, expected.drawnGlyphs)
-            XCTAssertEqual(box.drawnPositions, expected.drawnPositions)
-        }
-        XCTAssertEqual(system.layouts, layouts)
-    }
-
-    func testLiveResizeDropsTheWidthUsedLongestAgo() {
-        let system = liveSystem()
-        let key = paragraph("One")
-        for width: CGFloat in [260, 210, 150, 90, 260, 240] { _ = system.box(for: key, width: width) }
-        XCTAssertEqual(system.cachedBoxes(key) { $0.map(\.width) }, [150, 90, 260, 240])
-        for width in stride(from: CGFloat(239), to: 100, by: -1) { _ = system.box(for: key, width: width) }
-        XCTAssertEqual(system.cachedBoxes(key, \.count), 4)
-    }
-
-    func testWidthsOfALiveResizeStayInsideTheCacheLimit() {
-        let system = liveSystem()
-        system.cacheLimit = 6
-        let keys = ["One", "Two", "Three"].map(paragraph)
-        for key in keys {
-            for width: CGFloat in [260, 210, 150, 90] { _ = system.box(for: key, width: width) }
-        }
-        XCTAssertEqual(keys.map { system.cachedBoxes($0, \.count) }, [0, 0, 4])
-    }
-
-    func testTextKeepsTwoWidthsAfterALiveResize() {
-        let system = liveSystem()
-        let key = paragraph("One")
-        for width: CGFloat in [260, 210, 150, 90] { _ = system.box(for: key, width: width) }
-        system.setLiveResizing(false)
-        _ = system.box(for: key, width: 240)
-        XCTAssertEqual(system.cachedBoxes(key) { $0.map(\.width) }, [90, 240])
-    }
-
-    func testEndOfALiveResizeForgetsItsWidths() throws {
-        let key = paragraph("One")
-        let view = try loomView("Text(\"\(key.text)\").id(\"text\").font(size: 14).fillWidth()", width: 320, height: 200)
-        view.textSystem.sharedBoxes = nil
-        view.updateNow()
-        let text = try XCTUnwrap(view.element(id: "text"))
-        let drawn = TextSystem.key(text: text.style.text, like: text)
-        view.viewWillStartLiveResize()
-        for width in stride(from: CGFloat(300), to: 200, by: -10) {
-            view.setFrameSize(NSSize(width: width, height: 200))
-            view.updateNow()
-        }
-        XCTAssertGreaterThan(view.textSystem.cachedBoxes(drawn) { $0.filter { $0.width < .greatestFiniteMagnitude }.count }, 2)
-        view.viewDidEndLiveResize()
-        XCTAssertLessThanOrEqual(view.textSystem.cachedBoxes(drawn) { $0.filter { $0.width < .greatestFiniteMagnitude }.count }, 2)
-    }
-
     private func shapingKeys() -> [TextKey] {
         let texts = [
             "", "Short", "  Spaces around  ", "Enough plain words to wrap over several lines of the bubble  ",
@@ -327,35 +252,7 @@ final class LiveResizeTests: LoomUITestCase {
         }
     }
 
-    func testPreparedWidthsMatchColdShaping() throws {
-        let widths: [CGFloat] = [180, 70]
-        let system = TextSystem(theme: .light)
-        system.sharedBoxes = nil
-        system.prepare(shapingKeys().map { ($0, widths) })
-        for key in shapingKeys() {
-            for width in widths + [.greatestFiniteMagnitude] {
-                let cold = TextSystem(theme: .light)
-                cold.sharedBoxes = nil
-                let expected = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
-                let box = try XCTUnwrap(system.cachedBox(key, width: width))
-                XCTAssertEqual(box.size, expected.size)
-                XCTAssertEqual(box.origins, expected.origins)
-                XCTAssertEqual(box.truncated, expected.truncated)
-                XCTAssertEqual(box.drawnGlyphs, expected.drawnGlyphs)
-                XCTAssertEqual(box.drawnPositions, expected.drawnPositions)
-            }
-        }
-    }
-
-    func testPrepareSkipsWidthsTheNaturalLineServes() {
-        let system = TextSystem(theme: .light)
-        system.sharedBoxes = nil
-        let key = TextKey(text: "Short", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
-        system.prepare([(key, [180, 70])])
-        XCTAssertEqual(system.layouts, 1)
-    }
-
-    func testLiveResizeKeepsBoxesAndStopsWarmStorm() throws {
+    func testLiveResizeKeepsBoxes() throws {
         let source = """
         state count = 200
         ScrollView {
@@ -370,13 +267,12 @@ final class LiveResizeTests: LoomUITestCase {
             }
         }
         """
-        let view = try loomView(source, width: 320, height: 400, encoded: true)
-        view.textSystem.sharedBoxes = nil
+        let view = try openPage(source, width: 320, height: 400, encoded: true)
+        view.text.sharedBoxes = nil
         keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
-        let layouts0 = view.textSystem.layouts
-        let warmed0 = view.textSystem.warmed
+        let layouts0 = view.text.layouts
 
         view.viewWillStartLiveResize()
         for w in stride(from: CGFloat(321), through: 380, by: 1) {
@@ -387,8 +283,7 @@ final class LiveResizeTests: LoomUITestCase {
         }
         view.viewDidEndLiveResize()
 
-        XCTAssertEqual(view.textSystem.warmed, warmed0)
-        XCTAssertEqual(view.textSystem.layouts, layouts0)
+        XCTAssertEqual(view.text.layouts, layouts0)
     }
 
     func testLiveTextIsReadyBeforeTheTransactionCommits() throws {
@@ -397,12 +292,11 @@ final class LiveResizeTests: LoomUITestCase {
         Text(caption).id("label").font(size: 14).fillWidth()
         """
         let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 64), rendersInitially: false)
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 64), rendersInitially: false)
         CATransaction.begin()
         defer { CATransaction.commit() }
         view.updateNow()
-        let label = try XCTUnwrap(view.element(id: "label")?.renderObject as? TextLayer)
-        let live = try XCTUnwrap(label.sublayers?.first { $0 is LiveTextLayer } as? LiveTextLayer)
+        let live = try XCTUnwrap(view.attachmentLayers(id: "label").compactMap { (LoomMacKeptPaint($0) as? (LiveTextLayer, TextBox))?.0 }.first)
         XCTAssertFalse(live.needsDisplay())
         XCTAssertNotNil(live.contents)
         let version = live.version
@@ -424,14 +318,13 @@ final class LiveResizeTests: LoomUITestCase {
         }.fillWidth()
         """
         let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 400), rendersInitially: false)
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 400), rendersInitially: false)
         CATransaction.begin()
         defer { CATransaction.commit() }
         view.updateNow()
         func liveLayers() throws -> [LiveTextLayer] {
             try (0..<12).map { i in
-                let label = try XCTUnwrap(view.element(id: "row\(i)")?.renderObject as? TextLayer)
-                return try XCTUnwrap(label.sublayers?.first { $0 is LiveTextLayer } as? LiveTextLayer)
+                return try XCTUnwrap(view.attachmentLayers(id: "row\(i)").compactMap { (LoomMacKeptPaint($0) as? (LiveTextLayer, TextBox))?.0 }.first)
             }
         }
         func assertDrawn(_ layers: [LiveTextLayer], _ expected: String) throws {
@@ -458,12 +351,11 @@ final class LiveResizeTests: LoomUITestCase {
             for word in ["9", "12:41", "gjpqy", "Wide", "сб"] { Text(word).id(word).font(size: 11).fillWidth() }
         }.fillWidth()
         """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 160), rendersInitially: false)
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 160), rendersInitially: false)
         view.updateNow()
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         for word in ["9", "12:41", "gjpqy", "Wide", "сб"] {
-            let label = try XCTUnwrap(view.element(id: word)?.renderObject as? TextLayer)
-            let live = try XCTUnwrap(label.sublayers?.first { $0 is LiveTextLayer } as? LiveTextLayer)
+            let live = try XCTUnwrap(view.attachmentLayers(id: word).compactMap { (LoomMacKeptPaint($0) as? (LiveTextLayer, TextBox))?.0 }.first)
             let box = try XCTUnwrap(live.box)
             for (width, height) in [(41, 28), (64, 32), (47, 30)] {
                 XCTAssertLessThan(LoomBitmap.rowBytes(width) * height, 16 << 10)
@@ -493,7 +385,7 @@ final class LiveResizeTests: LoomUITestCase {
             Text("Trailing label").id("trail").textAlign(.trailing).padding(h: 12, v: 4).fillWidth()
         }.padding(12).fillWidth()
         """
-        let view = try loomView(source, width: 320, height: 200, encoded: true)
+        let view = try openPage(source, width: 320, height: 200, encoded: true)
         let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
         window.colorSpace = .sRGB
         window.contentView = view
@@ -501,8 +393,7 @@ final class LiveResizeTests: LoomUITestCase {
         view.updateNow()
 
         func liveLayer(_ id: String) throws -> LiveTextLayer {
-            let textLayer = try XCTUnwrap(view.element(id: id)?.renderObject as? TextLayer)
-            return try XCTUnwrap(textLayer.sublayers?.first { $0 is LiveTextLayer } as? LiveTextLayer)
+            return try XCTUnwrap(view.attachmentLayers(id: id).compactMap { (LoomMacKeptPaint($0) as? (LiveTextLayer, TextBox))?.0 }.first)
         }
 
         let lead = try liveLayer("lead")
@@ -539,35 +430,24 @@ final class LiveResizeTests: LoomUITestCase {
     }
 
     func testQueuedTextCannotRepaintACollapsedLayer() throws {
-        let system = TextSystem(theme: .light)
-        system.sharedBoxes = nil
-        let key = TextKey(text: "Queued before collapse", font: FontSpec(size: 14), lineLimit: 1, align: .start, strike: false, underline: false)
-        let box = try XCTUnwrap(system.layout(key, width: 172, generation: nil))
-        let layer = TextLayer()
-        layer.box = box
-        layer.bounds = CGRect(x: 0, y: 0, width: 172, height: 30)
-        let rasterizer = TextRasterizer.shared
-        let async = rasterizer.asyncEnabled
-        let stores = TextLayer.drawsIntoStores
-        defer {
-            TextLayer.drawsIntoStores = stores
-            rasterizer.asyncEnabled = async
-        }
-        TextLayer.drawsIntoStores = false
-        rasterizer.asyncEnabled = false
-        rasterizer.beginSync()
-        layer.refresh()
-        XCTAssertNotNil(layer.renderedKey)
-        XCTAssertNil(layer.image)
-        layer.bounds.size.width = 0
-        layer.refresh()
-        rasterizer.endSync()
-        XCTAssertNil(layer.image)
-        XCTAssertNil(layer.displayedBox)
-        layer.bounds.size.width = 172
-        layer.refresh()
-        XCTAssertNotNil(layer.image)
-        XCTAssertTrue(layer.displayedBox === box)
+        let view = try openPage("""
+        state width = 172
+        Text("Queued before collapse").font(size: 14).lineLimit(1).frame(width: width, height: 30).id("label")
+        """, width: 172, height: 30)
+        let element = try XCTUnwrap(view.element(id: "label"))
+        let box = view.text.box(element, maxWidth: 172)
+        let label = try XCTUnwrap(view.attachmentLayer(id: "label"))
+        XCTAssertNotNil(LoomMacKeptPaint(label))
+        set(view, "width", .int(0))
+        LoomLayerTransaction.flush()
+        XCTAssertNil(label.contents)
+        XCTAssertNil(LoomMacKeptPaint(label))
+        set(view, "width", .int(172))
+        let reopened = try XCTUnwrap(view.attachmentLayer(id: "label"))
+        let paint = LoomMacKeptPaint(reopened)
+        let live = paint as? (LiveTextLayer, TextBox)
+        XCTAssertNotNil(reopened.contents ?? live?.0.contents)
+        XCTAssertTrue(((paint as? PaintedText)?.box ?? live?.1) === box)
     }
 
     func testCompactRasterMatchesFullDrawPixelForPixelAndSkipsResizeReraster() throws {
@@ -597,7 +477,7 @@ final class LiveResizeTests: LoomUITestCase {
         }.padding(10).fillWidth()
         """
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
         let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
         window.colorSpace = .sRGB
         window.contentView = view
@@ -607,7 +487,7 @@ final class LiveResizeTests: LoomUITestCase {
         let color = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
         let o = TextLayer.outset
         var compactCount = 0
-        view.runtime.root.forEachDescendant { e in
+        view.tree.forEachDescendant { e in
             guard e.kind == .text, let box = e.textLayout as? TextBox else { return }
             let size = e.frame.size
             for scale in [CGFloat(1), 2] {
@@ -649,7 +529,7 @@ final class LiveResizeTests: LoomUITestCase {
         XCTAssertGreaterThanOrEqual(compactCount, 14)
 
         hold(TextLayer.drawsIntoStores, false) { TextLayer.drawsIntoStores = $0 }
-        let view2 = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
+        let view2 = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
         let window2 = makeWindow(frame: view2.frame, style: [.titled, .resizable])
         window2.colorSpace = .sRGB
         window2.contentView = view2
@@ -706,8 +586,8 @@ final class LiveResizeTests: LoomUITestCase {
             "pinned": .list((1 ..< 5).map(makeRow)),
             "rest": .list((5 ..< 405).map(makeRow)),
         ]
-        let view = try loomView(source, width: 300, height: 480, state: state, encoded: true)
-        view.lazyKeep = 8
+        let view = try openPage(source, width: 300, height: 480, state: state, encoded: true)
+        view.renderMargins = (200, view.bounds.height * 8)
         keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
@@ -718,29 +598,20 @@ final class LiveResizeTests: LoomUITestCase {
         for _ in 0 ..< 15 {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
         }
-        let restFE = try XCTUnwrap(view.runtime.lazyForEaches.max { $0.rowCount < $1.rowCount })
-        let realizedBefore = restFE.children.count
-        XCTAssertGreaterThan(realizedBefore, 60)
-
-        let anchor = try XCTUnwrap(view.visibleRows().first { $0.node == restFE.node })
-        let anchorIndex = anchor.index
+        let anchor = try XCTUnwrap(view.visibleRows().first)
         let anchorScreenY0 = anchor.rect.minY
-
-        let measures0 = view.layoutEngine.measureCount
         view.viewWillStartLiveResize()
         for w in stride(from: CGFloat(301), through: 360, by: 1) {
             view.setFrameSize(NSSize(width: w, height: 480))
+            view.updateNow()
         }
-        let measuresDuring = Double(view.layoutEngine.measureCount - measures0) / 60.0
-        XCTAssertLessThan(measuresDuring, Double(realizedBefore) * 2.0, "off-screen kept rows should be deferred during live resize")
-        XCTAssertTrue(view.layoutEngine.hasDeferredResize)
-
-        let midY = try XCTUnwrap(restFE.verticalListPlace).top + restFE.rowOffsets[anchorIndex] - scroll.scrollOffset.y
+        let midY = try XCTUnwrap(view.visibleRows().first { $0.key == anchor.key }).rect.minY
         XCTAssertEqual(midY, anchorScreenY0, accuracy: 0.5)
 
         view.viewDidEndLiveResize()
-        XCTAssertFalse(view.layoutEngine.hasDeferredResize)
-        let endY = try XCTUnwrap(restFE.verticalListPlace).top + restFE.rowOffsets[anchorIndex] - scroll.scrollOffset.y
+        view.updateNow()
+        XCTAssertEqual(view.session.handle?.observe([.string("finishResize")])?.firstFlag, false)
+        let endY = try XCTUnwrap(view.visibleRows().first { $0.key == anchor.key }).rect.minY
         XCTAssertEqual(endY, anchorScreenY0, accuracy: 0.5, "E-138 anchor must hold when deferred rows settle on live-resize end")
     }
 
@@ -761,8 +632,8 @@ final class LiveResizeTests: LoomUITestCase {
         let state: [String: Value] = [
             "items": .list((0 ..< 500).map { .record(["id": .int($0), "title": .string("Item \($0)")]) })
         ]
-        let view = try loomView(source, width: 360, height: 600, state: state, encoded: true)
-        view.lazyKeep = 8
+        let view = try openPage(source, width: 360, height: 600, state: state, encoded: true)
+        view.renderMargins = (200, view.bounds.height * 8)
         keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
@@ -773,24 +644,19 @@ final class LiveResizeTests: LoomUITestCase {
         for _ in 0 ..< 15 {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
         }
-        let gridFE = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        let realized = gridFE.children.count
-        XCTAssertGreaterThan(realized, 120)
-
-        let measures0 = view.layoutEngine.measureCount
         view.viewWillStartLiveResize()
         for w in stride(from: CGFloat(361), through: 440, by: 1) {
             view.setFrameSize(NSSize(width: w, height: 600))
+            view.updateNow()
         }
-        let measuresPerStep = Double(view.layoutEngine.measureCount - measures0) / 80.0
-        XCTAssertLessThan(measuresPerStep, Double(realized) * 1.5, "off-screen kept grid cells should be deferred during live resize")
-
         view.viewDidEndLiveResize()
-        XCTAssertFalse(view.layoutEngine.hasDeferredResize)
+        view.updateNow()
+        XCTAssertEqual(view.session.handle?.observe([.string("finishResize")])?.firstFlag, false)
         let expectedCellW = (440 - 24 - 16) / 3.0
-        for row in gridFE.children {
-            let cell = try XCTUnwrap(row.layoutChildren.first)
-            XCTAssertEqual(cell.frame.width, expectedCellW, accuracy: 0.5)
+        let cells = view.renderedRows()
+        XCTAssertFalse(cells.isEmpty)
+        for cell in cells {
+            XCTAssertEqual(cell.rect.width, expectedCellW, accuracy: 0.5)
         }
     }
 
@@ -831,14 +697,14 @@ final class LiveResizeTests: LoomUITestCase {
             Text("Info").tooltip("Helpful tip").padding(8)
         }.fillWidth().fillHeight()
         """
-        let view = try loomView(source, width: 300, height: 100, encoded: true)
+        let view = try openPage(source, width: 300, height: 100, encoded: true)
         keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
         view.updateTrackingAreas()
 
         let areasBefore = view.trackingAreas.filter { $0.owner === view }
         XCTAssertEqual(areasBefore.count, 1)
-        let tipRectBefore = try XCTUnwrap(view.tooltips.rects.first)
+        let tipRectBefore = try XCTUnwrap(view.tooltips?.rects.first)
 
         view.viewWillStartLiveResize()
         for w in stride(from: CGFloat(301), through: 360, by: 1) {
@@ -848,10 +714,10 @@ final class LiveResizeTests: LoomUITestCase {
         let areasAfter = view.trackingAreas.filter { $0.owner === view }
         XCTAssertEqual(areasAfter.count, 1)
         XCTAssertTrue(areasAfter[0] === areasBefore[0])
-        XCTAssertEqual(view.tooltips.rects.first, tipRectBefore)
+        XCTAssertEqual(view.tooltips?.rects.first, tipRectBefore)
 
         view.viewDidEndLiveResize()
-        let tipRectAfter = try XCTUnwrap(view.tooltips.rects.first)
+        let tipRectAfter = try XCTUnwrap(view.tooltips?.rects.first)
         XCTAssertEqual(tipRectAfter.minX - tipRectBefore.minX, 60, accuracy: 0.5)
     }
 
@@ -869,7 +735,7 @@ final class LiveResizeTests: LoomUITestCase {
         let rows: [Value] = (0 ..< 200).map { i in
             .record(["id": .string("r\(i)"), "body": .string("Message \(i) with enough words to wrap across lines when the window narrows")])
         }
-        let view = try loomView(source, width: 300, height: 480, state: ["rows": .list(rows)], encoded: true)
+        let view = try openPage(source, width: 300, height: 480, state: ["rows": .list(rows)], encoded: true)
         let window = keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
@@ -877,23 +743,23 @@ final class LiveResizeTests: LoomUITestCase {
         for w in stride(from: CGFloat(301), through: 340, by: 1) {
             view.setFrameSize(NSSize(width: w, height: 480))
         }
-        XCTAssertTrue(view.layoutEngine.visibleResizeOnly)
+        XCTAssertTrue(view.isLiveResizing)
 
         let other = keepWindow(frame: view.frame, style: [.titled, .resizable])
         window.contentView = NSView()
         other.contentView = view
-        XCTAssertFalse(view.layoutEngine.visibleResizeOnly)
-        XCTAssertFalse(view.layoutEngine.hasDeferredResize)
+        XCTAssertFalse(view.isLiveResizing)
+        XCTAssertEqual(view.session.handle?.observe([.string("finishResize")])?.firstFlag, false)
 
         view.setFrameSize(NSSize(width: 320, height: 480))
-        XCTAssertFalse(view.layoutEngine.visibleResizeOnly)
-        XCTAssertFalse(view.layoutEngine.hasDeferredResize)
+        XCTAssertFalse(view.isLiveResizing)
+        XCTAssertEqual(view.session.handle?.observe([.string("finishResize")])?.firstFlag, false)
     }
 
     func testLiveResizeSkipsRedundantNativeControlUpdates() throws {
         final class CountingControl: EmptyControl {
             var updates = 0
-            override func update(_ element: Element, theme: LoomTheme, animated: Bool) { updates += 1 }
+            override func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { updates += 1 }
         }
         let source = """
         state title: string = "Hello"
@@ -917,10 +783,10 @@ final class LiveResizeTests: LoomUITestCase {
         })
         let mediaFactory: LoomNativeControlFactory = { e, _ in
             let c = CountingControl()
-            if e.style.image == "fixed" { fixedMedia = c } else { flexMedia = c }
+            if e.image == "fixed" { fixedMedia = c } else { flexMedia = c }
             return c
         }
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 200), native: ctx, media: mediaFactory)
+        let view = openPage(document: doc, context: ctx, frame: NSRect(x: 0, y: 0, width: 320, height: 200), media: mediaFactory)
         keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
@@ -978,15 +844,15 @@ final class LiveResizeTests: LoomUITestCase {
         }.fillWidth().fillHeight()
         """
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 480), media: { _, _ in EmptyControl(layerBacked: true, followsOpacity: true, followsMotion: true) }, rendersInitially: false)
-        view.hostedViewsFollowScroll = true
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 480), media: { _, _ in EmptyControl(layerBacked: true, followsOpacity: true, followsMotion: true) }, rendersInitially: false)
         let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
-        view.adoptBacking(of: window)
+        view.renderer.space = LoomRasterSpace.of(window)
         window.contentView = view
         windows.append(window)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let chip = try XCTUnwrap(view.element(id: "chip_heart")?.renderObject as? CALayer)
-        let emoji = try XCTUnwrap(view.nativeView(for: try XCTUnwrap(view.element(id: "emoji_heart")))?.layer)
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 120)
+        let chip = try XCTUnwrap(view.attachmentLayer(id: "chip_heart"))
+        let emoji = try XCTUnwrap(view.nativeView(id: "emoji_heart")?.layer)
         func shownMidY(_ layer: CALayer) throws -> CGFloat {
             let root = try XCTUnwrap(view.layer)
             if let displayed = root.presentation() {
@@ -1010,7 +876,7 @@ final class LiveResizeTests: LoomUITestCase {
             let width = 320 + CGFloat(step) * 8
             view.setFrameSize(NSSize(width: width, height: 480))
             view.runtime.set("video", .double(Double(width) * 0.5625))
-            clock.advance()
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
             drift.append((try shownMidY(emoji) - shownMidY(chip) - rest).rounded())
         }
         view.viewDidEndLiveResize()

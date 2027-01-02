@@ -123,4 +123,19 @@ mod tests {
         params[2] = f64::INFINITY;
         assert!(paint(&page, &params, &mut pixels).is_none());
     }
+
+    #[test]
+    fn left_aligned_block_stays_flush_and_right_aligned_block_gets_bottom_left_fillet() {
+        let page = Page { width: 80, height: 40, bytes_per_row: 320, is_opaque: false };
+        let mut pixels = vec![0; page.bytes_per_row * page.height];
+        let alpha = |pixels: &[u8], x: usize, y: usize| pixels[y * 320 + 4 * x + 3];
+
+        let left_aligned = [0., 0., 1., 6., 4., 1., 1., 0., 0., 1., 10., 0., 20., 20., 10., 16., 60., 20.];
+        paint(&page, &left_aligned, &mut pixels).unwrap();
+        assert_eq!(alpha(&pixels, 9, 15), 0);
+
+        let right_aligned = [0., 0., 1., 6., 4., 1., 1., 0., 0., 1., 20., 0., 40., 20., 0., 16., 60., 20.];
+        paint(&page, &right_aligned, &mut pixels).unwrap();
+        assert!(alpha(&pixels, 19, 15) > 0);
+    }
 }

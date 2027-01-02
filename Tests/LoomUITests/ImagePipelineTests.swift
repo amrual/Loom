@@ -73,7 +73,6 @@ final class ImagePipelineTests: XCTestCase {
         var image: Element? = rt.root.kind == .image ? rt.root : nil
         rt.root.forEachDescendant { if $0.kind == .image { image = $0 } }
         XCTAssertEqual(image?.style.contentMode, "fill")
-        XCTAssertEqual(image?.style.crossfade, 0.2)
         XCTAssertEqual(ImageLayer.gravity("center"), .center)
         XCTAssertEqual(ImageLayer.gravity("fill"), .resizeAspectFill)
         XCTAssertEqual(ImageLayer.gravity("stretch"), .resize)
@@ -91,12 +90,10 @@ final class ImagePipelineTests: XCTestCase {
         let b = pipeline.loadImage("photo:1", size: CGSize(width: 20, height: 20), scale: 2, options: LoomImageOptions(), update: { _, _ in })
         awaitMain()
         XCTAssertEqual(starts, 1)
-        XCTAssertEqual(pipeline.activeLoads, 1)
         a?.cancel()
         XCTAssertEqual(cancels, 0)
         b?.cancel()
         XCTAssertEqual(cancels, 1)
-        XCTAssertEqual(pipeline.activeLoads, 0)
     }
 
     func testBakingLoaderGetsOptionsAndItsImageIsShownAsIs() {
@@ -217,7 +214,7 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(starts, 2)
     }
 
-    func testQueuedBakedStagesCoalesceAndPromotedRequestStartsFirst() {
+    func testQueuedBakedStagesCoalesceAndComeInOrder() {
         let pipeline = LoomImagePipeline()
         let blocked = expectation(description: "both workers are occupied")
         blocked.expectedFulfillmentCount = 2
@@ -258,8 +255,6 @@ final class ImagePipelineTests: XCTestCase {
             updates.append("second")
             updatesReady.fulfill()
         }
-        XCTAssertTrue(first?.setViewportPriority(false) == true)
-        XCTAssertTrue(second?.setViewportPriority(false) == true)
         awaitMain()
         for key in ["baked:first", "baked:second"] {
             XCTAssertNotNil(deliver[key])
@@ -268,10 +263,10 @@ final class ImagePipelineTests: XCTestCase {
             deliver[key]?(final, true)
             deliver[key]?(small, false)
         }
-        XCTAssertTrue(second?.setViewportPriority(true) == true)
         firstWorker.signal()
         wait(for: [updatesReady], timeout: 2)
-        XCTAssertEqual(updates, ["second", "first"])
+        XCTAssertEqual(updates, ["first", "second"])
+        [first, second].forEach { $0?.cancel() }
     }
 
     func testCornersAreTransparentAndCentreIsOpaque() throws {

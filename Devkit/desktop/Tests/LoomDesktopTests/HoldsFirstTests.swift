@@ -4,9 +4,6 @@ import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
-#if os(Linux)
-@testable import LoomUI
-#endif
 
 final class HoldsFirstTests: XCTestCase {
     private enum Step {
@@ -172,52 +169,7 @@ final class HoldsFirstTests: XCTestCase {
     }
 
     #if os(Linux)
-    private struct Mac {
-        private final class Picture {
-            let name: String
-            init(_ name: String) { self.name = name }
-        }
-
-        private var state = LoomSourceImageState<Picture>()
-        private var arrived: [String: Picture] = [:]
-        private var contents: Picture?
-        private var name = "one", side: CGFloat = 40, gray = false, holds = true
-        var shown: String { contents?.name ?? "none" }
-
-        private mutating func arrive() {
-            guard let picture = arrived[name], state.accept(hasImage: true, animated: false) != nil else { return }
-            if case .shown = state.arrive(picture, animated: false, holdsFirst: holds && contents != nil) { contents = picture }
-        }
-
-        private mutating func load() {
-            let next = LoomSourceImageKey(name: name, width: side, height: side, scale: 1, options: nil, gray: gray)
-            guard next != state.key else { return }
-            let change = state.change(to: next, hasPicture: contents != nil, sameContent: contents != nil && state.key?.name == name, crossfade: nil)
-            state.start(change)
-            if change.clearsWhilePending { contents = nil }
-            arrive()
-        }
-
-        mutating func run(_ step: Step) {
-            load()
-            switch step {
-            case let .arrives(name, ink):
-                arrived[name] = Picture(ink == HoldsFirstTests.red ? "red" : ink == HoldsFirstTests.green ? "green" : "blue")
-                if name == self.name { arrive() }
-            case let .sets(key, value):
-                switch key {
-                case "name": name = value.asString ?? ""
-                case "side": side = CGFloat(value.asDouble ?? 0)
-                case "gray": gray = value.isTruthy
-                default: holds = value.isTruthy
-                }
-                load()
-                if !holds, let held = state.letGo() { contents = held.image }
-            }
-        }
-    }
-
-    func testTheSameStepsShowTheSamePicturesAsInLoomUI() throws {
+    func testTheFirstPictureSurvivesRandomResizesUntilReleaseOrAChangeOfIdentity() throws {
         var random = SplitMix(seed: 2829), changes = 0
         for round in 0..<20 {
             let inks = [Self.red, Self.green, Self.blue], names = ["one", "two"]
@@ -230,10 +182,24 @@ final class HoldsFirstTests: XCTestCase {
                 default: return .sets("hold", .bool(Bool.random(using: &random)))
                 }
             }
-            var mac = Mac()
+            var latest: [String: String] = [:]
+            var name = "one", gray = false, hold = true
+            var shown: String?
             let expected = steps.map { step -> String in
-                mac.run(step)
-                return mac.shown
+                switch step {
+                case let .arrives(key, ink):
+                    latest[key] = ink == Self.red ? "red" : ink == Self.green ? "green" : "blue"
+                case let .sets("name", value):
+                    if name != value.asString { shown = nil }
+                    name = value.asString ?? ""
+                case let .sets("gray", value):
+                    if gray != value.isTruthy { shown = nil }
+                    gray = value.isTruthy
+                case let .sets("hold", value): hold = value.isTruthy
+                case .sets: break
+                }
+                if !hold || shown == nil { shown = latest[name] }
+                return shown ?? "none"
             }
             changes += zip(expected, expected.dropFirst()).filter { $0 != $1 }.count
             XCTAssertEqual(try self.names(steps), expected, "round \(round): \(steps)")

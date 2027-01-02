@@ -255,6 +255,14 @@ fn lay<'a>(
 }
 
 #[cfg(all(test, feature = "capture"))]
+#[path = "desktop_quote_block_tests.rs"]
+mod quote_block_tests;
+
+#[cfg(all(test, feature = "capture"))]
+#[path = "desktop_typeset_block_tests.rs"]
+mod block_tests;
+
+#[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
     use crate::desktop::text::{loom_text_base, loom_text_begin, loom_text_features, loom_text_span, tests::install_bundled};

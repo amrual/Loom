@@ -160,7 +160,7 @@ final class LoomLensLayers {
     private let backdropHost = LoomLensLayers.plain()
     private let surfaceHost = LoomLensLayers.plain()
     private let runtime: LoomLensRuntime
-    private var stage = LoomLensStage()
+    private(set) var stage = LoomLensStage()
     private(set) var surface: LoomLensSurface?
 
     static func plain() -> CALayer {

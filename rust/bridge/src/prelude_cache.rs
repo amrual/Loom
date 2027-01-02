@@ -1,4 +1,5 @@
 use crate::{DONE, LoomBridgeAnswer, REFUSED_ANSWER, bytes, find, keep, with};
+use loom_compiler::changes::prelude_cache::plan::Plan;
 use loom_compiler::{
     Record, Value,
     changes::{
@@ -11,6 +12,9 @@ use loom_compiler::{
 };
 use loom_runtime::binary::{DecodeProfile, read_state_table};
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+mod worker;
 
 const NODE_LIMIT: usize = 1 << 20;
 const DEPTH_LIMIT: usize = 8;
@@ -37,9 +41,32 @@ pub fn open(
     own_key: &[u8],
     bundled_key: &[u8],
 ) -> LoomPreludeCacheOpening {
+    if request == br#"{"worker":true}"# && own_key.is_empty() && bundled_key.is_empty() {
+        return LoomPreludeCacheOpening {
+            cache: keep(|_| 0, || Some(Mutex::new(Plan::default()))),
+            table: REFUSED_ANSWER,
+        };
+    }
+    let worker = find::<Mutex<Plan>>(previous);
+    let previous = match &worker {
+        Some(worker) => worker::locked(worker).disk.clone(),
+        None => find::<PreludeCache>(previous),
+    };
     let Some((cache, table)) = opened(previous, request, own_key, bundled_key) else {
         return LoomPreludeCacheOpening::without_cache(REFUSED_ANSWER);
     };
+    if let Some(worker) = worker {
+        let mut plan = worker::locked(&worker);
+        plan.disk = Some(Arc::new(cache));
+        let restored = plan.current.is_none() && table.is_some();
+        if restored {
+            plan.current = table.map(Arc::new);
+        }
+        return LoomPreludeCacheOpening {
+            cache: status(true),
+            table: status(restored),
+        };
+    }
     LoomPreludeCacheOpening {
         cache: keep(|_| 0, || Some(cache)),
         table: table.map_or(REFUSED_ANSWER, |table| {
@@ -55,7 +82,7 @@ pub fn open(
 }
 
 fn opened(
-    previous: u64,
+    previous: Option<Arc<PreludeCache>>,
     request: &[u8],
     own_key: &[u8],
     bundled_key: &[u8],
@@ -69,7 +96,6 @@ fn opened(
     };
     let own = folder(&request, "own", own_key)?;
     let bundled = folder(&request, "bundled", bundled_key)?;
-    let previous = find::<PreludeCache>(previous);
     let cache = PreludeCache::new(build, own, bundled, previous.as_deref());
     let table = match request.get("index") {
         Some(index) => {
@@ -83,6 +109,9 @@ fn opened(
 }
 
 pub fn store(cache: u64, request: &[u8], document: &[u8]) -> LoomBridgeAnswer {
+    if let Some(plan) = find::<Mutex<Plan>>(cache) {
+        return worker::handle(&plan, request, document).unwrap_or(REFUSED_ANSWER);
+    }
     let Some(request) = record(request) else {
         return REFUSED_ANSWER;
     };
@@ -131,7 +160,9 @@ pub fn store(cache: u64, request: &[u8], document: &[u8]) -> LoomBridgeAnswer {
 
 fn found(cache: &PreludeCache, request: &Record, document: &[u8]) -> Option<Found> {
     let size = |name| usize::try_from(whole(request, name)?).ok();
-    let (source, rest) = str::from_utf8(document).ok()?.split_at_checked(size("source")?)?;
+    let (source, rest) = str::from_utf8(document)
+        .ok()?
+        .split_at_checked(size("source")?)?;
     let changes = if !flag(request, "compares")? {
         Changes::Unknown
     } else if request.get("base").is_none() {
@@ -141,7 +172,7 @@ fn found(cache: &PreludeCache, request: &Record, document: &[u8]) -> Option<Foun
         Changes::Between { base, prelude }
     };
     let screen = Screen {
-        id: text(request, "find")?,
+        id: text(request, "find").or_else(|| text(request, "id"))?,
         source,
         folder: text(request, "folder")?,
         prelude: text(request, "prelude")?,
@@ -155,7 +186,11 @@ fn strings(fields: [&str; 3]) -> Value {
 }
 
 fn status(ok: bool) -> LoomBridgeAnswer {
-    if ok { LoomBridgeAnswer::empty(DONE) } else { REFUSED_ANSWER }
+    if ok {
+        LoomBridgeAnswer::empty(DONE)
+    } else {
+        REFUSED_ANSWER
+    }
 }
 
 fn prefix(document: &[u8]) -> LoomBridgeAnswer {

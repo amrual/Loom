@@ -628,7 +628,7 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         let modal = present(source: { [source] in source }, state: ["line": 2]), bubble = try XCTUnwrap(bubble(of: modal)), layers = modal.view.subviews.suffix(3)
         XCTAssertTrue(layers.dropFirst().first === bubble)
         XCTAssertEqual(boxes(of: modal).count, 2)
-        XCTAssertEqual(bubble.backgroundColor, .white)
+        XCTAssertEqual(bubble.backgroundColor, .loomSRGB(red: 1, green: 1, blue: 1, alpha: 1))
         XCTAssertTrue(bubble.masksToBounds)
         func look(_ index: Int, _ key: String) -> Value? {
             guard case let .record(fields)? = boxes(of: modal)[index].runtime.value(of: "look") else { return nil }

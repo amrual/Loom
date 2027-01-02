@@ -24,9 +24,9 @@ final class HostedMotionPlanTests: XCTestCase {
             [NodeKind.media.rawValue, 2, 0, 0, 0, 0xff, 0x3f] + motion
                 + [UInt8(PropKey.image.rawValue & 255), UInt8(PropKey.image.rawValue >> 8)] + LoomRustPacket(.string("clip")).bytes.dropFirst(4)
         }
-        func decode(_ bytes: [UInt8]) -> Element? {
+        func decode(_ bytes: [UInt8]) -> Style? {
             var reader = LoomRustReader(bytes), style = Style()
-            return reader.readLeaf(into: &style).map { Element.hostedLeaf(kind: $0.kind, style: style, font: $0.font, foreground: $0.foreground, size: .zero) }
+            return reader.readLeaf(into: &style).map { _ in style }
         }
         func count(_ n: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: n >> ($0 * 8)) } }
         func double(_ value: Double) -> [UInt8] { (0..<8).map { UInt8(truncatingIfNeeded: value.bitPattern >> ($0 * 8)) } }
@@ -38,10 +38,16 @@ final class HostedMotionPlanTests: XCTestCase {
             return [7] + count(list.count) + entries
         }
         func packed(_ value: Value) -> [UInt8] { Array(LoomRustPacket(value).bytes.dropFirst(4)) }
-        let grown = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1, 0, -7, 12, 0, 1], still = [1.0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
         let points: [Value] = [3, 1000, 500, 0.5].map(Value.double)
-        let whole = row(fields([("enter", count(2) + track(6, [[0] + grown, [1] + still]) + track(9, [[0, 0], [1, 1]])), ("level", [4] + double(0.3)), ("exit", [7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]), ("growsFromPivot", [2]), ("move", packed(curve("easeOut"))), ("glide", packed(curve("spring", points)))]))
-        let style = try XCTUnwrap(decode(whole)).style, read = try XCTUnwrap(style.hostedMotion)
+        let easeOut = [UInt8(3)] + double(0.4) + double(0.1)
+        let spring = [UInt8(7)] + [0.4, 0.1, 3, 1000, 500, 0.5].flatMap(double)
+        var motion = [UInt8(0xbf)] + count(3)
+        motion += track(6, [[0, 0.5], [1, 1]])
+        motion += track(11, [[0, -7, 12], [1, 0, 0]])
+        motion += track(9, [[0, 0], [1, 1]])
+        motion += double(0.3) + [7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]
+        let whole = row(motion + easeOut + spring)
+        let style = try XCTUnwrap(decode(whole)), read = try XCTUnwrap(style.hostedMotion?.v)
         XCTAssertEqual(style.image, "clip")
         XCTAssertEqual([read.move, read.glide], [LoomCurve(kind: .timing("easeOut"), duration: 0.4, delay: 0.1), LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0.1)])
         for (flipped, y) in [(true, 12.0), (false, -12)] {
@@ -57,7 +63,11 @@ final class HostedMotionPlanTests: XCTestCase {
         XCTAssertEqual(read.level, 0.3)
         XCTAssertEqual(read.exit, [7, 9])
         XCTAssertTrue(read.tracks(leaves: true, size: size, anchor: .zero, flipped: true, from: .identity, opacity: 1).isEmpty)
-        XCTAssertNil(try XCTUnwrap(decode(row(fields([("move", packed(curve("easeOut")))])))).style.hostedMotion?.exit)
+        XCTAssertNil(try XCTUnwrap(decode(row([0x90] + easeOut))).hostedMotion?.v.exit)
+        for broken in [[0xc0], [0x81, 0], [0x81] + count(1), [0x81] + count(1 << 30), [0x82] + double(1),
+                       [0x84, 1], [0x90, 0] + double(1) + double(0), [0x90, 6], [0xa0, 7], [0x90, 8] + spring.dropFirst()] as [[UInt8]] {
+            XCTAssertNil(decode(row(broken)))
+        }
         for end in whole.indices {
             XCTAssertNil(decode(Array(whole[..<end])), "\(end)")
         }

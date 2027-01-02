@@ -5,14 +5,6 @@ import XCTest
 @testable import LoomUI
 
 final class TextBlockTests: XCTestCase {
-    func testSpansParseTheBlockFlag() {
-        let rich = LoomSpans.parse(.list([
-            .record(["text": .string("Topic\n"), "background": .string("#00000020"), "block": .bool(true)]),
-            .record(["text": .string("Bob: hi"), "background": .string("#00000020")]),
-        ]))
-        XCTAssertEqual(rich.runs.map(\.block), [true, false])
-    }
-
     func testCloseLineWidthsMergeAndEveryLineIsPadded() {
         let merged = LoomBackgroundFigure.blockRects([CGRect(x: 0, y: 0, width: 100, height: 15), CGRect(x: 0, y: 16, width: 120, height: 15)])
         XCTAssertEqual(merged, [CGRect(x: -5, y: -3, width: 130, height: 20), CGRect(x: -5, y: 13, width: 130, height: 20)])

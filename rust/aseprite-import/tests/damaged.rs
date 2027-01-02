@@ -542,3 +542,59 @@ fn slices_in_one_chunk_share_a_long_name() {
     assert_eq!(slices[0].name.len(), usize::from(u16::MAX));
     assert!(slices.iter().all(|s| std::ptr::eq(s.name, slices[0].name)));
 }
+
+#[test]
+fn sprite_sheet_refuses_pixels_outside_atlas_bounds_instead_of_wrapping_rows() {
+    let single = |x: usize, y: usize| {
+        let mut pixels = vec![0; 4 * 4 * 4];
+        let at = (y * 4 + x) * 4;
+        pixels[at..at + 4].copy_from_slice(&RED);
+        file(4, 32, &[layer(0, false, 255), cel(0, 4, false, &pixels)])
+    };
+    let negative_margin = Layout {
+        columns: Some(1),
+        frame_width: Some(4),
+        frame_height: Some(4),
+        margin: -1,
+        spacing: 0,
+    };
+    for (x, y) in [(0, 2), (3, 1)] {
+        assert_eq!(
+            parse(&single(x, y))
+                .unwrap()
+                .make_sprite_sheet("a", negative_margin)
+                .unwrap_err(),
+            "aseprite atlas of 2 by 2 is refused"
+        );
+    }
+    let inside = parse(&single(1, 1))
+        .unwrap()
+        .make_sprite_sheet("a", negative_margin)
+        .unwrap();
+    assert_eq!((inside.width, inside.height, inside.indices), (2, 2, vec![1, 0, 0, 0]));
+
+    let mut second = vec![0; 2 * 2 * 4];
+    second[8..12].copy_from_slice(&RED);
+    let data = frames(
+        2,
+        32,
+        &[
+            (100, vec![layer(0, false, 255)]),
+            (100, vec![cel(0, 2, false, &second)]),
+        ],
+    );
+    let negative_spacing = Layout {
+        columns: Some(2),
+        frame_width: Some(2),
+        frame_height: Some(2),
+        margin: 0,
+        spacing: -3,
+    };
+    assert_eq!(
+        parse(&data)
+            .unwrap()
+            .make_sprite_sheet("a", negative_spacing)
+            .unwrap_err(),
+        "aseprite atlas of 1 by 2 is refused"
+    );
+}

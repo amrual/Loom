@@ -1,16 +1,15 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 @testable import LoomCore
 @testable import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class DrawerDesktopTests: DesktopStageTextTestCase {
+final class DrawerDesktopTests: OpenStageTestCase {
     private let size = CGSize(width: 800, height: 500)
     private var now = 0.0
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var savedReduce: (() -> Bool)!
 
     override func setUpWithError() throws {
@@ -31,7 +30,6 @@ final class DrawerDesktopTests: DesktopStageTextTestCase {
         LoomDrawer.reducesMotion = savedReduce
         LoomHostMotion.advance(to: now + 1000)
         LoomHostMotion.now = { LoomHostClock.now }
-        (stage, window) = (nil, nil)
         super.tearDown()
     }
 
@@ -58,7 +56,11 @@ final class DrawerDesktopTests: DesktopStageTextTestCase {
     }
 
     private func press(_ point: CGPoint) {
-        for kind: UInt32 in [1, 2] { mouse(kind, Float(point.x), Float(point.y), 0, 1, 0) }
+        sendLed { for kind: UInt32 in [0, 1, 2] { loom_host_send_mouse(kind, Float(point.x), Float(point.y), false, 1) } }
+    }
+
+    private func type(_ text: String, isNamed: Bool = false) {
+        sendLed { _ = loom_host_send_key(text, !isNamed, false) }
     }
 
     private func shade(_ drawer: LoomDrawer) throws -> Double {
@@ -132,15 +134,20 @@ final class DrawerDesktopTests: DesktopStageTextTestCase {
     func testAPressOnTheShadeAndEscapeClose() throws {
         for key in [false, true] {
             let drawer = try drawer()
-            var dismissed = 0
+            var dismissed = 0, passed: [String] = []
             drawer.onDismiss = { dismissed += 1 }
+            for (code, name): (UInt16, String) in [(0, "a"), (53, "escape")] {
+                window.router.setKey(code, with: self, priority: .low) { _ in passed.append(name); return .invoked }
+            }
             drawer.present(in: window.root)
             pass(0.21)
             press(CGPoint(x: 100, y: 200))
             XCTAssertFalse(drawer.isClosing)
-            XCTAssertTrue(stage.takesKey("a", modifiers: 0))
+            type("a")
             XCTAssertFalse(drawer.isClosing)
-            if key { XCTAssertTrue(stage.takesKey("escape", modifiers: 0)) } else { press(CGPoint(x: 600, y: 200)) }
+            if key { type("escape", isNamed: true) } else { press(CGPoint(x: 600, y: 200)) }
+            XCTAssertEqual(passed, [])
+            window.router.removeAll(of: self)
             XCTAssertTrue(drawer.isClosing)
             XCTAssertEqual(dismissed, 0)
             pass(0.25)

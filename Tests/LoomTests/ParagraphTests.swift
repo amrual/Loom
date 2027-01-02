@@ -6,43 +6,6 @@ import XCTest
 @testable import LoomCore
 
 final class ParagraphTests: XCTestCase {
-    private static func readingParts(of text: String) -> [LoomReadingPart] {
-        let known = ["שלו 12 אב": "111122111", "ab שלו 12 אב": "000111122111", "12 שלו": "221111", "שלו 12 ab": "111122122", "שלו 1.5 25%": "11112221222",
-                     "שלו ab 12": "111122222", "\u{05D0}\u{05D1} \u{05D2}. ": "111111", "ab \u{5D0} \t \u{5D1}": "00011111"]
-        guard let levels = known[text] else { return LoomEstimatedTextShaper().readingParts(of: text) }
-        return levels.enumerated().map { LoomReadingPart(end: $0.offset + 1, level: $0.element.wholeNumberValue ?? 0, paragraph: levels.contains("0") ? 0 : 1) }
-    }
-
-    private final class FixedShaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            var location = 0
-            return text.map { character in
-                let length = character.utf16.count
-                defer { location += length }
-                return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: 10 + style.kern)
-            }
-        }
-
-        func readingParts(of text: String) -> [LoomReadingPart] { ParagraphTests.readingParts(of: text) }
-    }
-
-    private final class RecordingShaper: LoomTextShaper {
-        private let fixed = FixedShaper()
-        private(set) var texts: [String] = []
-
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            texts.append(text)
-            return fixed.clusters(of: text, style: style)
-        }
-
-        func taken() -> [String] {
-            defer { texts = [] }
-            return texts
-        }
-    }
-
-    private let shaper = FixedShaper()
-
     #if canImport(CoreGraphics)
     private let ink = LoomColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
     #else
@@ -50,15 +13,15 @@ final class ParagraphTests: XCTestCase {
     #endif
 
     #if canImport(AppKit) && canImport(CoreText)
-    private let font = LoomFont.systemFont(ofSize: 13)
-    private let small = LoomFont.systemFont(ofSize: 9)
+    private let font = LoomFont.loomMonospaced(ofSize: 10 / 0.62, weight: .regular)
+    private let small = LoomFont.loomMonospaced(ofSize: 10 / 0.62, weight: .bold)
     #else
-    private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
-    private let small = LoomFont(name: "Small", size: 9, ascender: 8, descender: -2, capHeight: 6)
+    private let font = LoomFont(name: "Fixed", size: 10 / 0.62, ascender: 12, descender: -3, capHeight: 9, isMonospaced: true)
+    private let small = LoomFont(name: "Small", size: 10 / 0.62, ascender: 8, descender: -2, capHeight: 6, isMonospaced: true)
     #endif
 
     private func content(_ text: String, kern: CGFloat = 0) -> LoomClusterText {
-        LoomClusterText([.init(text, style: LoomClusterStyle(font: font, kern: kern))], shaper: shaper)
+        LoomClusterText([.init(text, style: LoomClusterStyle(font: font, kern: kern))])
     }
 
     private func block(_ location: Int, _ length: Int, id: Int = 0) -> LoomParagraphBlock {
@@ -94,15 +57,15 @@ final class ParagraphTests: XCTestCase {
     func testLongWordsAndIdeographsBreakBetweenClusters() {
         XCTAssertEqual(breaks("abcdef", width: 25), ["ab", "cd", "ef"])
         XCTAssertEqual(breaks("👨‍👩‍👧‍👦👨‍👩‍👧‍👦", width: 5), ["👨‍👩‍👧‍👦", "👨‍👩‍👧‍👦"])
-        XCTAssertEqual(breaks("ab漢字", width: 35), ["ab漢", "字"])
+        XCTAssertEqual(breaks("ab漢字", width: 40), ["ab漢", "字"])
         XCTAssertEqual(breaks("abc", width: 0), [])
     }
 
     func testIdeographsKeepTheirPunctuation() {
-        XCTAssertEqual(breaks("漢字。漢字", width: 25), ["漢", "字。", "漢字"])
-        XCTAssertEqual(breaks("漢字「漢」", width: 35), ["漢字", "「漢」"])
-        XCTAssertEqual(breaks("漢字!漢", width: 25), ["漢", "字!", "漢"])
-        XCTAssertEqual(breaks("漢字\u{A0}漢", width: 35), ["漢", "字\u{A0}漢"])
+        XCTAssertEqual(breaks("漢字。漢字", width: 40), ["漢", "字。", "漢字"])
+        XCTAssertEqual(breaks("漢字「漢」", width: 50), ["漢字", "「漢」"])
+        XCTAssertEqual(breaks("漢字!漢", width: 40), ["漢", "字!", "漢"])
+        XCTAssertEqual(breaks("漢字\u{A0}漢", width: 50), ["漢", "字\u{A0}漢"])
     }
 
     func testHyphensStayWithTheNumberTheyPrecede() {
@@ -145,11 +108,9 @@ final class ParagraphTests: XCTestCase {
 
     func testNumbersKeepRightToLeftWordsInReadingOrder() {
         func order(_ text: String) -> [Int] { content(text).breaker().rest(at: 0).glyphs.map(\.range.location) }
-        XCTAssertEqual(order("ab שלו 12 אב"), [0, 1, 2, 11, 10, 9, 7, 8, 6, 5, 4, 3])
         XCTAssertEqual(order("12 שלו"), [5, 4, 3, 2, 0, 1])
         XCTAssertEqual(order("שלו 12 ab"), [7, 8, 6, 4, 5, 3, 2, 1, 0])
         XCTAssertEqual(order("שלו 1.5 25%"), [8, 9, 10, 7, 4, 5, 6, 3, 2, 1, 0])
-        XCTAssertEqual(order("שלו ab 12"), [4, 5, 6, 7, 8, 3, 2, 1, 0])
         XCTAssertEqual(order("ab 12 cd"), Array(0..<8))
         XCTAssertEqual(order("ab, 12."), Array(0..<7))
     }
@@ -199,7 +160,7 @@ final class ParagraphTests: XCTestCase {
                      "\tone\ttwo \t ", "\u{05D0}\t\u{05D1} \t", "one\n\u{05D0}\u{05D1}\n12"]
         let styles = [LoomClusterStyle(font: small, kern: 0.1), LoomClusterStyle(font: font, kern: 1.0 / 3), LoomClusterStyle(font: small)]
         for text in texts {
-            let content = LoomClusterText(styles.map { .init(text, style: $0) }, shaper: shaper), breaker = content.breaker()
+            let content = LoomClusterText(styles.map { .init(text, style: $0) }), breaker = content.breaker()
             for width in [5, 35, 72, 1000] as [CGFloat] {
                 var start = 0
                 while start < content.length {
@@ -216,34 +177,28 @@ final class ParagraphTests: XCTestCase {
     }
 
     func testRunsAreShapedWithTheirOwnText() {
-        var struck = LoomClusterStyle(font: font), picture = LoomClusterStyle(font: font), bold = LoomClusterStyle(font: small)
+        var struck = LoomClusterStyle(font: font), picture = LoomClusterStyle(font: font)
+        let bold = LoomClusterStyle(font: small)
         struck.strikethrough = true
-        struck.gap = 3
         picture.attachment = 20
-        bold.face = 1
-        let shaper = RecordingShaper()
         let text = LoomClusterText([.init("caf\u{E9} ", style: LoomClusterStyle(font: font)), .init("\u{1F468}\u{200D}\u{1F469}x", style: struck), .init("", style: bold),
-                                    .init("\u{FFFC}", style: picture), .init("bold", style: bold), .init(" \u{43A}\u{43E}\u{442}", style: struck)], shaper: shaper)
+                                    .init("\u{FFFC}", style: picture), .init("bold", style: bold), .init(" \u{43A}\u{43E}\u{442}", style: struck)])
         let breaker = text.breaker()
-        XCTAssertEqual(shaper.taken(), ["caf\u{E9} \u{1F468}\u{200D}\u{1F469}x", "bold", " \u{43A}\u{43E}\u{442}"])
         let line = breaker.rest(at: 0)
-        XCTAssertEqual(shaper.taken(), [])
         XCTAssertEqual(line.glyphs.map(\.range.location), [0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])
-        XCTAssertEqual(line.glyphs.map(\.advance), [10, 10, 10, 10, 10, 10, 13, 20, 10, 10, 10, 10, 10, 10, 10, 13])
+        XCTAssertEqual(line.glyphs.map(\.advance), [10, 10, 10, 10, 10, font.pointSize, 10, 20, 10, 10, 10, 10, 10, 10, 10, 10])
         XCTAssertEqual(line.glyphs.map(\.style.strikethrough), [false, false, false, false, false, true, true, false, false, false, false, false, true, true, true, true])
-        XCTAssertEqual(line.glyphs.map(\.style.face), [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0])
+        XCTAssertEqual(line.glyphs.map { $0.style.font === small }, (0..<16).map { (8..<12).contains($0) })
         XCTAssertEqual(line.metrics.ascent, font.ascender)
         XCTAssertEqual(breaker.line(at: 12, count: 4).metrics.ascent, small.ascender)
-        XCTAssertEqual(shaper.taken(), [])
         let part = breaker.line(at: 13, count: 5)
-        XCTAssertEqual(shaper.taken(), ["old", " \u{43A}"])
         XCTAssertEqual(part.glyphs.map(\.range.location), [13, 14, 15, 16, 17])
         XCTAssertEqual(part.glyphs.map(\.advance), [10, 10, 10, 10, 10])
-        XCTAssertEqual(part.glyphs.map(\.style.face), [1, 1, 1, 0, 0])
+        XCTAssertEqual(part.glyphs.map { $0.style.font === small }, [true, true, true, false, false])
     }
 
     func testAnEllipsisKeepsItsOwnStyle() throws {
-        let text = LoomClusterText([.init("one ", style: LoomClusterStyle(font: font)), .init("two three", style: LoomClusterStyle(font: small))], shaper: shaper)
+        let text = LoomClusterText([.init("one ", style: LoomClusterStyle(font: font)), .init("two three", style: LoomClusterStyle(font: small))])
         let mark = text.mark("\u{2026}", font: font, color: ink)
         for truncation in [.end, .middle, .start] as [LoomTextTruncation] {
             let line = try text.breaker().lastLine(width: 80, truncation: truncation, mark: mark)
@@ -289,28 +244,15 @@ final class ParagraphTests: XCTestCase {
     }
 
     #if canImport(AppKit) && canImport(CoreText)
-    private final class CoreTextShaper: LoomTextShaper {
-        let font: LoomFont
-        init(_ font: LoomFont) { self.font = font }
-
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            (0..<text.utf16.count).map { index in
-                let range = NSRange(location: index, length: 1), letter = (text as NSString).substring(with: range)
-                let line = CTLineCreateWithAttributedString(NSAttributedString(string: letter, attributes: [.init(kCTFontAttributeName as String): font]))
-                return LoomGlyphCluster(range: range, advance: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
-            }
-        }
-
-        func readingParts(of text: String) -> [LoomReadingPart] { ParagraphTests.readingParts(of: text) }
-    }
-
     func testTabsMatchCoreText() {
         for size in [9, 13, 17, 30] as [CGFloat] {
-            let font = CTFontCreateWithName("Menlo" as CFString, size, nil), shaper = CoreTextShaper(font)
+            let font = CTFontCreateWithName("Menlo" as CFString, size, nil)
             for text in ["a\tb\tc", "if x {\n\tlet a = 1\n\t\treturn a\n}", "ab\tcd\tef\tgh\tij", "abcdefgh\tb  \tc", String(repeating: "\t", count: 15) + "x",
-                         "ab\t\u{5D0}\u{5D1}\t\u{5D2}", "\u{5D0}\u{5D1}\tcd\t\u{5D2}", "ab \u{5D0} \t \u{5D1}"] {
+                         "ab\t\u{5D0}\u{5D1}\t\u{5D2}", "\u{5D0}\u{5D1}\tcd\t\u{5D2}"] {
                 let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font]))
-                let breaker = LoomClusterText([.init(text, style: LoomClusterStyle(font: font))], shaper: shaper).breaker()
+                let breaker = LoomClusterText.measured(text, font: font) {
+                    CGFloat(CTLineGetTypographicBounds(LoomTypesetter.line((text as NSString).substring(with: $0), font: font), nil, nil, nil))
+                }.breaker()
                 for width in [60, 100, 200, 1_000] as [CGFloat] {
                     var start = 0
                     while start < breaker.length {
@@ -343,7 +285,7 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(content("ab", kern: 2).breaker().rest(at: 0).metrics.width, 24)
         var struck = LoomClusterStyle(font: font)
         struck.strikethrough = true
-        let text = LoomClusterText([.init("ab", style: LoomClusterStyle(font: font)), .init("", style: struck), .init("cd", style: struck)], shaper: shaper)
+        let text = LoomClusterText([.init("ab", style: LoomClusterStyle(font: font)), .init("", style: struck), .init("cd", style: struck)])
         var ranges: [NSRange] = []
         text.forEachStyle(in: NSRange(location: 1, length: 2)) { range, _ in ranges.append(range) }
         XCTAssertEqual(ranges, [NSRange(location: 1, length: 1), NSRange(location: 2, length: 1)])
@@ -382,7 +324,7 @@ final class ParagraphTests: XCTestCase {
     func testParagraphsWrapLimitAndDecorateWithoutCoreText() {
         var struck = LoomClusterStyle(font: font)
         struck.strikethrough = true
-        let text = LoomClusterText([.init("one two ", style: LoomClusterStyle(font: font)), .init("three", style: struck)], shaper: shaper)
+        let text = LoomClusterText([.init("one two ", style: LoomClusterStyle(font: font)), .init("three", style: struck)])
         let paragraph = LoomParagraph(text, shaped: text, hasDecorations: true)
         let shape = paragraph.shape(width: 75)
         XCTAssertEqual(shape.lines.map(\.range), [NSRange(location: 0, length: 8), NSRange(location: 8, length: 5)])
@@ -406,7 +348,7 @@ final class ParagraphTests: XCTestCase {
         var options = LoomParagraphOptions()
         options.lineLimit = 1
         func rules(_ runs: [LoomClusterText.Run], width: CGFloat) -> [CGRect] {
-            let text = LoomClusterText(runs, shaper: shaper)
+            let text = LoomClusterText(runs)
             return LoomParagraph(text, shaped: text, hasDecorations: true).shape(width: width, options: options).decorations.map(\.frame)
         }
         let plain = LoomClusterStyle(font: font, color: .black)

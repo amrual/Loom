@@ -10,7 +10,6 @@ import LoomCoreAnimationCA
 final class LoomPageLayers: LoomTextLayerHost {
     weak var hostView: LoomHost?
     var theme: LoomTheme { didSet { themeGeneration &+= 1 } }
-    var materialTint: (value: Value, generation: Int, color: CGColor)?
     private(set) var themeGeneration = 0
     let root: CALayer
     var scale: CGFloat = 2, interfaceScale: CGFloat = 1
@@ -32,18 +31,17 @@ final class LoomPageLayers: LoomTextLayerHost {
     var nativeKinds: Set<NodeKind> = [.searchField, .tokenField]
 
     var glassPool: [LoomGlassKey: [LoomGlass]] = [:]
-    private(set) lazy var hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
+    var hostedGlassPool: [UInt32: LoomHostedGlassSlot] = [:]
     var glassFactory: LoomGlassFactory?, glassGroupFactory: LoomGlassGroupFactory?
-    private(set) lazy var glassTierPool = LoomGlassTierPool<LoomGlassTier>()
+    var glassTierPool: [UInt32: LoomGlassTier] = [:]
     var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] = [:]
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
     private(set) lazy var followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
 
-    var onMediaPlaybackEvent: ((Element, Value) -> Void)?
     lazy var emojiLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) lazy var inlineMediaLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) var playingHosts: [LoomLayer] = []
-    private(set) lazy var dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
+    var dataHostedLayers: [LoomLayer: LoomMediaSlot] = [:]
     private(set) lazy var activeHosts = NSHashTable<LoomLayer>.weakObjects()
     var playbackViewport: CGRect?
     var unplacedHosts: [LoomLayer] = []
@@ -81,7 +79,7 @@ final class LoomPageLayers: LoomTextLayerHost {
         }
     }
 
-    var particleEmitters: NSHashTable<LoomEmitterLayer>?
+    var particleEmitters: NSHashTable<CAEmitterLayer>?
     var dustFrozen = false {
         didSet {
             guard dustFrozen != oldValue else { return }
@@ -187,18 +185,52 @@ final class ArrivingPicture {
             guard next !== self.shown else { return }
             LoomLayerTransaction.still { layer.contents = next; self.shown = next }
             if layer.superlayer != nil { LoomFrameCommit.shaderContentsChanged?() }
-            if animated { let fade = CABasicAnimation(keyPath: "contents"); fade.duration = LoomSourceImageState<CGImage>.arrivalFade; layer.add(fade, forKey: "contents") }
+            if animated { let fade = CABasicAnimation(keyPath: "contents"); fade.duration = LoomImageLoad.arrivalFade; layer.add(fade, forKey: "contents") }
         }
     }
     deinit { request.cancel() }
 }
 
 extension LoomPageLayers {
-    static func pressPane(_ layer: CALayer, _ press: CGAffineTransform, _ motion: Int) {
-        guard let pane = layer.rustGlassLayer ?? layer as? LoomLayer else { return }
+    static func pressPane(_ layer: CALayer, _ frame: CGRect, _ press: CGAffineTransform, _ motion: Int, _ park: UInt32) {
+        guard let pane = layer as? LoomLayer else { return }
+        if park == 1 << 31 {
+            pane.surface?.page?.removeDisplacement(pane)
+            if let map = pane.sublayers?.first(where: { $0.name == LoomBackdropDisplacement.mapName }) {
+                map.name = nil
+                map.zPosition = 0
+            }
+            return
+        }
+        if park & (1 << 30) != 0 {
+            if let surface = pane.surface, let group = surface.glassGroup {
+                surface.page?.recycleGlassGroup(group, park: park)
+                surface.glassGroup = nil
+            }
+            return
+        }
+        if park != 0 {
+            if let surface = pane.surface, let member = surface.hostedGlass {
+                surface.page?.recycleHostedGlass(member, park: park)
+                surface.hostedGlass = nil
+            }
+            return
+        }
+        if let member = pane.surface?.hostedGlass, let tier = member.group {
+            let alpha = CGFloat(pane.opacity)
+            if member.glass.view.alphaValue != alpha { member.glass.view.alphaValue = alpha }
+            if member.placed != frame || member.refreshPlacement {
+                let resize = member.placed != frame && tier.owner?.blends == true ? pane.animation(forKey: "loom.resize.bounds") as? CABasicAnimation : nil
+                let transition = resize.map { LoomGlassTransition(duration: $0.duration, timingFunction: $0.timingFunction ?? CAMediaTimingFunction(name: .easeOut)) }
+                member.placed = frame
+                member.refreshPlacement = false
+                member.placedLayers = tier.group.place(member.glass, frame: frame, transition: transition)
+            }
+        }
+        guard press.a != 0 else { return }
         let transform = CATransform3DMakeAffineTransform(press), spring: LoomSpring? = [nil, .pressScale, .liftOn, .liftOff][motion]
-        guard let tier = pane.surface?.hostedGlass?.group else { return LoomGlassTouch.apply(pane, press.isIdentity ? nil : transform, spring: spring) }
-        LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform, spring: spring)
+        guard let member = pane.surface?.hostedGlass, member.group != nil else { return LoomGlassTouch.apply(pane, press.isIdentity ? nil : transform, spring: spring) }
+        member.press(transform, spring: spring)
     }
 
     func leaf(_ text: TextSystem, _ kind: LoomMacResource, _ s: borrowing Style, _ font: FontSpec, _ foreground: ColorRef?, _ size: CGSize, _ textFlags: UInt32, always: Bool = false) -> Any? {
@@ -227,7 +259,7 @@ extension LoomPageLayers {
                     if !plain || !box.emojis.isEmpty || !keepsText { media.host(box, in: layer, at: origin, renderer: self, tint: color, revealed: revealed) }
                     if !revealed && !box.spoilers.isEmpty { TextLayer.placeDust(&media.covers, in: layer, box: box, at: origin, color: color, frozen: self?.dustFrozen == true) }
                     else { media.covers.forEach { $0.removeFromSuperlayer() }; media.covers = [] }
-                    (media as? LoomMorphingText)?.show(TextMorph.Side(box: box, color: color, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: align), in: layer, scale: scale, space: space, curve: curve, morphs: morphs, slides: slides, plain: plain && textFlags & 16 == 0)
+                    (media as? LoomMorphingText)?.show(TextMorph.Side(box: box, color: color, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: align), in: layer, scale: scale, space: space, curve: curve, morphs: morphs, prefix: Int(textFlags >> 6) - 1, slides: slides, plain: plain && textFlags & 16 == 0)
                     return media
                 }
             }
@@ -307,23 +339,40 @@ extension LoomPageLayers {
         return LoomMacPaintImage(r?.image, scale, ImageLayer.gravity(mode), clips, r?.center ?? ImageLayer.fullCenter, false)
     }
 
-    func pageSurface(_ rows: [LoomElementRow], _ frame: CGRect, group: Bool, scale: CGFloat, reusing previous: LoomLayer? = nil) -> LoomLayer? {
-        guard let row = rows.first else { return nil }
-        var style = Style()
-        for (key, value) in row.properties where key == .backdrop || key == .corners || key == .cornerRadius || key == .pathData || key == .glassGroup || key == .clip || key == .mask { style.apply(key, value) }
-        let descriptor = LoomBackdropStyle(style), layer = previous ?? LoomLayer()
-        layer.bounds.size = frame.size
-        if group {
-            applyGlassGroup(layer, spacing: descriptor.glassGroup)
-            return layer
-        }
-        let corners = LoomCornerRadii(descriptor.corners, fallback: descriptor.cornerRadius)
-        layer.cornerRadius = min(corners?.uniform ?? descriptor.cornerRadius, min(frame.width, frame.height) / 2)
-        layer.setMaskedCorners(corners?.maskedCorners ?? LoomCornerRadii.all)
-        layer.setCornerCurve(continuous: corners?.continuous == true)
+    func pageSurface(_ layer: LoomLayer, _ reader: inout LoomRustReader, group: LoomHostedGlassGroupSlot?, flags: UInt32, radius: CGFloat, strength: CGFloat, tint: CGColor?, scale: CGFloat) -> Bool {
+        guard let corner = reader.double(), let corners = reader.byte(), let smooth = reader.byte(),
+              let clip = reader.byte(), let kind = reader.byte() else { return false }
+        layer.cornerRadius = corner
+        layer.maskedCorners = CACornerMask(rawValue: UInt(corners))
+        layer.loomContinuousCorners = smooth != 0
         layer.contentsScale = scale
-        layer.masksToBounds = style.clip
-        applyBackdropSurface(layer, descriptor)
-        return layer
+        layer.masksToBounds = clip != 0
+        var glass = LoomBackdropStyle()
+        if kind == 0 {
+            guard let backdrop = reader.value(), let mask = reader.value(), let path = reader.text() else { return false }
+            glass = LoomBackdropStyle(backdrop: backdrop, mask: mask, pathData: path)
+        }
+        applyGlass(layer, glass, group: group, flags: flags, radius: radius, strength: strength, tint: tint)
+        if kind != 1, let material = layer.surface?.material {
+            recycleMaterial(material)
+            layer.surface?.material = nil
+        }
+        if kind != 2, let blur = layer.surface?.variableBlur {
+            blur.layer.removeFromSuperlayer()
+            layer.surface?.variableBlur = nil
+        }
+        if kind != 3 { removeDisplacement(layer) }
+        switch kind {
+        case 1:
+            guard let name = reader.text(), let radius = reader.double(), let mask = reader.byte(), let image = reader.text() else { return false }
+            applyMaterial(layer, name, flags: flags, tint: tint, radius: radius, corners: CACornerMask(rawValue: UInt(mask)), image: image)
+        case 2:
+            guard applyVariableBlur(layer, &reader) else { return false }
+        case 3:
+            guard let amount = reader.double(), let blur = reader.double(), let changes = reader.byte() else { return false }
+            applyDisplacement(layer, amount: amount, blur: blur, changes: changes)
+        default: break
+        }
+        return true
     }
 }

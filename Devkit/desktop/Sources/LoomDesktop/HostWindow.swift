@@ -11,7 +11,6 @@ final class HostWindow: LoomRenderWindow {
     var screen: Screen? {
         didSet {
             guard let oldValue, oldValue !== screen else { return }
-            oldValue.cancelPinch()
             if let screen { Desktop.retitle(screen.title) }
             if let flights = oldValue.flights { screen?.take(flights) }
         }
@@ -19,11 +18,9 @@ final class HostWindow: LoomRenderWindow {
     var shown: [Screen] { screen.map { [$0] } ?? [] }
     var menu: DocumentMenu?
     var tookWheelPress = false
-    var movesByBackground = false
     var isBorderless = false
     var floats = false
     var owner: LoomViewWindow?
-    private var lastHandledScroll = -Double.infinity
     var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
     let typing = LoomTyping()
@@ -78,27 +75,6 @@ final class HostWindow: LoomRenderWindow {
         return try work()
     }
 
-    func noteScroll(precise: Bool, handled: Bool) {
-        if !precise { lastHandledScroll = -.infinity }
-        else if handled { lastHandledScroll = screen?.clock.now ?? 0 }
-    }
-
-    func lift(velocity: CGPoint = .zero, sample: LoomScrollState = .init()) -> Bool {
-        let elapsed = (screen?.clock.now ?? 0) - lastHandledScroll
-        lastHandledScroll = -.infinity
-        if stage?.endScroll(.ended, sample: sample) == true || screen?.lift(velocity: velocity) == true { return true }
-        #if os(Linux)
-        return !(0.0...0.1).contains(elapsed) && screen?.scrollingByTouch != true
-        #else
-        return false
-        #endif
-    }
-
-    func cancelScroll() {
-        screen?.stopWheel()
-        lastHandledScroll = -.infinity
-    }
-
     func open(_ title: String, size: CGSize, at place: LoomWindowPlace?, minimumSize: CGSize?) {
         start(at: place, minimumSize: minimumSize)
         loom_host_open_window(id, title, Float(size.width), Float(size.height), floats, isBorderless, perform { lead() } ?? 0)
@@ -131,7 +107,6 @@ final class HostWindow: LoomRenderWindow {
     }
 
     func ended() {
-        PointerLock.end(in: self)
         screen?.letGoOfFiles()
         flights?.end()
         menu?.close()

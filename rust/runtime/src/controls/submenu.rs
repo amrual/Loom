@@ -7,7 +7,7 @@ pub const HOVER_DELAY: f64 = 0.5;
 pub const WAY_REST: f64 = 0.3;
 pub const SHORTCUT_DELAY: f64 = 0.02;
 const WAY_SLACK: f64 = 8.;
-const SCREEN_MARGIN: f64 = 200.;
+pub const SCREEN_MARGIN: f64 = 200.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Entry {

@@ -2,7 +2,6 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomTools
 @_spi(LoomTools) @testable import LoomUI
 
 final class ViewThatFitsTests: LoomUITestCase {
@@ -74,22 +73,6 @@ final class ViewThatFitsTests: LoomUITestCase {
         XCTAssertTrue(view.element(id: "editor") === wide)
         XCTAssertTrue(view.focusField(id: "editor"))
         XCTAssertEqual(view.runtime.value(of: "draft"), .string("Sample"))
-    }
-
-    func testDeveloperLookupSkipsUnchosenAlternatives() throws {
-        let dir = try temporaryFolder()
-        try buttons.write(to: dir.appendingPathComponent("fits.loom"), atomically: true, encoding: .utf8)
-        try """
-        test "the narrow alternative is the only one" {
-            expect(!element("only-wide").exists)
-            expect(element("tile").frame.width == 200)
-            tap("tile")
-            expect(state("picked") == "narrow")
-        }
-        """.write(to: dir.appendingPathComponent("fits.test.loom"), atomically: true, encoding: .utf8)
-        let report = try LoomDeveloperTools().test(dir.appendingPathComponent("fits.test.loom"))
-        XCTAssertEqual(report.failed, 0, report.tests.compactMap(\.error).joined(separator: "\n"))
-        XCTAssertEqual(report.passed, 1)
     }
 
     func testFindTappableSkipsTransparentViews() throws {

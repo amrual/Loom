@@ -2998,6 +2998,65 @@ fn desktop_nested_screens_receive_the_explicit_prelude() {
 }
 
 #[test]
+fn desktop_segments_fit_long_titles_and_respect_explicit_widths() {
+    let dir = document_cases(&[
+        (
+            "page.loom",
+            r#"state t = 0
+VStack(alignment: .leading, spacing: 8) {
+    Segments(titles: ["All", "Missed", "Channels"], selected: t).id("long")
+    Segments(titles: ["A", "B"], selected: t).id("short")
+    Segments(titles: ["All", "Missed", "Channels"], selected: t).fillWidth().id("fill")
+    Segments(titles: ["All", "Missed", "Channels"], selected: t).frame(width: 150).id("fixed")
+    Segments(titles: ["Themes & Wallpapers", "Zones & Account", "Localization"], selected: t, compact: true).id("wide")
+}"#,
+        ),
+        (
+            "page.test.loom",
+            r#"test "widths" {
+    expect(element("long").frame.width > 210 && element("long").frame.width < 400)
+    expect(element("short").frame.width == 142)
+    expect(element("fill").frame.width == 400)
+    expect(element("fixed").frame.width == 150)
+    expect(element("wide").frame.width == 400)
+}"#,
+        ),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed");
+}
+
+#[test]
+fn desktop_lookup_skips_unchosen_alternatives() {
+    let dir = document_cases(&[
+        (
+            "page.loom",
+            r#"state picked = ""
+ViewThatFits {
+    HStack(spacing: 0) {
+        Button("Wide") { picked = "wide" }.frame(width: 300, height: 40).id("tile")
+        Rect().frame(width: 300, height: 40).id("only-wide")
+    }
+    VStack(spacing: 0) {
+        Button("Narrow") { picked = "narrow" }.frame(width: 200, height: 40).id("tile")
+    }
+}"#,
+        ),
+        (
+            "page.test.loom",
+            r#"test "the narrow alternative is the only one" {
+    expect(!element("only-wide").exists)
+    expect(element("tile").frame.width == 200)
+    tap("tile")
+    expect(state("picked") == "narrow")
+}"#,
+        ),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed");
+}
+
+#[test]
 fn desktop_menus_and_segments_receive_input() {
     let dir = document_cases(&[
         (
@@ -4287,4 +4346,229 @@ VStack {
     ]);
     let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
     assert_eq!(report.summary(), "1 passed, 0 failed");
+}
+
+#[test]
+fn developer_send_tracks_disable_focus_and_filter() {
+    let dir = document_cases(&[
+        ("send.loom", r#"state message = ""
+VStack {
+    TextField(text: $message).id("input")
+    Button("Send") { emit("send", message) }.disabled(message == "").id("send")
+}"#),
+        ("send.test.loom", r#"test "disabled send" {
+    set(message: ""); expect(element("send").disabled)
+    tap("send"); expectEvent("send", count: 0)
+    type("input", "hello"); expect(state("message") == "hello")
+    expect(element("send").visible && element("send").frame.width > 0)
+    tap("send"); expectEvent("send", args: ["hello"], count: 1)
+    focus("send"); key("return"); expectEvent("send", count: 2)
+    set(message: ""); expect(element("send").disabled)
+    key("return"); key("enter"); key("space"); expectEvent("send", count: 2)
+    set(message: "again"); key("space"); expectEvent("send", count: 3)
+}
+test "failure" { expect(element("missing").exists) }"#),
+    ]);
+    for (filter, failed) in [(None, 1), (Some("disabled"), 0)] {
+        let result = runner::run(&dir.join("send.test.loom"), &Environment::default(), filter, None).unwrap();
+        assert_eq!((result.0.len(), result.failed()), (1 + failed, failed), "{}", result.summary());
+        assert!(result.summary().contains("failure:") || failed == 0);
+    }
+}
+
+#[test]
+fn developer_timers_and_failed_expectations_report_values() {
+    let dir = document_cases(&[
+        ("timed.loom", r#"state toast = false
+state query = ""
+state result = ""
+state ticks = 0
+VStack {
+    Button("Show") { toast = true; after(1.5) { toast = false } }.id("show")
+    TextField("Query", text: $query).onChange { debounce("query", 0.5) { result = query } }.accessibilityLabel("Query").id("query")
+    Button("Tick") { every(0.1) { ticks += 1 } }.id("tick")
+    if toast { Text("Copied").id("toast") }
+    Text("one").id("twice")
+    Text("two").frame(width: 0, height: 0).id("twice")
+    Spacer()
+}"#),
+        ("timed.test.loom", r#"test "after" { tap("show"); advance(1400); expect(element("toast").exists); advance(200); expect(!element("toast").exists) }
+test "debounce" { type("query", "a"); advance(300); type("query", "b"); advance(300); expect(result == ""); advance(300); expect(result == "ab") }
+test "every" { tap("tick"); advance(1000); expect(ticks == 10) }
+test "sized match" { expect(element("twice").text == "one" && element("twice").frame.width > 0) }
+test "compare" { expect(element("twice").text == "two") }
+test "conjunct" { expect(ticks == 0 && !element("twice").exists) }
+test "missing" { expect(element("zzz").frame.width == 1) }"#),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!((report.0.len(), report.failed()), (7, 3), "{}", report.summary());
+    let data = json::parse(&report.json()).unwrap();
+    let tests = data.field("tests").as_list().unwrap();
+    let error = |name| tests.iter().find(|t| t.string("name") == Some(name)).unwrap().string("error").unwrap();
+    assert_eq!(error("compare"), r#"expectation failed: element("twice").text == "two": element("twice").text is "one", expected "two""#);
+    assert_eq!(error("conjunct"), r#"expectation failed: !element("twice").exists: element("twice").exists is true"#);
+    assert!(error("missing").starts_with(r#"no element has id zzz, so element("zzz").frame has no value"#));
+}
+
+#[test]
+fn developer_fixtures_scroll_to_pinned_headers_and_along_strips() {
+    for (screen, steps) in [
+        (r#"state rows = map(range(60), i => ["id": i + 1, "header": i % 10 == 0])
+ScrollView {
+    List(spacing: 0) {
+        for r in rows key r.id {
+            if r.header { Text("Header \(r.id)").padding(8).fillWidth().background(.accent).sticky().id("h-\(r.id)") }
+            else { Text("Row \(r.id)").padding(12).fillWidth().background(.card).id("r-\(r.id)") }
+        }
+    }
+}.id("list")"#, r#"scroll(600, id: "list"); expect(element("h-11").visible && element("h-11").frame.y == 0)"#),
+        (r#"ScrollView(.horizontal) { Rect().frame(width: 1500, height: 60) }.id("strip")"#,
+         r#"scroll(60); expect(element("strip").scrollOffset == 60)"#),
+    ] {
+        let dir = document_cases(&[("page.loom", screen), ("page.test.loom", &format!(r#"test "scroll" {{ {steps} }}"#))]);
+        let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+        assert_eq!(report.summary(), "1 passed, 0 failed");
+    }
+}
+
+#[test]
+fn developer_reports_the_broken_screen_beside_a_mock() {
+    let dir = document_cases(&[
+        ("a.screen.loom", "state status = 1\n\nVStack {\n    Progress(Double(status) / 3.0)\n}\n"),
+        ("a.screen.mock.json", r#"{"scenarios":{"dark":{"theme":"dark"}}}"#),
+        ("a.screen.test.loom", r#"test "t" { expect(true) }"#),
+    ]);
+    let report = runner::run(&dir.join("a.screen.loom"), &Environment::default(), None, None).unwrap();
+    assert_eq!(report.0.len(), 1);
+    let data = json::parse(&report.json()).unwrap();
+    let test = &data.field("tests").as_list().unwrap()[0];
+    assert!(test.string("file").unwrap().ends_with("a.screen.loom"));
+    assert_eq!(test.integer("line"), Some(4));
+    assert_eq!(test.string("name"), Some("a.screen.test.loom did not run, the screen does not compile"));
+    assert!(test.string("error").unwrap().starts_with("unknown function Double. Numbers need no casts"));
+}
+
+#[test]
+fn developer_swipe_resolves_both_row_and_child_ids() {
+    let dir = document_cases(&[
+        ("rows.loom", r#"state items = [["id": 1, "title": "One"], ["id": 2, "title": "Two"], ["id": 3, "title": "Three"]]
+state archived = []
+ScrollView {
+    List {
+        for item in items key item.id {
+            HStack { Text(item.title).id("title-\(item.id)"); Spacer() }.padding(12).fillWidth().id("row-\(item.id)")
+                .reveal(leading: [["id": "archive", "title": "Archive"]], trailing: [["id": "delete", "title": "Delete", "color": .red]]) {
+                    if action == "delete" { items = filter(items, i => i.id != item.id) }
+                    if action == "archive" { archived.append(item.id) }
+                }
+        }
+    }
+}.frame(height: 300)"#),
+        ("rows.test.loom", r#"test "delete" { swipe("row-2", "delete"); expect(count(state("items")) == 2 && !element("row-2").exists && element("row-3").exists) }
+test "archive from a child id" { swipe("title-1", "archive"); expect(state("archived") == [1] && count(state("items")) == 3) }
+test "unknown option" { swipe("row-1", "pin") }
+test "no reveal" { swipe("nothing", "delete") }"#),
+    ]);
+    let report = runner::run(&dir.join("rows.loom"), &Environment::default(), None, None).unwrap();
+    let data = json::parse(&report.json()).unwrap();
+    let tests = data.field("tests").as_list().unwrap();
+    let error = |name| tests.iter().find(|t| t.string("name") == Some(name)).unwrap().string("error");
+    assert_eq!(error("delete"), None);
+    assert_eq!(error("archive from a child id"), None);
+    assert_eq!(error("unknown option"), Some(r#"#row-1 has no swipe action "pin"; its actions: archive, delete"#));
+    assert!(error("no reveal").unwrap().starts_with("cannot swipe #nothing: no element has this id."));
+}
+
+#[test]
+fn developer_explains_why_tap_type_and_focus_cannot_act() {
+    let dir = document_cases(&[
+        ("far.loom", r#"state name = ""
+state on = false
+VStack(spacing: 0) {
+    Text("label").id("label")
+    Text("ghost").opacity(0).onTap { on = true }.id("ghost")
+    TextField("Name", text: $name).disabled(true).id("locked")
+    ScrollView {
+        VStack { Rect().frame(height: 150); Button("Inside") { on = true }.id("inside") }
+    }.frame(height: 100).id("list")
+    Rect().frame(height: 600)
+    Button("Far") { on = true }.id("far")
+}"#),
+        ("far.mock.json", r#"{"width":300,"height":300}"#),
+        ("far.test.loom", r#"test "missing" { tap("nope") }
+test "far" { tap("far") }
+test "clipped" { tap("inside") }
+test "label" { tap("label") }
+test "ghost" { tap("ghost") }
+test "type label" { type("label", "x") }
+test "type locked" { type("locked", "x") }
+test "focus far" { focus("far") }"#),
+    ]);
+    let report = runner::run(&dir.join("far.loom"), &Environment::default(), None, None).unwrap();
+    let data = json::parse(&report.json()).unwrap();
+    let tests = data.field("tests").as_list().unwrap();
+    let error = |name| tests.iter().find(|t| t.string("name") == Some(name)).unwrap().string("error").unwrap();
+    for (name, prefix) in [
+        ("missing", "cannot tap #nope: no element has this id."),
+        ("far", "cannot tap #far: it is outside the 300×300 viewport"),
+        ("clipped", "cannot tap #inside: it is clipped by #list"),
+        ("label", "cannot tap #label: it does not respond to taps"),
+        ("focus far", "cannot focus #far: it is outside the 300×300 viewport"),
+    ] {
+        assert!(error(name).starts_with(prefix), "{}", error(name));
+    }
+    assert_eq!(error("ghost"), "cannot tap #ghost: it is hidden or fully transparent");
+    assert_eq!(error("type label"), "cannot type into #label: it is not a TextField or SearchField");
+    assert_eq!(error("type locked"), "cannot type into #locked: it is disabled");
+}
+
+#[test]
+fn tap_coordinates_follow_the_point_and_respect_state_names_at_each_trust_level() {
+    use loom_compiler::Trust;
+    let dir = document_cases(&[
+        ("anchor.loom", r#"
+        state menu = ["open": false, "x": 0, "y": 0]
+        state g = ["width": 0, "height": 0]
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Header").frame(height: 40)
+                HStack(spacing: 0) {
+                    Spacer().frame(width: 30)
+                    Text("Sound").frame(width: 100, height: 30).onTap { menu = ["open": true, "x": rootX - x, "y": rootY - y + 30, "px": x, "py": y] }.geometry($g).id("sound")
+                }
+                Spacer()
+            }
+            if menu.open { Text("Menu").offset(x: menu.x, y: menu.y).id("menu") }
+        }.frame(width: 300, height: 300)
+        "#),
+        ("anchor.test.loom", r#"
+        test "centre" {
+            tap("sound")
+            expect(state("menu").x == 30 && state("menu").y == 70)
+            expect(state("menu").px == 50 && state("menu").py == 15)
+            expect(state("g").rootX == 30 && state("g").rootY == 40 && state("g").width == 100)
+            expect(element("menu").exists)
+        }
+        test "point" {
+            tap("sound", x: 10, y: 4)
+            expect(state("menu").px == 10 && state("menu").py == 4 && state("menu").x == 30)
+        }
+        "#),
+        ("shadow.loom", r#"
+        state taps = 0
+        state x = 5
+        Text("Plain").frame(width: 60, height: 30).onTap { taps += x + rootY }.id("plain")
+        "#),
+        ("shadow.test.loom", r#"
+        test "slot x keeps its meaning" {
+            tap("plain")
+            expect(state("taps") - 5 == element("plain").frame.y + element("plain").frame.height / 2)
+        }
+        "#),
+    ]);
+    for trust in [Trust::App, Trust::User, Trust::Untrusted] {
+        let env = Environment { trust, ..Environment::default() };
+        let report = runner::run(&dir, &env, None, None).unwrap();
+        assert_eq!(report.summary(), "3 passed, 0 failed");
+    }
 }

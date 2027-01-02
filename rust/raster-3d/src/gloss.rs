@@ -264,20 +264,52 @@ pub(crate) fn shade(light: &Light, eye: [f32; 3], surface: &Surface, block: &mut
         }
     };
     if light.sun != [0.; 3] {
+        let mut any_lit = false;
         for i in 0..count {
-            let [diffuse, specular] = lamp(block, i).shine(light.towards_sun, light.sun);
-            put(add(at(&block.lit, i), diffuse), i, &mut block.lit);
-            put(add(at(&block.spot, i), specular), i, &mut block.spot);
+            any_lit |= !(dot(at(&block.normal, i), light.towards_sun) <= 0.);
+        }
+        if any_lit {
+            for i in 0..count {
+                let [diffuse, specular] = lamp(block, i).shine(light.towards_sun, light.sun);
+                put(add(at(&block.lit, i), diffuse), i, &mut block.lit);
+                put(add(at(&block.spot, i), specular), i, &mut block.spot);
+            }
         }
     }
     for point in light.points.iter().take(4) {
+        if point.color == [0.; 3] {
+            continue;
+        }
+        let range_squared = point.range * point.range;
+        let mut any_in_range = false;
         for i in 0..count {
             let offset = sub(point.position, at(&block.world, i));
             let squared = at_least(dot(offset, offset), 1e-4);
-            let share = squared / (point.range * point.range);
+            let share = squared / range_squared;
+            block.shine[i] = share;
+            block.near[i] = squared;
+            any_in_range |= share < 1.;
+        }
+        if !any_in_range {
+            continue;
+        }
+        let mut any_lit = false;
+        for i in 0..count {
+            let offset = sub(point.position, at(&block.world, i));
+            let distance = block.near[i].sqrt();
+            let lit = dot(at(&block.normal, i), offset.map(|v| v / distance));
+            block.shown[i] = distance;
+            any_lit |= (block.shine[i] < 1.) & !(lit <= 0.);
+        }
+        if !any_lit {
+            continue;
+        }
+        for i in 0..count {
+            let offset = sub(point.position, at(&block.world, i));
+            let share = block.shine[i];
             let window = 1. - share * share;
-            let power = window * window / squared;
-            let distance = squared.sqrt();
+            let power = window * window / block.near[i];
+            let distance = block.shown[i];
             let sums = lamp(block, i).shine(offset.map(|v| v / distance), scale(point.color, power));
             let [diffuse, specular] = if share < 1. { sums } else { [[0.; 3]; 2] };
             put(add(at(&block.lit, i), diffuse), i, &mut block.lit);
@@ -322,4 +354,158 @@ fn peak(facing: f32, spread: f32) -> f32 {
     let squared = spread * spread;
     let part = facing * facing * (squared - 1.) + 1.;
     squared / (part * part)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_shade(light: &Light, eye: [f32; 3], surface: &Surface, block: &mut Block) {
+        let count = block.length();
+        let gloss = surface.linear.as_ref().unwrap();
+        for row in &mut block.glow {
+            row[..count].fill(0.);
+        }
+        for row in &mut block.texel {
+            row[..count].fill(1.);
+        }
+        for i in 0..count {
+            put(scale(unit(at(&block.normal, i)), block.side[i]), i, &mut block.normal);
+            put([0.; 3], i, &mut block.lit);
+            put([0.; 3], i, &mut block.spot);
+            (block.gloss[i], block.metal[i]) = (spread(gloss.roughness), gloss.metalness);
+        }
+        let coat = (gloss.clearcoat > 0.).then(|| [gloss.clearcoat, spread(gloss.coat_roughness)]);
+        let lamp = |block: &Block, i: usize| Lamp {
+            mirror: mix([0.04; 3], at(&block.color, i), block.metal[i]),
+            normal: at(&block.normal, i),
+            towards_eye: unit(sub(eye, at(&block.world, i))),
+            spread: block.gloss[i],
+            coat,
+        };
+        if light.sun != [0.; 3] {
+            for i in 0..count {
+                let [diffuse, specular] = lamp(block, i).shine(light.towards_sun, light.sun);
+                put(add(at(&block.lit, i), diffuse), i, &mut block.lit);
+                put(add(at(&block.spot, i), specular), i, &mut block.spot);
+            }
+        }
+        for point in light.points.iter().take(4) {
+            if point.color == [0.; 3] {
+                continue;
+            }
+            for i in 0..count {
+                let offset = sub(point.position, at(&block.world, i));
+                let squared = at_least(dot(offset, offset), 1e-4);
+                let share = squared / (point.range * point.range);
+                let window = 1. - share * share;
+                let power = window * window / squared;
+                let distance = squared.sqrt();
+                let sums = lamp(block, i).shine(offset.map(|v| v / distance), scale(point.color, power));
+                let [diffuse, specular] = if share < 1. { sums } else { [[0.; 3]; 2] };
+                put(add(at(&block.lit, i), diffuse), i, &mut block.lit);
+                put(add(at(&block.spot, i), specular), i, &mut block.spot);
+            }
+        }
+        for i in 0..count {
+            let (albedo, open) = (at(&block.color, i), block.texel[0][i]);
+            let matte = scale(albedo, 1. - block.metal[i]);
+            let direct = add(mul(matte, at(&block.lit, i)), at(&block.spot, i));
+            let color = add(add(direct, scale(mul(albedo, light.ambient), open)), at(&block.glow, i));
+            put(color, i, &mut block.lit);
+        }
+        encode_rows(block);
+    }
+
+    fn make_block(normals: &[[f32; 3]], worlds: &[[f32; 3]]) -> Block {
+        let mut block = Block::default();
+        block.count = normals.len();
+        for i in 0..normals.len() {
+            put(normals[i], i, &mut block.normal);
+            put(worlds[i], i, &mut block.world);
+            put([0.8, 0.5, 0.3], i, &mut block.color);
+            block.side[i] = 1.;
+        }
+        block
+    }
+
+    #[test]
+    fn block_light_culling_matches_unculled_shading_bit_for_bit() {
+        let mut surface = Surface::new(2, 96, 128);
+        surface.linear = Some(Gloss {
+            metalness: 0.4,
+            roughness: 0.35,
+            clearcoat: 0.7,
+            coat_roughness: 0.2,
+            lit: true,
+            ..Gloss::default()
+        });
+        let eye = [0., 0., 2.5];
+        let worlds: [[f32; 3]; 8] = std::array::from_fn(|i| [i as f32 * 0.25 - 0.8, 0., 0.]);
+        let back = [[0., 0., -1.]; 8];
+        let front = [[0., 0., 1.]; 8];
+        let mut mixed = front;
+        mixed[2] = [0., 0., -1.];
+        mixed[5] = [0.6, 0., 0.8];
+        let mut with_nan = back;
+        with_nan[3] = [f32::NAN, 0., 1.];
+        let cases = [
+            (
+                back,
+                Light {
+                    sun: [0.8, 0.7, 0.6],
+                    towards_sun: [0., 0., 1.],
+                    points: vec![
+                        crate::PointLight { position: [0., 0., 1.], range: 3., color: [0.; 3] },
+                        crate::PointLight { position: [0., 0., 5.], range: 0.5, color: [1., 0.5, 0.2] },
+                        crate::PointLight { position: [0., 0., 1.], range: 0., color: [1., 0.5, 0.2] },
+                        crate::PointLight { position: [0., 0., 1.], range: f32::NAN, color: [1., 0.5, 0.2] },
+                    ],
+                    ..Light::linear_default()
+                },
+            ),
+            (
+                back,
+                Light {
+                    sun: [0.; 3],
+                    points: vec![crate::PointLight { position: [0., 0., 1.], range: 3., color: [0.9, 0.6, 0.3] }],
+                    ..Light::linear_default()
+                },
+            ),
+            (
+                mixed,
+                Light {
+                    sun: [0.7, 0.6, 0.5],
+                    towards_sun: [0., 0., 1.],
+                    points: vec![
+                        crate::PointLight { position: [-0.8, 0., 0.5], range: 0.9, color: [0.9, 0.6, 0.3] },
+                        crate::PointLight { position: [0., 0., 0.5], range: 0.8, color: [0.2, 0.8, 1.] },
+                    ],
+                    ..Light::linear_default()
+                },
+            ),
+            (
+                with_nan,
+                Light {
+                    sun: [0.7, 0.6, 0.5],
+                    towards_sun: [0., 0., 1.],
+                    points: vec![crate::PointLight { position: [0., 0., 1.], range: 3., color: [0.9, 0.6, 0.3] }],
+                    ..Light::linear_default()
+                },
+            ),
+        ];
+        for (idx, (normals, light)) in cases.iter().enumerate() {
+            let mut fast = make_block(normals, &worlds);
+            let mut slow = make_block(normals, &worlds);
+            shade(light, eye, &surface, &mut fast);
+            reference_shade(light, eye, &surface, &mut slow);
+            assert_eq!(&fast.colors[..8], &slow.colors[..8], "case {idx}");
+            for i in 0..8 {
+                for c in 0..3 {
+                    let (a, b) = (fast.lit[c][i], slow.lit[c][i]);
+                    assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()), "case {idx} px {i} ch {c}: {a} vs {b}");
+                }
+            }
+        }
+    }
 }

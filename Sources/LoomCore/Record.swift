@@ -222,15 +222,6 @@ public struct LoomShapeBuilder {
     }
 }
 
-public final class LoomRecordLiteral: Hashable {
-    public let keys: [String]
-
-    public init(_ keys: [String]) { self.keys = keys }
-
-    public static func == (a: LoomRecordLiteral, b: LoomRecordLiteral) -> Bool { a.keys == b.keys }
-    public func hash(into h: inout Hasher) { h.combine(keys) }
-}
-
 public struct LoomRecord: Hashable, Sequence, Sendable {
     public private(set) var shape: LoomShape
     public private(set) var values: [Value]

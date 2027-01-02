@@ -23,7 +23,7 @@ use loom_runtime::{
 use loom_motion::{Phase as GesturePhase, ScrollEvent};
 use std::sync::OnceLock;
 
-const SYSTEM: System = if cfg!(windows) { System::Windows } else if cfg!(target_os = "macos") { System::Mac } else { System::Linux };
+pub(super) const SYSTEM: System = if cfg!(windows) { System::Windows } else if cfg!(target_os = "macos") { System::Mac } else { System::Linux };
 
 pub(super) fn scalar(value: Input<'_>) -> Option<f64> {
     let n = number(value)?;
@@ -326,6 +326,16 @@ fn track_editor(live: &mut super::LivePage) {
     }
 }
 
+pub(super) fn active_editor(live: &mut super::LivePage) -> Option<loom_runtime::identity::InstanceId> {
+    let id = live.editing.0?;
+    if live.page.focused_identity()? != id { return None }
+    if live.page.entry_frame().is_some() || live.page.time_frame().is_some() || live.page.code_caret(None).is_some() {
+        return Some(id);
+    }
+    live.page.follow_field_text(&field_rules(TYPING.get())).ok()?;
+    live.page.field_edit().map(|_| id)
+}
+
 fn owns_edit(id: u64, live: &mut super::LivePage, handle: Input<'_>) -> bool {
     let Some(&[Input::Int(page), Input::Int(identity), Input::Int(lease)]) = list(handle) else { return false };
     let field = Some(loom_runtime::identity::InstanceId(identity as u64));
@@ -481,7 +491,7 @@ fn mac_field(live: &mut super::LivePage) -> Option<(Rows, Option<FieldWindow>)> 
     let line = if wraps && !label.centers_lines { Frame { height: 0., ..area } } else { area };
     let mut rows = measured_rows(&snap, &live.metrics, instance, line, shown, Some(typed))?;
     rows.area = Frame { width: area.width + 1., ..area };
-    let window = if wraps && is_in_label && !label.hint {
+    let window = if (wraps || snap.layout.token_state(instance).is_some()) && is_in_label && !label.hint {
         shown_window(live, focused, &mut rows, area, label.centers_lines, &label.text, start..end)
     } else { None };
     Some((rows, window))
@@ -982,9 +992,18 @@ pub(super) fn select_to(live: &mut super::LivePage, point: Point, surface: Surfa
     type_into(live, Typed::hit(hit, 1, true), surface).map(|_| ())
 }
 
-pub(super) fn follow_search(live: &mut super::LivePage, event: &Control<'_>, surface: Surface) -> Option<bool> {
+pub(super) fn follow_editor_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surface, modifiers: u32) -> Option<bool> {
     use loom_runtime::controls::typing::InputTarget;
+    let extends = modifiers & loom_runtime::controls::keyboard::SHIFT != 0;
     let edit = match *event {
+        Control::ClickPress { point, clicks } if live.pressed_entry.is_some() => {
+            live.pressed_search = None;
+            Typed::Focus(None, Some(Press { point, clicks: clicks.into(), extends }))
+        }
+        Control::MovePress { point, .. } if live.pressed_entry.is_some() => {
+            if live.pressed_entry != live.page.focused_identity() { return Some(false) }
+            Typed::Drag(Press { point, clicks: 1, extends })
+        }
         Control::ClickPress { point, .. } if surface.renders_frames => {
             live.pressed_search = live.page.search_clear_press(point, surface.grid.factor).ok()?;
             return Some(false);
@@ -1012,6 +1031,10 @@ pub(super) fn follow_search(live: &mut super::LivePage, event: &Control<'_>, sur
         }
         _ => return Some(false),
     };
+    if live.page.edit_menus().open().is_some() && takes_typing(&mut live.page, &edit, surface.now) {
+        live.page.step(&[], &[], surface, &mut live.metrics).ok()?;
+        return Some(true);
+    }
     let rules = field_rules(TYPING.get());
     let outcome = live.page.edit_input(edit, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, true).ok()?;
     live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;
@@ -1313,6 +1336,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(control::CANCEL_SCROLL)] => Control::CancelScroll,
         &[Input::Int(control::OVERHEARD), Input::Bool(only)] => Control::Overheard(only),
         &[Input::Int(control::CANCEL_PINCHES)] => Control::CancelPinches,
+        &[Input::Int(control::KEEPS_FOCUS)] => Control::HostPress { keeps_focus: true },
         &[Input::Int(control::BAR_PRESS), x, y] => Control::BarPress { point: point(x, y)? },
         &[Input::Int(control::LIFT_SPEED), x, y] => Control::LiftSpeed { velocity: point(x, y)? },
         &[Input::Int(control::DROP_SWIPE)] => Control::DropSwipe,
@@ -1545,6 +1569,9 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 events.push(TimedInput { time: surface.now, event });
                 if rows.len() == 1 && let Control::MovePress { point, .. } = event && let Some(event) = hover_of_held_move(&guard.as_ref()?.page, point) {
                     events.push(TimedInput { time: surface.now, event });
+                }
+                if rows.len() == 1 && matches!(event, Control::Traverse { .. }) {
+                    events.push(TimedInput { time: surface.now, event: Control::RevealFocus });
                 }
             }
             let updates = Measurements::new(*measurements)?;
@@ -2140,6 +2167,9 @@ pub(crate) mod tests {
     mod code_finished {
         include!("code_finished_tests.rs");
     }
+    mod desktop_search {
+        include!("desktop_search_tests.rs");
+    }
 
     mod field_affix {
         include!("field_affix_tests.rs");
@@ -2595,6 +2625,10 @@ pub(crate) mod tests {
         let mut scrolls = Vec::new();
         while !data.is_empty() {
             let instance = count(&mut data);
+            if [u32::MAX - 7, u32::MAX - 8].contains(&(instance as u32)) {
+                assert!(!scrolls.is_empty());
+                continue;
+            }
             let _node = count(&mut data);
             if instance == u32::MAX as usize {
                 assert!(!scrolls.is_empty());
@@ -7754,15 +7788,20 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let snapshot = query(&[Input::Text("hostElements"), Input::Null]);
         let revision = i64::from_le_bytes(snapshot[16..24].try_into().unwrap());
         let list = crate::with_page_snapshot(id, |s| s.session.instances().iter()
-            .position(|item| item.kind == loom_runtime::layout::tree::Kind::ForEach as u8).unwrap()).unwrap();
-        let indices = [Input::Int(list as i64)];
-        let retry = || query(&[Input::Text("hostElements"), Input::Int(revision), Input::List(&indices)]);
+            .find(|item| item.kind == loom_runtime::layout::tree::Kind::ForEach as u8).unwrap().identity.0).unwrap();
+        let retry = || query(&[Input::Text("hostElements"), Input::Int(revision)]);
+        let frames = |since| query(&[Input::Text("hostFrames"), Input::Int(since)]);
         assert_eq!(retry().len(), 24);
         assert_eq!(step(id, Some(&packet(None, None)), Output::Advance).state, crate::DONE);
+        assert_eq!(frames(revision)[0], 0);
         let reply = retry();
         assert_eq!(&reply[16..24], &snapshot[16..24]);
-        let mut ranges = &reply[24..];
-        assert_eq!((count(&mut ranges), count(&mut ranges)), (list, 1));
+        assert_eq!(&reply[24..32], &list.to_le_bytes());
+        let mut ranges = &reply[32..];
+        assert_eq!(count(&mut ranges), 1);
+        assert_eq!(retry().len(), 24);
+        assert_eq!(frames(revision)[0], 24);
+        assert_eq!(frames(0)[0], 0);
         assert_eq!(std::array::from_fn::<_, 4, _>(|_| count(&mut ranges)), [0, 2, 0, 2]);
         assert!(ranges.is_empty());
         assert!(crate::free(id));
@@ -8319,6 +8358,43 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(drop_text(id, "more", 0., 55.));
         assert_eq!((state(1).as_str(), edited(id)), ("moretw", Some(("moretw".into(), 0..4))));
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn text_from_another_program_lands_in_every_kind_of_field_as_one_undo_step() {
+        use loom_runtime::controls::{keyboard::COMMAND, typing::InputTarget};
+        install_field_host();
+        let page = |body: &str| hosted(&format!("state note = \"one two three\"\nstate other = \"abc def\"\nstate code = \"\"\nVStack {{ {body} }}"));
+        let middle = |id, name: &str| {
+            let at = super::super::queries::query(id, &[Input::Text("frame"), Input::Text(name)]).unwrap();
+            let [y, height] = [1, 3].map(|side| f64::from_le_bytes(at[side * 8..(side + 1) * 8].try_into().unwrap()));
+            y + height / 2.
+        };
+        let depth = |id| find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.typing().unwrap().editor.edit.undo_depth();
+        for (kind, dropped, expected, selected) in [
+            (r#"TextField("Note", text: $note)"#, "big ", "one big two three", "big "),
+            (r#"TextField("Note", text: $note).lineLimit(4)"#, "a\nb ", "one a\nb two three", "a\nb "),
+            (r#"SearchField("Find", text: $note)"#, "a\nb ", "one a b two three", "a b "),
+        ] {
+            let id = page(&format!(r#"{kind}.id("note").fillWidth()"#));
+            type_field(id, Typed::Find(InputTarget::Name("note"), Found::Caret));
+            assert!(drop_text(id, dropped, 40., middle(id, "note")), "{kind}");
+            let (text, selection) = edited(id).unwrap();
+            let units: Vec<_> = text.encode_utf16().collect();
+            assert_eq!((text.as_str(), String::from_utf16(&units[selection]).unwrap().as_str()), (expected, selected), "{kind}");
+            assert_eq!(depth(id), 1, "{kind}");
+            type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+            assert_eq!(edited(id).unwrap().0, "one two three", "{kind}");
+            assert!(crate::free(id));
+        }
+        for options in [".secure()", ".disabled(true)", r#".allow("[a-c]")"#] {
+            let id = page(&format!(r#"TextField("Note", text: $note).id("note").fillWidth(); TextField("Other", text: $other){options}.id("other").fillWidth()"#));
+            type_field(id, Typed::Find(InputTarget::Name("note"), Found::Caret));
+            assert!(!drop_text(id, "xyz", 40., middle(id, "other")), "{options}");
+            assert_eq!(edited(id).unwrap().0, "one two three", "{options}");
+            assert_eq!(slot_text(id, 1), "abc def", "{options}");
+            assert!(crate::free(id));
+        }
     }
 
     #[test]
@@ -8977,6 +9053,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(is_open(id));
         type_field(id, Typed::Text("s"));
         assert_eq!(field_state(id).0, "word");
+        assert_eq!(crate::with_page_snapshot(id, |s| s.edit_menus[1].unwrap().menu.selected.map(|row| s.edit_menus[1].unwrap().menu.rows[row].title.clone())).unwrap().as_deref(), Some("Select All"));
         wheel();
         assert_eq!(top(), before);
         assert!(is_open(id));
@@ -10658,7 +10735,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             }
             reported(id, now.get(), &[List(&[Int(5), Bool(true)])]);
             for (key, held, taps) in [("return", false, "0 "), ("return", true, "0 0 "), ("space", false, "0 0 0 "), ("space", true, "0 0 0 ")] {
-                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", step), "{key}");
+                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", 0.), "{key}");
                 assert_eq!(slot(id, 1), taps, "{key}");
             }
             assert_eq!(press(&[Text("pageDown"), Bool(true), Bool(false)]).0, arrows);
@@ -12523,6 +12600,32 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(slot(standalone, 1), "press:,scroll:began,scroll:cancelled,");
         assert_eq!(slot(standalone, 0), "began:0,changed:20,ended:20,");
         assert!(crate::free(standalone));
+    }
+
+    #[test]
+    fn a_context_click_and_a_mirrored_wheel_reach_the_document_handlers() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let id = hosted(
+            r#"
+            state live = ""
+            state inputs = ""
+            on liveScroll(phase, y, id, t) { if phase == "began" { live += phase + ":" + str(id == null) + ":" + str(t) } }
+            on windowInput(kind, dx) { inputs += kind + ":" + str(dx) + "," }
+            ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()
+        "#,
+        );
+        let surface = [Int(200), Int(200), Double(3.), Int(1), Int(1), Int(4096 | 2), Null, Int(1)];
+        requested(id, &[Text("render"), List(&surface), List(&[])]);
+        let wheel = [Int(3), Double(100.), Double(100.), Double(7.), Double(-20.), Int(0), Int(0), Bool(false), Int(0), Bool(false)];
+        for event in [&[Int(15), Double(50.), Double(50.)][..], &wheel] {
+            let packet = [List(&surface), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(event)])];
+            let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+            assert_eq!(answer.state, crate::DONE);
+            assert!(crate::free(answer.id));
+        }
+        assert_eq!(slot(id, 1), "menu:0,scroll:-7,");
+        assert_eq!(slot(id, 0), "began:true:3");
+        assert!(crate::free(id));
     }
 
     #[test]

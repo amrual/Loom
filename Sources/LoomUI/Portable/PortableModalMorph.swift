@@ -100,17 +100,18 @@ final class LoomModalBubble: LoomDocumentModalMorphing, LoomHostMotionPlayer {
         lens.pose = { LoomHostViewPose(opacity: nil, offset: .zero, scale: scale) }
         lens.alphaValue = frame.contentOpacity
         (picture.bounds, picture.position, picture.opacity) = (frame.controlBounds, frame.controlPosition, Float(frame.controlOpacity))
-        draw(frame, corners, in: shadow, shadow: frame.shadowOpacity, line: 0)
-        if let border { draw(frame, corners, in: border, shadow: 0, line: frame.borderWidth) }
+        let radii = Value.list(corners.map(Value.double))
+        draw(frame, radii, in: shadow, shadow: frame.shadowOpacity, line: 0)
+        if let border { draw(frame, radii, in: border, shadow: 0, line: frame.borderWidth) }
         if let layer = request.liveControl?.layer, let landingPlace, let offset = frame.landingOffset {
             layer.position = CGPoint(x: landingPlace.x + offset.x, y: landingPlace.y + offset.y)
         }
         if let hostDim { request.host.backgroundColor = hostDim.copy(alpha: hostDim.alpha * CGFloat(frame.dimOpacity)) ?? .clear }
     }
 
-    private func draw(_ frame: ModalMorphFrame, _ corners: [CGFloat], in box: LoomView, shadow: CGFloat, line: CGFloat) {
+    private func draw(_ frame: ModalMorphFrame, _ corners: Value, in box: LoomView, shadow: CGFloat, line: CGFloat) {
         box.runtime.set("look", .record([
-            "rect": LoomDocumentModal.rectValue(frame.rect), "corners": .list(corners.map { .double($0) }), "ink": ink,
+            "rect": LoomDocumentModal.rectValue(frame.rect), "corners": corners, "ink": ink,
             "line": .double(line), "blur": .double(NavigationLayout.shadowRadius), "shadow": .double(shadow),
         ]))
         box.updateNow()

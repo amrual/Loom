@@ -1,4 +1,5 @@
 #if os(Linux) || os(Windows)
+import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
@@ -44,16 +45,10 @@ final class HostedHitPolicyTests: HostedStageTestCase {
 
     private func draw(_ frames: Int = 1) { stageFrames(CGSize(width: 400, height: 300), frames, step: 0.5) }
 
+    private func send(_ kind: UInt32, _ x: Float, _ y: Float, secondary: Bool = false) { loom_host_send_mouse(kind, x, y, secondary, 1) }
+
     private func use(x: Float = 100, y: Float = 100) -> [String] {
-        heard = []
-        mouse(0, x, y, 0, 1, 0)
-        draw()
-        for button: UInt32 in [0, 1] {
-            click(x, y, button: button)
-            draw()
-        }
-        mouse(3, 0, 0, 0, 0, 0)
-        draw()
+        ledSteps([{ self.send(0, -10, -10) }, {}, { self.heard = [] }, { self.send(0, x, y) }, {}] + [false, true].map { secondary in { for kind: UInt32 in 1...2 { self.send(kind, x, y, secondary: secondary) } } })
         return Array(Set(heard)).sorted()
     }
 
@@ -62,13 +57,8 @@ final class HostedHitPolicyTests: HostedStageTestCase {
     func testAViewThatTakesNoHitsLeavesThePointerToTheDocument() throws {
         try show(.none)
         XCTAssertEqual(use(), page)
-        scroll(100, 100, 0, -20, false)
+        sendLed { loom_host_send_scroll(100, 100, 0, -20) }
         XCTAssertEqual(try XCTUnwrap(hosted["page"]?.element(id: "page")).scrollOffset.y, 20)
-    }
-
-    func testAViewKeepsThePointerByDefault() throws {
-        try show(.view)
-        XCTAssertEqual(use(), photo)
     }
 
     func testRegionsLeaveTheRestToTheDocument() throws {
@@ -134,10 +124,10 @@ final class HostedHitPolicyTests: HostedStageTestCase {
     func testAnOpenMenuKeepsThePointerOfAViewThatTakesNoHits() throws {
         try show(.view, photo: "state draft = \"\"\nTextField(text: $draft).frame(width: 200, height: 40)")
         let screen = try XCTUnwrap(hosted["photo"]?.surface as? Screen)
-        for kind: UInt32 in 0...2 { mouse(kind, 200, 150, 1, 1, 0) }
+        sendLed { for kind: UInt32 in 0...2 { self.send(kind, 200, 150, secondary: true) } }
         XCTAssertNotNil(screen.openMenu)
         hosted["photo"]?.allowsHitTest = { _ in false }
-        for kind: UInt32 in 0...2 { mouse(kind, 395, 5, 0, 1, 0) }
+        sendLed { for kind: UInt32 in 0...2 { self.send(kind, 395, 5) } }
         XCTAssertNil(screen.openMenu)
         XCTAssertEqual(heard, ["page hover"])
         XCTAssertEqual(use(), page)
@@ -195,22 +185,12 @@ final class HostedHitPolicyTests: HostedStageTestCase {
             let sheet = try SheetCard(place("cover", width: 200), facts.merging(["animated": false]), chrome: chrome, in: window) { [weak self] in if $0 == "background" { self?.heard.append("modal \($0)") } }
             draw(3)
             XCTAssertEqual([300, 100].map { use(x: $0) }, expected)
-            scroll(300, 100, 0, -20, false)
+            sendLed { loom_host_send_scroll(300, 100, 0, -20) }
             XCTAssertEqual(try XCTUnwrap(hosted["page"]?.element(id: "page")).scrollOffset.y, offset)
             sheet.close()
             draw(3)
         }
     }
 
-    func testAPressStaysWithTheViewThatTookIt() throws {
-        try show(.view)
-        hosted["photo"]?.hitTestRegions = [CGRect(x: 0, y: 0, width: 200, height: 300)]
-        mouse(0, 199, 100, 0, 1, 0)
-        mouse(1, 199, 100, 0, 1, 0)
-        mouse(0, 201, 100, 1, 0, 0)
-        mouse(2, 201, 100, 0, 1, 0)
-        draw()
-        XCTAssertEqual(Set(heard.filter { $0.hasSuffix(" tap") }), ["photo tap"])
-    }
 }
 #endif

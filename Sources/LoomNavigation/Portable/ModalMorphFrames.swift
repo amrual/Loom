@@ -3,10 +3,6 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-package struct ModalMorphCorners: Equatable {
-    package let bottomLeft: CGFloat, bottomRight: CGFloat, topRight: CGFloat, topLeft: CGFloat
-}
-
 package typealias ModalMorphStyle = LoomModalStyle
 
 extension LoomModalStyle {
@@ -20,9 +16,6 @@ package typealias ModalMorphFrame = LoomModalFrame
 
 extension LoomModalFrame {
     package var rect: CGRect { box.tokenRect }
-    package var radii: ModalMorphCorners {
-        .init(bottomLeft: corners.0, bottomRight: corners.1, topRight: corners.2, topLeft: corners.3)
-    }
     package var contentPosition: CGPoint { CGPoint(x: position.x, y: position.y) }
     package var landingOffset: CGPoint? { landed ? CGPoint(x: offset.x, y: offset.y) : nil }
     var controlSize: CGSize { CGSize(width: control.width, height: control.height) }

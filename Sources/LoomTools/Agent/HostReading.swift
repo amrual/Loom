@@ -70,7 +70,6 @@ extension LoomDirectoryHost {
 
     public func bundledDocument(of id: String) -> Document? {
         guard let url = bundled()[id] else { return nil }
-        if let active = LoomScreenResolver.versioning?.baselineDocument { return active(id) }
         if let doc = try? Document(data: Data(contentsOf: url.deletingPathExtension().appendingPathExtension("loomb")), limits: .bundled) { return doc }
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
         return (try? String(contentsOf: file, encoding: .utf8)).flatMap { try? LoomCompilation.document($0, prelude: prelude, libraries: libraries, trust: .app, modules: LoomModules.fileResolver(root: file.deletingLastPathComponent()), sourceID: file.path) }

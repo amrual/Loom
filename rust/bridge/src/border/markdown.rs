@@ -6,15 +6,16 @@ type Link = (Range, String);
 #[derive(Clone, Debug, PartialEq)]
 struct Run {
     range: Range,
-    style: u8,
+    style: u16,
     link: Option<String>,
 }
 
-const BOLD: u8 = 1;
-const ITALIC: u8 = 2;
-const STRIKE: u8 = 4;
-const SPOILER: u8 = 8;
-const CODE: u8 = 16;
+const BOLD: u16 = 1 << 14;
+const ITALIC: u16 = 1;
+const STRIKE: u16 = 1 << 5;
+const SPOILER: u16 = 1 << 8;
+const MONO: u16 = 1 << 1;
+const CODE: u16 = 1 << 7;
 
 struct Reader<'a>(&'a [u8]);
 
@@ -102,7 +103,7 @@ fn rich(text: &str) -> (String, Vec<Run>) {
     let runs = (0..reader.number())
         .map(|_| {
             let range = reader.range();
-            let style = reader.byte();
+            let style = u16::from_le_bytes([reader.byte(), reader.byte()]);
             let link = reader.number();
             Run {
                 range,
@@ -143,7 +144,7 @@ fn ranges(links: &[Link]) -> Vec<Range> {
     links.iter().map(|link| link.0).collect()
 }
 
-fn styled(runs: &[Run], style: u8) -> Option<Range> {
+fn styled(runs: &[Run], style: u16) -> Option<Range> {
     runs.iter()
         .find(|run| run.style & style != 0)
         .map(|run| run.range)
@@ -278,6 +279,7 @@ fn rich_markdown_parses_code_strike_italic_bold_and_links() {
     let (string, runs) = rich(source);
     assert_eq!(string, "Use a*b and old new bold x *not* * lone");
     assert_eq!(styled(&runs, CODE), Some([4, 3]));
+    assert_eq!(styled(&runs, MONO), Some([4, 3]));
     assert_eq!(styled(&runs, STRIKE), Some([12, 3]));
     assert_eq!(styled(&runs, ITALIC), Some([16, 3]));
     assert_eq!(styled(&runs, BOLD), Some([20, 4]));

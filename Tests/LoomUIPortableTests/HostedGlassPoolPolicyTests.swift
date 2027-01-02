@@ -5,44 +5,6 @@ import XCTest
 final class HostedGlassPoolPolicyTests: XCTestCase {
     private typealias Policy = LoomHostedGlassPoolPolicy
 
-    func testPoolKeysAndCapacity() {
-        XCTAssertEqual(Policy.poolKey(appearance: nil, forceBlur: false), "")
-        XCTAssertEqual(Policy.poolKey(appearance: "dark", forceBlur: true), "dark#blur")
-        XCTAssertTrue(Policy.allowsReuse(nil))
-        XCTAssertTrue(Policy.allowsReuse(.int(0)))
-        XCTAssertFalse(Policy.allowsReuse(.bool(false)))
-        XCTAssertFalse(Policy.canRecycle(reuse: .bool(false), count: 0))
-        XCTAssertTrue(Policy.canRecycle(reuse: .bool(true), count: 7))
-        XCTAssertFalse(Policy.canRecycle(reuse: nil, count: 8))
-    }
-
-    func testLastExactMatchBeforeTintBeforeMostRecent() {
-        let pool = ["red1", "red1", "red2", "blue"]
-        func index(_ spec: String, _ tint: String) -> Int? {
-            Policy.reuseIndex(in: pool, matchesSpec: { $0 == spec }, matchesTint: { $0.hasPrefix(tint) })
-        }
-        XCTAssertEqual(index("red1", "red"), 1)
-        XCTAssertEqual(index("red3", "red"), 2)
-        XCTAssertEqual(index("green", "green"), 3)
-        XCTAssertNil(Policy.reuseIndex(in: [String](), matchesSpec: { _ in true }, matchesTint: { _ in true }))
-    }
-
-    func testBlendingFastPath() {
-        XCTAssertTrue(Policy.canSkip(blends: true, sameGeneration: true, sameRadius: true, sameBackdrop: true))
-        for i in 0..<4 {
-            XCTAssertFalse(Policy.canSkip(blends: i != 0, sameGeneration: i != 1, sameRadius: i != 2, sameBackdrop: i != 3))
-        }
-    }
-
-    func testOnlyBlendingDefersSizeChanges() {
-        for blends in [true, false] {
-            XCTAssertEqual(Policy.needsUpdate(blends: blends, resized: true, specChanged: false, generationChanged: false), !blends)
-            XCTAssertFalse(Policy.needsUpdate(blends: blends, resized: false, specChanged: false, generationChanged: false))
-            XCTAssertTrue(Policy.needsUpdate(blends: blends, resized: false, specChanged: true, generationChanged: false))
-            XCTAssertTrue(Policy.needsUpdate(blends: blends, resized: false, specChanged: false, generationChanged: true))
-        }
-    }
-
     func testClipRadiusFitsTheSmallerSide() {
         let target = CGSize(width: 20, height: 40)
         XCTAssertEqual(Policy.clipRadius(18, size: target, clip: true), 10)

@@ -49,7 +49,7 @@ final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
     func pageGaveFocus(back: Bool) {
         guard window?.focusTarget === self else { return }
         window?.makeFirstResponder(nil)
-        Desktop.screen?.key("tab", modifiers: back ? 1 : 0)
+        _ = Desktop.screen?.takeKeyboard(back: back)
     }
 
     override func frameSizeDidChange(from previous: CGSize) {

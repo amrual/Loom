@@ -23,6 +23,15 @@ thread_local! {
 
 #[repr(C)]
 #[derive(Default)]
+pub struct LoomReelTrack {
+    pub first: u64,
+    pub count: u32,
+    pub start: f64,
+    pub duration: f64,
+}
+
+#[repr(C)]
+#[derive(Default)]
 pub struct LoomReel {
     pub count: u32,
     pub passes: u32,
@@ -35,6 +44,60 @@ pub struct LoomReel {
     pub seconds: f64,
     pub elapsed: f64,
     pub step: f64,
+    pub current: LoomReelTrack,
+    pub next: LoomReelTrack,
+    pub still: u32,
+    pub repeats: f32,
+    pub wake: f64,
+    pub retry: f64,
+    pub tint: bool,
+}
+
+impl LoomReel {
+    fn time(&self, position: u64) -> f64 {
+        let length = u64::from(self.length);
+        (position / length) as f64 * self.seconds + (position % length) as f64 * self.step
+    }
+
+    fn track(&self, first: u64, count: u32) -> LoomReelTrack {
+        let start = self.time(first);
+        LoomReelTrack { first, count, start, duration: self.time(first + u64::from(count)) - start }
+    }
+
+    fn plan(&mut self, name: &str) {
+        let wake = |delay: f64| (delay + 0.005).max(0.01);
+        if self.flags & HELD_BACK != 0 {
+            self.retry = wake(0.25);
+        }
+        if self.count == 0 {
+            return;
+        }
+        self.tint = self.flags & TINTABLE != 0 && name.split(':').any(|part| part == "tint");
+        if self.seconds <= 0. || self.length == 0 {
+            return;
+        }
+        let end = if self.passes == 0 { f64::INFINITY } else { self.seconds * f64::from(self.passes) - self.elapsed };
+        if self.piece > 0 {
+            let first = self.number * u64::from(self.piece);
+            let next = first + u64::from(self.piece);
+            self.current = self.track(first, self.count.min(self.piece));
+            if self.count > self.piece {
+                self.next = self.track(next, self.count - self.piece);
+            }
+            self.wake = wake((self.time(next) - self.elapsed).min(end));
+        } else {
+            if end.is_finite() {
+                self.wake = wake(end);
+            }
+            if self.count > 1 {
+                self.current = self.track(0, self.count);
+                self.repeats = if self.passes == 0 { f32::INFINITY } else { self.passes as f32 };
+                if self.passes > 0 && !name.split(':').any(|part| part == "end=first") {
+                    self.still = self.count - 1;
+                }
+            }
+        }
+    }
 }
 
 #[repr(C)]
@@ -100,6 +163,7 @@ fn show_at(now: f64, element: u64, name: &str, width: u32, height: u32, is_shown
                 answer.count += 1;
             }
         }
+        answer.plan(name);
         answer
     })
 }
@@ -250,6 +314,35 @@ pub(crate) fn effect_count() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_whole_reel_keeps_the_requested_end_and_wakes_after_its_last_pass() {
+        let mut reel = LoomReel { count: 4, length: 4, seconds: 1., step: 0.25, passes: 2, elapsed: 0.25, flags: TINTABLE, ..Default::default() };
+        reel.plan("frames:a:tint");
+        assert_eq!((reel.current.count, reel.current.duration, reel.next.count), (4, 1., 0));
+        assert_eq!((reel.still, reel.repeats, reel.wake, reel.tint), (3, 2., 1.755, true));
+        let mut first = LoomReel { still: 0, ..reel };
+        first.plan("frames:a:end=first");
+        assert_eq!((first.still, first.tint), (0, false));
+        let mut looping = LoomReel { passes: 0, wake: 0., ..first };
+        looping.plan("frames:a:loop");
+        assert_eq!((looping.still, looping.repeats, looping.wake), (0, f32::INFINITY, 0.));
+    }
+
+    #[test]
+    fn the_next_piece_wraps_at_the_pass_boundary_and_the_last_can_be_short() {
+        let mut reel = LoomReel { count: 4, length: 5, seconds: 1., step: 0.22, piece: 2, number: 1, elapsed: 0.5, ..Default::default() };
+        reel.plan("frames:a:loop");
+        assert_eq!((reel.current.first, reel.next.first, reel.next.start), (2, 4, 0.88));
+        assert!((reel.next.duration - 0.34).abs() < 1e-12);
+        assert_eq!(reel.wake, 0.385);
+        let mut last = LoomReel { count: 1, length: 5, seconds: 1., step: 0.22, piece: 2, number: 2, elapsed: 0.999, passes: 1, ..Default::default() };
+        last.plan("frames:a:once");
+        assert_eq!((last.current.count, last.next.count, last.wake), (1, 0, 0.01));
+        let mut waiting = LoomReel { flags: HELD_BACK, ..Default::default() };
+        waiting.plan("frames:a");
+        assert_eq!((waiting.current.count, waiting.wake, waiting.retry), (0, 0., 0.255));
+    }
 
     #[test]
     fn a_panel_reopened_before_its_files_arrive_shows_every_picture() {

@@ -1,8 +1,8 @@
 import Foundation
 
 package typealias LoomScrollTicket = (page: UInt64, owner: UInt64, number: UInt64)
-package typealias LoomScrollDecision = (ticket: LoomScrollTicket, replaced: LoomScrollTicket, target: Double, moveBy: Double, ignore: Bool, join: Bool, accepted: Bool, bottom: Bool)
-package typealias LoomScrollFrame = (offset: Double, displacement: Double, end: Double, delay: Double, active: Bool, landed: Bool, apply: Bool, bottom: Bool)
+package typealias LoomScrollDecision = (ticket: LoomScrollTicket, replaced: LoomScrollTicket, target: Double, ignore: Bool, join: Bool, accepted: Bool, bottom: Bool)
+package typealias LoomScrollFrame = (offset: Double, end: Double, delay: Double, active: Bool, landed: Bool, apply: Bool, bottom: Bool)
 
 package extension LoomTiming {
     var points: Value { let c = LoomTimingCurve(self); return .list([.double(c.x1), .double(c.y1), .double(c.x2), .double(c.y2)]) }
@@ -11,22 +11,22 @@ package extension LoomTiming {
 package extension LoomRustSession {
     func ownsScroll(_ scroll: Element) -> Bool {
         guard let id = scroll.scrollInstance else { return false }
-        return scroll.hostedScrollPage.map { handle?.id == $0 } ?? (projectedElement(instance: id) === scroll)
+        return projectedElement(instance: id) === scroll
     }
 
-    func scrollOrder(_ scroll: Element, from old: CGFloat, presented: CGFloat, to target: CGFloat, animated: Bool, duration: Double, timing: LoomTiming?, reduced: Bool = false, relative: Bool = false, row: LoomHeldRow? = nil, layer: Bool = false) -> LoomScrollDecision {
-        let none: LoomScrollDecision = ((0, 0, 0), (0, 0, 0), 0, 0, false, false, false, false)
+    func scrollOrder(_ scroll: Element, from old: CGFloat, to target: CGFloat, animated: Bool, duration: Double, timing: LoomTiming?, reduced: Bool = false, relative: Bool = false, row: LoomHeldRow? = nil) -> LoomScrollDecision {
+        let none: LoomScrollDecision = ((0, 0, 0), (0, 0, 0), 0, false, false, false, false)
         guard let handle, let owner = scroll.scrollInstance, ownsScroll(scroll) else { return none }
         let curve = timing?.points ?? .null
-        guard var reply = handle.observe([.string("scrollJump"), .int(Int(truncatingIfNeeded: owner)), .double(old), .double(presented), .double(target), .double(scroll.frame.height), .double(scroll.maxScrollOffset), .double(row == nil ? scroll.overscroll : 0), .double(duration), .bool(animated), .bool(reduced), .bool(relative), .bool(layer), curve, row.map { .list([$0.key, .double($0.offset)]) } ?? .null]),
-              let number = reply.integer(8), let replaced = reply.integer(8), let aim = reply.double(), let moveBy = reply.double(), let bits = reply.byte() else { return none }
-        return ((number == 0 ? 0 : handle.id, number == 0 ? 0 : owner, number), (replaced == 0 ? 0 : handle.id, replaced == 0 ? 0 : owner, replaced), aim, moveBy, bits & 2 != 0, bits & 4 != 0, bits & 1 != 0, bits & 8 != 0)
+        guard var reply = handle.observe([.string("scrollJump"), .int(Int(truncatingIfNeeded: owner)), .double(old), .double(old), .double(target), .double(scroll.frame.height), .double(scroll.maxScrollOffset), .double(row == nil ? scroll.overscroll : 0), .double(duration), .bool(animated), .bool(reduced), .bool(relative), .bool(false), curve, row.map { .list([$0.key, .double($0.offset)]) } ?? .null]),
+              let number = reply.integer(8), let replaced = reply.integer(8), let aim = reply.double(), reply.double() != nil, let bits = reply.byte() else { return none }
+        return ((number == 0 ? 0 : handle.id, number == 0 ? 0 : owner, number), (replaced == 0 ? 0 : handle.id, replaced == 0 ? 0 : owner, replaced), aim, bits & 2 != 0, bits & 4 != 0, bits & 1 != 0, bits & 8 != 0)
     }
 
     @discardableResult func scrollInstall(_ ticket: LoomScrollTicket, before: Double, placed: Double, limit: Double, scale: Double, now: Double) -> LoomScrollFrame {
         guard let handle, handle.id == ticket.page, var reply = handle.observe([.string("scrollJump"), .int(Int(truncatingIfNeeded: ticket.owner)), .int(Int(truncatingIfNeeded: ticket.number)), .double(before), .double(placed), .double(limit), .double(scale), .double(now)]),
-              let offset = reply.double(), reply.double() != nil, let displacement = reply.double(), let end = reply.double(), let delay = reply.double(), let bits = reply.byte() else { return (0, 0, 0, 0, false, false, false, false) }
-        return (offset, displacement, end, delay, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)
+              let offset = reply.double(), reply.double() != nil, reply.double() != nil, let end = reply.double(), let delay = reply.double(), let bits = reply.byte() else { return (0, 0, 0, false, false, false, false) }
+        return (offset, end, delay, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)
     }
 
     var pageTime: Double { windowClock?.now() ?? LoomHostClock.now }

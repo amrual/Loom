@@ -29,7 +29,7 @@ private final class CommitProbe {
 
 private final class ProbeRow: EmptyControl {
     var onUpdate: (() -> Void)?, onRelease: (() -> Void)?
-    override func update(_ element: Element, theme: LoomTheme, animated: Bool) { onUpdate?() }
+    override func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { onUpdate?() }
     deinit { onRelease?() }
 }
 

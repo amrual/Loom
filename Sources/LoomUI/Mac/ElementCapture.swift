@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomApp; import LoomGeometry
 import LoomCore
@@ -95,21 +96,32 @@ struct LoomCapturedProperties {
 }
 
 enum LoomElementCapture {
-    static let idle = LoomCaptureRendererCache<CARenderer>.idle
-    private(set) static var cache = LoomCaptureRendererCache<CARenderer>()
+    private(set) static var cache = LoomPictureTarget()
+    private static var kept: CARenderer?
 
     private static func renderer(_ texture: MTLTexture, device: MTLDevice, queue: MTLCommandQueue) -> CARenderer {
         guard #available(macOS 10.14, *) else { return CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB]) }
-        return cache.acquire(
-            device: ObjectIdentifier(device),
-            reuse: { $0.setDestination(texture) },
-            make: { CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB, kCARendererMetalCommandQueue: queue]) }
-        )
+        cache.action = LOOM_TARGET_RENDERER
+        cache.device = Int(bitPattern: ObjectIdentifier(device))
+        _ = loom_picture_layer_open(.init(), 1, false, &cache)
+        if cache.reuse != 0, let kept {
+            kept.setDestination(texture)
+            return kept
+        }
+        let renderer = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB, kCARendererMetalCommandQueue: queue])
+        kept = renderer
+        return renderer
     }
 
-    static func releaseRenderer(on worker: DispatchQueue, after delay: Double = idle) {
-        let request = cache.requestRelease()
-        worker.asyncAfter(deadline: .now() + delay) { cache.release(request) }
+    static func releaseRenderer(on worker: DispatchQueue, after delay: Double? = nil) {
+        cache.action = LOOM_TARGET_RETIRE
+        _ = loom_picture_layer_open(.init(), 1, false, &cache)
+        worker.asyncAfter(deadline: .now() + (delay ?? cache.idle)) { [ticket = cache.generation] in
+            cache.action = LOOM_TARGET_RELEASE
+            cache.ticket = ticket
+            _ = loom_picture_layer_open(.init(), 1, false, &cache)
+            if cache.accepted { kept = nil }
+        }
     }
 
     static func clearedTexture(width: Int, height: Int, mipmapped: Bool, device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture? {
@@ -162,7 +174,7 @@ enum LoomElementCapture {
 public enum LoomLayerSnapshot {
     public static func image(of layer: CALayer, native: (scale: CGFloat, space: CGColorSpace)? = nil) -> CGImage? {
         if let native {
-            guard let context = bitmap(layer.bounds.size, scale: native.scale, nativeSpace: native.space) else { return nil }
+            guard let context = bitmap(layer.bounds.size, scale: native.scale, action: LOOM_TARGET_NATIVE, space: native.space) else { return nil }
             layer.render(in: context)
             return context.makeImage()
         }
@@ -216,13 +228,13 @@ public enum LoomLayerSnapshot {
 
     public static func containsMask(_ layer: CALayer) -> Bool { layer.mask != nil || layer.sublayers?.contains(where: containsMask) == true }
 
-    private static func bitmap(_ size: CGSize, scale: CGFloat, nativeSpace: CGColorSpace? = nil) -> CGContext? {
-        let rounding: FloatingPointRoundingRule = nativeSpace == nil ? .up : .down
-        guard size.width >= 1, size.height >= 1, let width = Int(exactly: (size.width * scale).rounded(rounding)),
-              let height = Int(exactly: (size.height * scale).rounded(rounding)), width > 0, height > 0 else { return nil }
-        let bgra = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: nativeSpace ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: nativeSpace == nil ? CGImageAlphaInfo.premultipliedLast.rawValue : bgra)
+    private static func bitmap(_ size: CGSize, scale: CGFloat, action: UInt32, space: CGColorSpace? = nil) -> CGContext? {
+        var target = LoomPictureTarget()
+        target.action = action
+        let canvas = loom_picture_layer_open(.init(x: 0, y: 0, width: size.width, height: size.height), scale, false, &target)
+        guard canvas.width > 0, canvas.height > 0 else { return nil }
+        let context = CGContext(data: nil, width: canvas.width, height: canvas.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: space ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: space == nil ? CGImageAlphaInfo.premultipliedLast.rawValue : LoomBitmap.bgra)
         context?.scaleBy(x: scale, y: scale)
         return context
     }
@@ -300,7 +312,7 @@ public enum LoomLayerSnapshot {
 
     private static func maskImage(_ mask: CALayer, owner: CALayer, scale: CGFloat) -> CGImage? {
         let bounds = owner.bounds
-        guard let context = bitmap(bounds.size, scale: scale) else { return nil }
+        guard let context = bitmap(bounds.size, scale: scale, action: LOOM_TARGET_MASK) else { return nil }
         context.translateBy(x: -bounds.minX, y: -bounds.minY)
         flipSublayers(of: owner, in: context)
         place(mask, in: context, scale: scale)
@@ -320,8 +332,7 @@ public extension LoomLayerSnapshot {
     static func image(of host: LoomLayerHost, space: CGColorSpace = CGColorSpaceCreateDeviceRGB()) -> CGImage? {
         if host.hasPendingUpdate { host.updateNow() }
         let size = host.size, scale = host.scale
-        guard size.width * scale <= 8192, size.height * scale <= 8192,
-              let context = bitmap(size, scale: scale, nativeSpace: space) else { return nil }
+        guard let context = bitmap(size, scale: scale, action: LOOM_TARGET_DOCUMENT, space: space) else { return nil }
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
         render(host, in: context)

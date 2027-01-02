@@ -729,6 +729,7 @@ pub struct Controls {
     pub(crate) keeps_hovered: bool,
     pub(crate) looks_again: bool,
     rests_at: Option<Point>,
+    pressed_at_rest: bool,
     hover_is_removed: bool,
     hover_point: Point,
     hover_color: Option<u32>,
@@ -739,9 +740,10 @@ pub struct Controls {
     scroll: ScrollRoute,
     pub(super) wheel_router: super::chain::Router,
     wheel_chain: Vec<super::chain::Target>,
-    pub(super) wheel_owner: Option<u32>,
+    pub(crate) wheel_owner: Option<u32>,
     pub(super) trackpad: Option<loom_motion::GestureVelocity>,
     wheel_field: Option<crate::identity::InstanceId>,
+    pub(crate) wheel_list: Option<u32>,
     pub(crate) editor_wheel: Option<super::chain::Target>,
     rolls_wheel: bool,
     wheel_in_child: bool,
@@ -1216,6 +1218,7 @@ impl Controls {
         }
         self.live_scrolls.clear();
         self.live_scroll_cancelled = false;
+        self.wheel_list = None;
         self.pager_step = None;
         self.holds_shift = false;
         self.keeps_page = false;
@@ -2877,10 +2880,17 @@ impl Controls {
         self.rests_at = match event {
             Input::Hover { point, content_changed, .. } if !is_held => Some(point).filter(|_| !content_changed || self.rests_at.is_some()),
             Input::Release { point, .. } => self.pointer.map(|_| point),
-            Input::Press { .. } | Input::ClickPress { .. } | Input::BarPress { .. } | Input::MovePress { .. } | Input::DragMove { .. } => None,
-            Input::Leave | Input::LeaveLook => None,
+            Input::Press { point } | Input::ClickPress { point, .. } | Input::BarPress { point } => {
+                self.pressed_at_rest = self.rests_at == Some(point) && self.pointer == Some(point);
+                None
+            }
+            Input::CancelPress if self.pressed_at_rest => self.pointer,
+            Input::MovePress { .. } | Input::DragMove { .. } | Input::Leave | Input::LeaveLook => None,
             _ => self.rests_at,
         };
+        if matches!(event, Input::Release { .. } | Input::CancelPress | Input::MovePress { .. } | Input::DragMove { .. } | Input::Leave | Input::LeaveLook | Input::Hover { .. }) {
+            self.pressed_at_rest = false;
+        }
         match event {
             Input::MovePress { .. } | Input::DragMove { .. } => self.bars_are_frozen = !self.holds_bar(),
             Input::Release { .. } | Input::CancelPress => self.bars_are_frozen = false,
@@ -3143,6 +3153,10 @@ impl Controls {
                         || t.control.kind == Kind::Field)
         })
         .is_some_and(|h| !within(h.instance))
+    }
+
+    pub(crate) fn fingers_scroll(&self, now: f64) -> bool {
+        !self.wheel_lifted && (self.wheel_held || self.wheel_router.locked(now))
     }
 
     pub(crate) fn wheel_axis(&self) -> Option<super::wheel::Axis> {
@@ -3763,6 +3777,9 @@ impl Controls {
             self.changes.push(Change::Consumed);
         }
         if pulls {
+            if (!precise || self.host_stops_bounce) && axis == Axis::Vertical && delta.y != 0. {
+                self.wheel_list = chain.iter().find(|t| t.axis == axis && t.limit > 0.).map(|t| t.instance);
+            }
             let owner = turned.map(|step| step.instance).or(moved).or_else(|| {
                 let id = router.owner?;
                 chain.iter().find(|t| t.id == id).map(|t| t.instance)

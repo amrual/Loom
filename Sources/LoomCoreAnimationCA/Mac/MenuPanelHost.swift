@@ -418,8 +418,7 @@ public final class LoomMenuWindow: NSPanel {
 
 package struct LoomMenuScreen {
     package let visibleFrame: CGRect, scale: CGFloat
-    package var menuHeight: CGFloat { visibleFrame.height }
-    package var menuWidth: CGFloat { visibleFrame.width }
+    package static let overlay = false
     static func of(_ screen: NSScreen) -> Self { Self(visibleFrame: screen.visibleFrame, scale: screen.backingScaleFactor) }
     package static var main: LoomMenuScreen? { NSScreen.main.map(of) }
     package static var pointer: CGPoint { NSEvent.mouseLocation }
@@ -601,9 +600,12 @@ private struct LoomMenuPlayer {
         play("transform", on: layer, as: scale) { NSValue(caTransform3D: LoomPluginLayerPose.scale(x: $0.scale, y: $0.scale, movedBy: CGPoint(x: $0.x, y: $0.y))) }
         play("opacity", on: layer, as: opacity) { NSNumber(value: $0.opacity) }
         guard grown.morphs else { return }
-        for part in parts + [layer] {
+        let corners = CAKeyframeAnimation("cornerRadius", values: frames.map { NSNumber(value: $0.radius) }, times: times, seconds: grown.seconds)
+        corners.fillMode = .forwards
+        layer.add(corners, forKey: "bubbleCorner")
+        for part in parts {
             part.cornerRadius = layer.cornerRadius
-            play("cornerRadius", on: part, as: "bubbleCorner") { NSNumber(value: $0.radius) }
+            part.add(corners, forKey: "bubbleCorner")
         }
         if let hairline { play("cornerRadius", on: hairline, as: "bubbleCorner") { NSNumber(value: $0.outer) } }
     }

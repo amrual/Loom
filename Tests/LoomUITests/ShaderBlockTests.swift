@@ -68,12 +68,11 @@ final class ShaderBlockTests: XCTestCase {
         var doc = try LoomCompiler.compile(ShaderBlockTests.red.replacingOccurrences(of: "solid", with: "solidEmbedded") + "\nMetalView(\"solidEmbedded\", \"#ff0000\").frame(width: 4, height: 4).id(\"target\")")
         try LoomShaderBuild.embedLibrary(&doc, file: "embedded.loom")
         XCTAssertNotNil(doc.meta["shaderLibrary"])
-        let decoded = try Document(data: doc.encoded())
         var called = false
-        let key = try XCTUnwrap(LoomShaders.library(for: decoded.meta, shaders: LoomShaderCode.shaders(in: decoded.meta), portableOnly: false) { called = true })
+        let key = try XCTUnwrap(LoomShaders.library(for: doc.meta, shaders: LoomShaderCode.shaders(in: doc.meta), portableOnly: false) { called = true })
         XCTAssertNotNil(LoomShaders.shared.pipeline("solidEmbedded", library: key))
         XCTAssertFalse(called)
-        let image = try ShadedPage(decoded, width: 4, height: 4).state.picture()
+        let image = try ShadedPage(doc, width: 4, height: 4).state.picture()
         let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: 4, height: 4))
         let p = ctx.data!.assumingMemoryBound(to: UInt8.self)

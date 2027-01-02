@@ -22,20 +22,18 @@ package extension LoomMacPageView {
             page?.sourceFailed(PageFailure(.refused, .action))
             return true
         }
-        if kind < 2 { held?.work.cancel(); held = nil } else if kind == 6 { held?.point = p }
+        if kind < 2 || kind == 7 { held?.cancel(); held = nil }
         if answer.hold >= 0 {
             let work = DispatchWorkItem { [weak self] in
-                guard let self, let press = held?.point, window != nil else { return }
-                if session.pointer([.int(12), .double(press.x), .double(press.y), .bool(windowPress == nil || pressReachesWindow(nil))], window: point, flags: flags, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
+                guard let self, held != nil, window != nil else { return }
+                if session.pointer([.int(12), .bool(windowPress == nil || pressReachesWindow(nil))], window: point, flags: flags, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
             }
-            held = (work, p)
+            held = work
             LoomPlatformView.scheduleLongPressWork(answer.hold, work)
         }
-        if kind == 0 { pressesEntry = false }
         if kind == 0 { windowPress = answer.flags & 16 == 0 ? nil : window?.frame.origin }
         if answer.flags & 1 != 0 {
             if answer.flags & 32 != 0 {
-                pressesEntry = kind == 0 && session.document.has(.keyEntry)
                 send([.int(16), .null, .double(p.x), .double(p.y), kind == 0 ? extra.first ?? .int(1) : .int(1), .bool(LoomModifierFlags(rawValue: flags).contains(.shift))])
             }
             if preservesPointerFocus?(p) == true { guardTyping(focused: nil) } else { takeFocus() }
@@ -139,7 +137,7 @@ package extension LoomMacPageView {
 
     func change(to next: Page, _ opening: LoomRustSession) {
         opening.actionTimerClock = session.actionTimerClock
-        held?.work.cancel()
+        held?.cancel()
         (held, windowPress) = (nil, nil)
         for element in slots.mounts.values.map(\.element) where element.kind == .media {
             guard let control = element.renderObject as? LoomNativeControl, !(control is LoomChildDocumentControl) else { continue }
@@ -158,7 +156,7 @@ package extension LoomMacPageView {
         if reducedMotion { flags |= 4 }
         if hostsFields { flags |= 128 }
         if window?.isKeyWindow == false { flags |= 1 << 26 }
-        var values: [LoomApp.Value] = [.double(bounds.width), .double(bounds.height), .double(Date().timeIntervalSince1970), .int(1),
+        var values: [LoomApp.Value] = [.double(bounds.width), .double(bounds.height), .double(session.windowClock?.now() ?? Date().timeIntervalSince1970), .int(1),
                                        .double(text.scale), .int(flags), .double(1), .int((text.theme.identity &+ resources) & Int.max)]
         values += [insets.map { .double($0.top) } ?? .null, insets.map { .double($0.bottom) } ?? .null, .list([]),
                    .list([.double(showsFields ? -2 : fieldInset), .bool(showsFields)])]
@@ -166,8 +164,7 @@ package extension LoomMacPageView {
         return values
     }
 
-    func hostSlots(factory: (Element) -> LoomNativeControlFactory?, child: (Element) -> LoomNativeControl?, isReleased: (Element) -> Bool,
-                   _ show: (LoomNativeControl, LoomPageSlots.Mount, CGRect, CGRect?, _ isNew: Bool) -> (level: Int, clips: [ObjectIdentifier])?) -> [(rank: Int, view: LoomPlatformView)]? {
+    func hostSlots(_ show: (LoomNativeControl, LoomPageSlots.Mount, CGRect, CGRect?, _ isNew: Bool) -> (level: Int, clips: [ObjectIdentifier])?) -> [(rank: Int, view: LoomPlatformView)]? {
         var hosted: [(rank: Int, view: LoomPlatformView)] = [], shown = placed
         placed.removeAll(keepingCapacity: true)
         for (id, mount) in slots.mounts {
@@ -176,9 +173,9 @@ package extension LoomMacPageView {
             if element.renderObject is LoomHostedLayer { continue }
             let isField = element.kind == .textField
             let existing = element.renderObject as? LoomNativeControl
-            if existing == nil, isReleased(element) { continue }
+            if existing == nil, releasedNatives.contains(element) { continue }
             weak var made: LoomNativeControl?
-            guard let control = existing ?? (isField ? nil : child(element) ?? reusableMedia[element.style.image]?.popLast()) ?? factory(element)?(element, { [weak self] value in
+            guard let control = existing ?? (isField ? nil : pendingChildViews.take(for: element, id: id) ?? makeChildDocumentControl(element.slot) ?? reusableMedia[element.style.image]?.popLast()) ?? (isField ? makeHostField : media)?(element.slot, { [weak self] value in
                 guard let self, let made, let element = slots.mounts.values.first(where: { $0.element.renderObject === made })?.element else { return }
                 if element.kind == .textField {
                     LoomNativeControlChange.apply(value, to: element, in: session) { _ in [] }
@@ -205,7 +202,7 @@ package extension LoomMacPageView {
             let place = element.frame, before = shown.removeValue(forKey: id), last = existing == nil ? nil : before
             let style = isField ? element.styleCopy : nil, stamp = LoomHostedStamp(style: isField ? 0 : element.styleStamp, theme: text.theme.identity, size: place.size)
             if control.view.superview !== self, !(control.view.superview is LoomPresentationHost) { addSubview(control.view) }
-            if last?.stamp != stamp || last?.style != style { control.update(element, theme: text.theme, animated: existing != nil && !isField) }
+            if last?.stamp != stamp || last?.style != style { control.update(element.slot, theme: text.theme, animated: existing != nil && !isField) }
             guard page?.closed == false, element.renderObject === control else { return nil }
             let view = control.view, frame = control.frame(for: place)
             guard let (level, clips) = show(control, mount, frame, last?.frame, before == nil) else { continue }

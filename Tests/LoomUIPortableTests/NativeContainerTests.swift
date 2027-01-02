@@ -13,7 +13,7 @@ final class NativeContainerTests: HeldMotionTestCase {
         let hitPolicy: LoomNativeHitPolicy
         var updates: [Double] = []
         init(_ policy: LoomNativeHitPolicy = .none) { hitPolicy = policy }
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) { updates.append(Double(element.style.value)) }
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { updates.append(Double(element.value)) }
     }
 
     private final class LibraryPlayer: LibraryControl, LoomNativePlaybackControl {
@@ -26,7 +26,7 @@ final class NativeContainerTests: HeldMotionTestCase {
         let nativeHost: LoomHost = LoomHostView(frame: .zero)
         let followsAncestorOpacity = true, followsAncestorMotion = true, followsAncestorTransforms = true, clipsToScrollViewport = true
         let hitPolicy = LoomNativeHitPolicy.subviews
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
         func frame(for rect: CGRect) -> CGRect { rect.insetBy(dx: 5, dy: 5) }
     }
 
@@ -209,7 +209,7 @@ final class NativeContainerTests: HeldMotionTestCase {
             ZStack { Media(live ? "modelpreview:live" : "").fillWidth().fillHeight().cornerRadius(10).id("preview") }.frame(width: 120, height: 90)
         }
         """) { element, _ in
-            element.style.image == "modelpreview:live" ? LoomNativeContainer.wrapping(LoomHostedControl(live)) : nil
+            element.image == "modelpreview:live" ? LoomNativeContainer.wrapping(LoomHostedControl(live)) : nil
         }
         let container = try XCTUnwrap(view.element(id: "preview").flatMap(view.nativeView))
         XCTAssertTrue(live.superview === container && live.window === window)
@@ -226,7 +226,7 @@ final class NativeContainerTests: HeldMotionTestCase {
             var nativeHost: LoomHost { video }
             var hitPolicy: LoomNativeHitPolicy { .none }
             var isCovered = false, sizes: [CGSize] = []
-            func update(_ element: Element, theme: LoomTheme, animated: Bool) { isCovered = element.style.value > 0 }
+            func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { isCovered = element.value > 0 }
             func frame(for rect: CGRect) -> CGRect {
                 sizes.append(rect.size)
                 return rect

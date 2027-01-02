@@ -23,31 +23,37 @@ fn optional(n: f64) -> Option<f64> {
 
 use loom_motion::pages::{Direction, Scroll};
 
-#[cfg(test)]
 #[repr(C)]
 #[derive(Default)]
-pub struct Stack {
-    replace: bool,
-    animate: bool,
-    abort: bool,
-    remove: bool,
+pub struct Request {
+    pub(crate) keep: f64,
+    pub(crate) style: u8,
+    pub(crate) attached: bool,
+    pub(crate) swiping: bool,
+    pub(crate) leaves: bool,
 }
 
-#[cfg(test)]
-pub fn change(
-    attached: bool,
-    motion: bool,
-    push: bool,
-    swiping: bool,
-    remove: bool,
-    inset: f64,
-) -> Stack {
-    let animate = attached && motion;
-    Stack {
-        animate,
-        abort: attached && (!animate || (push && swiping)),
-        remove: remove || inset > 0.,
-        ..Default::default()
+#[repr(C)]
+#[derive(Default)]
+pub struct Transition {
+    pub displayed: u64,
+    pub motion: u8,
+    pub animated: bool,
+    pub aborts_swipe: bool,
+    pub removes_previous: bool,
+}
+
+impl Request {
+    pub fn transition(self, displayed: u64) -> Transition {
+        use loom_motion::stack::Style;
+        let style = if self.attached { Style::from(self.style) } else { Style::None };
+        Transition {
+            displayed,
+            motion: style as u8,
+            animated: style != Style::None,
+            aborts_swipe: self.attached && (style == Style::None || (style == Style::Push && self.swiping)),
+            removes_previous: self.leaves || self.keep > 0.,
+        }
     }
 }
 

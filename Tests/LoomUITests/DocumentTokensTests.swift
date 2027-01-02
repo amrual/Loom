@@ -59,7 +59,7 @@ final class DocumentTokensTests: XCTestCase {
 
     private final class ThemeProbe: EmptyControl {
         var caret: CGColor?
-        override func update(_ element: Element, theme: LoomTheme, animated: Bool) { caret = theme.colors["fieldCaret"] }
+        override func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { caret = theme.colors["fieldCaret"] }
     }
 
     func testNativeControlsAndPressColoursReadTheDocumentTokens() throws {

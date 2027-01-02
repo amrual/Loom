@@ -375,7 +375,7 @@ final class MacPagePrivateInputTests: XCTestCase, PageEvents {
             var view: NSView { field }
             var responder: NSResponder? { field }
             init(_ changed: @escaping (LoomApp.Value) -> Void) { self.changed = changed }
-            func update(_ element: Element, theme: LoomTheme, animated: Bool) { XCTAssertEqual(element.style.text, "") }
+            func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { XCTAssertEqual(element.text, "") }
             func shake() {}
             var secretText: String { field.string }
             func setSecretText(_ text: String) { field.string = text; changed(.string(text)) }

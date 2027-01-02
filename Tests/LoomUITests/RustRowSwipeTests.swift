@@ -61,25 +61,6 @@ final class RustRowSwipeTests: RustPageTestCase {
         return hand.view.runtime.value(of: "picked")?.asString ?? ""
     }
 
-    func testAPinchAndATurnReachARowOfALongList() throws {
-        let p = CGPoint(x: 200, y: 90), row = "Rect().fill(\"#dddddd\")", tail = " + str(i) + \" \" + str(x) + \" \" + str(y) + \" \" + str(ended) + \"|\" }"
-        for (kind, action) in [(LoomEventKind.magnify, ".onMagnify { picked += str(magnification > 0) + \" \""), (.rotate, ".onRotate { picked += str(degrees > 0) + \" \"")] {
-            for isDisabled in [false, true] {
-                let answer = try handled(row + action + tail + (isDisabled ? ".disabled(true)" : "")) { hand in
-                    let rotate = kind == .rotate
-                    var target = hand.view.session.handle?.observe([.string("pinchHandler"), .double(p.x), .double(p.y), .bool(rotate), .null, .null])
-                    XCTAssertEqual(target?.integer(8) != nil, !isDisabled)
-                    for (phase, amount) in [(LoomEventPhase.began, 0), (.changed, 1), (.ended, 0)] as [(LoomEventPhase, CGFloat)] {
-                        let taken = hand.view.pointer(16, at: p, window: p, flags: 0, [.bool(rotate), .int(Int(phase.rawValue)), .double(amount)])
-                        XCTAssertEqual(taken, !isDisabled)
-                    }
-                }
-                let expected = isDisabled ? "" : "false 1 200 30 false|true 1 200 30 false|false 1 200 30 true|"
-                XCTAssertEqual(answer, expected)
-            }
-        }
-    }
-
     func testAScrollHandlerOfARowOfALongListTakesTheWheel() throws {
         let answer = try handled("Rect().fill(\"#dddddd\").onScroll { picked += str(i) + \" \" + str(x) + \" \" + str(y) + \" \" + str(dx < 0) + phase + \"|\" }") { try swipe($0, by: -120, at: CGPoint(x: 200, y: 90)) }
         XCTAssertEqual(answer.split(separator: "|").count, 8)

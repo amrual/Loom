@@ -15,61 +15,6 @@ final class BoundedEmitterTests: XCTestCase {
     }
     """
 
-    private func emitter(_ view: LoomMacPageView) throws -> CAEmitterLayer {
-        view.updateNow()
-        return try directEmitter(view)
-    }
-
-    func testABudgetedBurstLastsHalfASecondAtMost() throws {
-        let (view, window) = try renderDirect(source, budget: .plugin, setBudget: true, trust: .user)
-        let fx = try emitter(view)
-        XCTAssertEqual(fx.birthRate, 0, "the emitter rests after its burst")
-        XCTAssertEqual(try XCTUnwrap(fx.animation(forKey: LoomPageLayers.burstKey)).duration, 0.5, accuracy: 0.001)
-        _ = window
-    }
-
-    func testABudgetedBurstHoldsThreeHundredParticlesAtMost() throws {
-        let (view, window) = try renderDirect(source, budget: .plugin, setBudget: true, trust: .user)
-        let emitted = try XCTUnwrap(emitter(view).emitterCells).reduce(Float(0)) { $0 + $1.birthRate * 0.5 }
-        XCTAssertLessThanOrEqual(emitted, 300.5)
-        XCTAssertGreaterThan(emitted, 200, "the limit is what cuts the burst down")
-        _ = window
-    }
-
-    func testABudgetedParticleLivesTwoSecondsAtMost() throws {
-        let (view, window) = try renderDirect(source, budget: .plugin, setBudget: true, trust: .user)
-        for cell in try XCTUnwrap(emitter(view).emitterCells) { XCTAssertLessThanOrEqual(cell.lifetime + cell.lifetimeRange, 2.001) }
-        _ = window
-    }
-
-    func testABudgetedViewGetsFourBurstsForAUserAction() throws {
-        let (view, window) = try renderDirect(source, budget: .plugin, setBudget: true, trust: .user)
-        func again() throws -> CAEmitterLayer {
-            set(view, "shown", .bool(false))
-            set(view, "shown", .bool(true))
-            return try emitter(view)
-        }
-        XCTAssertNotNil(try emitter(view).animation(forKey: LoomPageLayers.burstKey), "the first")
-        for burst in 2...4 { XCTAssertNotNil(try again().animation(forKey: LoomPageLayers.burstKey), "burst \(burst)") }
-        let refused = try again()
-        XCTAssertNil(refused.animation(forKey: LoomPageLayers.burstKey), "a timer can't keep an emitter going")
-        XCTAssertEqual(refused.birthRate, 0)
-        XCTAssertTrue(view.dispatch("go", directInput: true))
-        XCTAssertNotNil(try again().animation(forKey: LoomPageLayers.burstKey), "a click or key fires the next burst")
-        _ = window
-    }
-
-    func testABudgetTakenFromAnOpenPageFreesItsParticlesAtOnce() throws {
-        let (view, window) = try renderDirect("Particles(image: \"star\", birthRate: 20, lifetime: 1).frame(width: 40, height: 40)", budget: .plugin, setBudget: true, trust: .app)
-        XCTAssertEqual(try emitter(view).birthRate, 0)
-        view.effectBudget = nil
-        view.updateNow()
-        let free = try emitter(view)
-        XCTAssertEqual(free.birthRate, 1)
-        XCTAssertNil(free.animation(forKey: LoomPageLayers.burstKey))
-        _ = window
-    }
-
     private func renderDirect(_ source: String, budget: LoomEffectBudget? = nil, setBudget: Bool = false, trust: LoomTrust = .untrusted) throws -> (LoomMacPageView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source, trust: trust).encoded())
         let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: trust, rendersInitially: false)
@@ -86,9 +31,20 @@ final class BoundedEmitterTests: XCTestCase {
         return try XCTUnwrap(found.first)
     }
 
+    func testABudgetedViewGetsFourBurstsForAUserAction() throws {
+        let (view, window) = try renderDirect(source, budget: .plugin, setBudget: true, trust: .user)
+        defer { window.close() }
+        view.updateNow()
+        try checkBursts(view)
+    }
+
     func testUntrustedDirectPageEnforcesEmitterBurstLimitsAndActionGate() throws {
         let (view, window) = try renderDirect(source)
         defer { window.close() }
+        try checkBursts(view)
+    }
+
+    private func checkBursts(_ view: LoomMacPageView) throws {
         XCTAssertEqual(view.effectBudget, .plugin)
         let first = try directEmitter(view)
         XCTAssertEqual(first.birthRate, 0)
@@ -99,17 +55,22 @@ final class BoundedEmitterTests: XCTestCase {
         for cell in try XCTUnwrap(first.emitterCells) { XCTAssertLessThanOrEqual(cell.lifetime + cell.lifetimeRange, 2.001) }
 
         func again() throws -> CAEmitterLayer {
-            view.session.set("shown", .bool(false))
-            view.updateNow()
-            view.session.set("shown", .bool(true))
-            view.updateNow()
+            set(view, "shown", .bool(false))
+            set(view, "shown", .bool(true))
+            if view.trust == .user { view.updateNow() }
             return try directEmitter(view)
         }
-        for _ in 2...4 { XCTAssertNotNil(try again().animation(forKey: LoomPageLayers.burstKey)) }
+        for burst in 2...4 {
+            XCTAssertNotNil(try again().animation(forKey: LoomPageLayers.burstKey), "burst \(burst)")
+        }
         let refused = try again()
         XCTAssertNil(refused.animation(forKey: LoomPageLayers.burstKey))
         XCTAssertEqual(refused.birthRate, 0)
-        XCTAssertTrue(view.session.handle("go", directInput: true))
+        if view.trust == .untrusted {
+            XCTAssertTrue(view.session.handle("go", directInput: true))
+        } else {
+            XCTAssertTrue(view.dispatch("go", directInput: true))
+        }
         XCTAssertNotNil(try again().animation(forKey: LoomPageLayers.burstKey))
     }
 
@@ -117,11 +78,16 @@ final class BoundedEmitterTests: XCTestCase {
         let (view, window) = try renderDirect("Particles(image: \"star\", birthRate: 20, lifetime: 1).frame(width: 40, height: 40)", budget: .plugin, setBudget: true, trust: .app)
         defer { window.close() }
         XCTAssertEqual(try directEmitter(view).birthRate, 0)
+        view.updateNow()
+        XCTAssertEqual(try directEmitter(view).birthRate, 0)
         view.effectBudget = nil
         view.updateNow()
         let free = try directEmitter(view)
         XCTAssertEqual(free.birthRate, 1)
         XCTAssertNil(free.animation(forKey: LoomPageLayers.burstKey))
+        view.updateNow()
+        XCTAssertEqual(try directEmitter(view).birthRate, 1)
+        XCTAssertNil(try directEmitter(view).animation(forKey: LoomPageLayers.burstKey))
     }
 
     func testUntrustedDirectPageEnforcesPhysicsBudgetByDefault() throws {

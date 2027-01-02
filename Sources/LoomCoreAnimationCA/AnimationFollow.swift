@@ -16,7 +16,7 @@ package final class LoomNativeFollow {
             if levels.add(layer.opacity, moves: track != nil), let track { fade = (layer, track) }
             parent = layer.superlayer
         }
-        guard let (source, track) = fade else { return release(target) }
+        guard let (source, track) = fade, target.animation(forKey: LoomNativeMotion.appearKeys[2]) == nil else { return release(target) }
         apply(levels.rest, to: view)
         guard let animation = Self.opacityMirror(track, from: source, to: target, factor: levels.still) else { return release(target) }
         let key = Self.keyPrefix + "opacity.\(levels.still)"

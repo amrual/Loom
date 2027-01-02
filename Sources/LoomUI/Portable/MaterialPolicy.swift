@@ -53,20 +53,6 @@ enum LoomMaterialCapture {
     case filteredBackdrop
 }
 
-enum LoomMaterialTint {
-    case clear
-    case standard
-    case themed
-
-    init(hasValue: Bool, behindWindow: Bool, material: Int) {
-        if hasValue {
-            self = .themed
-        } else {
-            self = behindWindow || LoomMaterialTemplates.isFull(material) ? .clear : .standard
-        }
-    }
-}
-
 enum LoomMaterialTemplates {
     static let appearanceBasedRaw = LoomMaterialTemplatePlan.appearanceBasedRaw
     static let lightRaw = LoomMaterialTemplatePlan.lightRaw
@@ -91,23 +77,7 @@ enum LoomMaterialTemplates {
 
     static func isFull(_ material: Int) -> Bool { LoomMaterialTemplatePlan.isFull(material: material, menuRaw: menuRaw, selectionRaw: selectionRaw) }
 
-    static func isDark(_ appearance: String?, themeDark: Bool) -> Bool { LoomMaterialRule.isDark(appearance, themeDark: themeDark) }
-
     static func isInactiveWindow(isKey: Bool, isMain: Bool, appActive: Bool, canBecomeKey: Bool) -> Bool {
         !(isKey || (isMain && appActive) || !canBecomeKey)
-    }
-}
-
-enum LoomMaterialEdge {
-    case template
-    case material
-    case layer
-
-    init(_ backdrop: Value) {
-        switch LoomSurfaceValues.field(backdrop, "edge")?.text {
-        case "material": self = .material
-        case "layer": self = .layer
-        default: self = .template
-        }
     }
 }

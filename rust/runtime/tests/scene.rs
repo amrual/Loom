@@ -249,6 +249,7 @@ fn mask_groups_keep_path_image_and_animation_operands_through_edits() {
             ("value", Input::Text("circle")),
             ("slice", Input::Text("slice 1 2 3 4")),
             ("assetScale", Input::Double(2.)),
+            ("flipOwner", Input::Bool(true)),
         ]),
     );
     assert_eq!(
@@ -257,6 +258,7 @@ fn mask_groups_keep_path_image_and_animation_operands_through_edits() {
             name: "mark".into(),
             slice: Some("slice 1 2 3 4".into()),
             asset_scale: Some(2.),
+            flip_owner: true,
             fallback: Some(MaskKind::Circle)
         }
     );

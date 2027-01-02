@@ -144,6 +144,8 @@ pub struct Placed {
     pub anchor: Point,
     pub panel_anchor: Point,
     pub cursor: Point,
+    pub content: Size,
+    pub scrolls: bool,
 }
 impl Place {
     pub fn placed(self) -> Placed {
@@ -179,6 +181,8 @@ impl Place {
             },
             panel_anchor: top_panel_anchor(frame, panel, cursor),
             cursor,
+            content: self.content,
+            scrolls: false,
         }
     }
 }

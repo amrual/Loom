@@ -15,12 +15,13 @@ final class DataParsingTests: XCTestCase {
         XCTAssertNil(LoomDate.zone(.string("America/New York")))
         XCTAssertNil(LoomDate.zone(.string("No/SuchZone")))
         XCTAssertNil(LoomDate.zone(.string(String(repeating: "A", count: 65))))
+        XCTAssertEqual(builtin("formatDatePattern", [0, "HH:mm", "en", "GMT+05:30"], nil), .null)
     }
 
     func testDateHelpersAreThreadSafeUnderConcurrentCalls() throws {
         let instant = Value.record(["seconds": .double(1_710_498_030.25)])
         func range(_ zone: String) -> [Value]? {
-            VM.call(.dateDayRange, [instant, .string(zone)], nil).asList
+            builtin("dateDayRange", [instant, .string(zone)], nil).asList
         }
         let expectedNYRange = try XCTUnwrap(range("America/New_York"))
         let expectedTokyoRange = try XCTUnwrap(range("Asia/Tokyo"))

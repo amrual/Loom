@@ -542,7 +542,7 @@ fn a_tinted_picture_has_the_pixels_of_the_window_inside_its_clip() {
     let bytes = kept_page(hex);
     let _guard = media::tests::exclusive();
     let tile: Vec<_> = (0..=255u8).flat_map(|at| [at / 3, 10, 0, 255 - at / 2]).collect();
-    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16, None).id;
     HOST_IMAGES.set(HostImages { shared, ..Default::default() });
     media::named_pictures::loom_host_page_image_source(Some(host_image));
     for scale in [1f32, 2.] {
@@ -593,7 +593,7 @@ fn pictures_of_several_pieces_have_the_pixels_of_the_window() {
         let (x, y) = (at % 16, at / 16);
         if (x + y) % 5 < 3 { [x * 16, y * 16, 90, 255] } else { [y, 20, x * 2, 40] }
     }).collect();
-    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16, None).id;
     HOST_IMAGES.set(HostImages { shared, ..Default::default() });
     media::named_pictures::loom_host_page_image_source(Some(host_image));
     for scale in [1f32, 2.] {
@@ -679,7 +679,7 @@ fn pictures_between_pixels_and_with_a_place_of_their_own_have_the_pixels_of_the_
         let (x, y) = (at % 16, at / 16);
         if (x + y) % 5 < 3 { [x * 16, y * 16, 90, 255] } else { [y, 20, x * 2, 40] }
     }).collect();
-    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16, None).id;
     HOST_IMAGES.set(HostImages { shared, ..Default::default() });
     media::named_pictures::loom_host_page_image_source(Some(host_image));
     for (hex, scale) in [(between, 1u8), (between, 2), (placed, 1), (placed, 2)] {
@@ -2731,7 +2731,7 @@ fn closing_a_registered_lottie_invalidates_its_media_player_and_replaces_it() {
         .into_bytes()
     };
     let red_bytes = lottie("#FF0000");
-    let first = media::loom_image_open_lottie(Some(red_bytes.as_slice().into()));
+    let first = media::loom_image_open_lottie(Some(red_bytes.as_slice().into()), [].as_slice().into(), None);
     media::tests::wait_until(|| media::loom_image_state(first.id) == 1);
     let mut players = resources::MediaPlayers::default();
     players.begin(0., true, [7].into_iter());
@@ -2743,7 +2743,7 @@ fn closing_a_registered_lottie_invalidates_its_media_player_and_replaces_it() {
     assert!(!players.waits(true));
 
     let blue_bytes = lottie("#0000FF");
-    let second = media::loom_image_open_lottie(Some(blue_bytes.as_slice().into()));
+    let second = media::loom_image_open_lottie(Some(blue_bytes.as_slice().into()), [].as_slice().into(), None);
     media::tests::wait_until(|| media::loom_image_state(second.id) == 1);
     assert_eq!(second.id, first.id);
     assert_ne!(second.ticket, first.ticket);
@@ -2967,7 +2967,7 @@ extern "C" fn host_image(_: safer_ffi::prelude::char_p::Raw, _: safer_ffi::prelu
             return media::named_pictures::HostPicture { id: host.shared, width: 16., height: 16., ..Default::default() };
         }
         let pixels = [host.shade, 0, 0, 255].repeat(16 * 16);
-        let made = media::loom_image_derive(pixels.as_slice().into(), 16);
+        let made = media::loom_image_derive(pixels.as_slice().into(), 16, None);
         host.made.push(made);
         media::named_pictures::HostPicture { id: made.id, width: 16., height: 16., ticket: made.ticket, ..Default::default() }
     })
@@ -3027,7 +3027,7 @@ fn kept_page(hex: &str) -> Vec<u8> {
 
 fn shared_image(shade: u8) -> u32 {
     let pixels: Vec<_> = (0..16 * 16_u32).flat_map(|i| [shade, 0, 0, if (i / 16 + i % 16) % 5 < 3 { 255 } else { 60 }]).collect();
-    media::loom_image_derive(pixels.as_slice().into(), 16).id
+    media::loom_image_derive(pixels.as_slice().into(), 16, None).id
 }
 
 #[test]
@@ -7983,6 +7983,175 @@ fn a_fling_places_one_instance_per_unchanged_row_and_matches_a_fresh_page() {
     }
     assert!(shared >= 2);
     assert!(shared_after_realizing >= 3, "{shared_after_realizing}");
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn fading_rows_with_translucent_dividers_replay_and_fade_pixel_identically() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let source = r##"
+state rows = range(40)
+state gone = -1
+ZStack(alignment: .topLeading) {
+    Rect().fill("#ffffff").frame(width: 360, height: 800)
+    ScrollView {
+        List {
+            for i in rows key i {
+                if i != gone {
+                    ZStack(alignment: .topLeading) {
+                        HStack(spacing: 9) {
+                            Image("avatar").frame(width: 40, height: 40).cornerRadius(20)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Contact \(i)").font(size: 15).color("#222222")
+                                Text("Preview \(i)").font(size: 12).color("#777777")
+                            }.frame(width: 220)
+                        }.padding(h: 10, v: 12)
+                        Rect().fill("#000000").opacity(0.14).frame(width: 290, height: 1).margin(leading: 70, top: 69)
+                    }.frame(width: 360, height: 70).id("row-\(i)").transition("|fade/0.1/easeOut")
+                }
+            }
+        }
+    }.frame(width: 360, height: 800)
+}.frame(width: 360, height: 800)
+"##;
+    let bytes = scroll_document(source);
+    let mut rows = KeptRows::open(&bytes, 0);
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(70));
+    rows.surface.viewport = Size { width: 360., height: 800. };
+    rows.surface.grid.backing = 2.;
+    let instance = {
+        let s = rows.page.snapshot().unwrap();
+        (0..s.session.instances().len()).find(|&i| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll)).unwrap() as u32
+    };
+    let screen = Surface { width: 360., height: 800., scale: 2., effects: true };
+    let mut host = NativeHost::default();
+    let host_bytes = scroll_document(r##"ZStack { Media("list").frame(width: 360, height: 800) }.frame(width: 360, height: 800)"##);
+    let mut outer = Page::open_bytes(&host_bytes, Trust::App, &[], &[], rows.surface, &mut host).unwrap();
+    outer.set_scene_only(true);
+    let mut capture = Capture::open(360., 800., 2.).unwrap();
+    let mut plain_capture = Capture::open(360., 800., 2.).unwrap();
+    let mut presenter = Presenter::default();
+    let mut replayed_total = 0usize;
+    let mut packed_rows = 0usize;
+    let mut saw_fade = false;
+    let mut step_log = Vec::new();
+    for (step, (dt, distance, remove)) in [
+        (0., 0., None),
+        (1. / 60., 20., None),
+        (1. / 60., 20., None),
+        (1. / 60., 20., None),
+        (1. / 60., 20., None),
+        (1. / 60., 20., Some(2)),
+        (0.03, 0., None),
+        (0.03, 15., None),
+        (0.06, 0., None),
+    ].into_iter().enumerate() {
+        rows.surface.now += dt;
+        let events = remove.map(|id| [PageEvent::Set(SlotId(1), StateInput::Int(id))]);
+        let snapshot = rows.page.step(events.as_ref().map_or(&[][..], |e| &e[..]), &[Scroll { instance, distance }], rows.surface, &mut rows.host).unwrap();
+        let child = rows.native.proof_scene(&snapshot).unwrap();
+        let parent = outer.step(&[], &[], rows.surface, &mut host).unwrap();
+        let mut hosted = Vec::new();
+        loom_render::page_paint::PagePaint::new(parent.session).hosted_pages(parent.display, &mut hosted, |_, _| Ok(Some(child.frame()))).unwrap();
+        let scene = loom_render::bindings::PageScene::new(&parent, Prepared { hosted: &hosted, ..Default::default() }).with_scene_generation(step as u64);
+        presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+        let staged = presenter.scene.clone().unwrap();
+        let rep = presenter.rows[0].replayed();
+        let pk = staged.items().iter().filter(|item| matches!(item.shape, Shape::Row(..))).count();
+        let ks = snapshot.display.drawing().map_or(0, |s| s.kept_since(s.turn().saturating_sub(1)).len());
+        let turn = snapshot.display.drawing().map_or(0, |s| s.turn());
+        step_log.push((step, turn, ks, pk, rep, staged.items().len()));
+        replayed_total += rep;
+        packed_rows = packed_rows.max(pk);
+        capture.render(scene.revision(), scene.frame()).unwrap();
+        let got = capture.expose().unwrap();
+        plain_capture.render(child.revision(), child.frame()).unwrap();
+        let expected = plain_capture.expose().unwrap();
+        if step == 6 || step == 7 {
+            saw_fade |= snapshot.display.drawing().is_some_and(|s| !s.exits.samples.is_empty());
+        }
+        assert!(got == expected, "fading row pixels differed at step {step}");
+    }
+    assert!(saw_fade, "expected active fade exit sample");
+    assert!(packed_rows >= 8, "expected packed Shape::Row entries, got {packed_rows} log={step_log:?}");
+    assert!(replayed_total >= 10, "expected replayed rows across scroll, got {replayed_total} log={step_log:?}");
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn rows_with_flipped_icons_pack_and_replay_as_images() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let source = r##"
+state rows = range(30)
+ScrollView {
+    List {
+        for i in rows key i {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image("pic").frame(width: 40, height: 40)
+                    VStack(spacing: 2, alignment: .leading) {
+                        HStack(spacing: 4) {
+                            Text("Row " + str(i)).font(size: 14).color("#111111")
+                            Spacer()
+                            Image("pic").frame(width: 12, height: 12).scale(x: 1, y: -1)
+                            Image("pic").frame(width: 12, height: 12).scale(x: 1, y: -1)
+                            Text("12:00").font(size: 12).color("#666666")
+                        }.fillWidth()
+                        Text("Message preview " + str(i)).font(size: 13).color("#555555")
+                    }.grow()
+                }.padding(10).frame(height: 69).fillWidth()
+                Rect().fill("#0000001a").frame(height: 1).fillWidth()
+            }.frame(width: 360, height: 70).id("row-" + str(i)).transition("|fade/0.1/easeOut")
+        }
+    }
+}.frame(width: 360, height: 800)
+"##;
+    let bytes = scroll_document(source);
+    let mut rows = KeptRows::open(&bytes, 0);
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(71));
+    rows.surface.viewport = Size { width: 360., height: 800. };
+    rows.surface.grid.backing = 2.;
+    let instance = {
+        let s = rows.page.snapshot().unwrap();
+        (0..s.session.instances().len()).find(|&i| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll)).unwrap() as u32
+    };
+    let screen = Surface { width: 360., height: 800., scale: 2., effects: true };
+    let mut host = NativeHost::default();
+    let host_bytes = scroll_document(r##"ZStack { Media("list").frame(width: 360, height: 800) }.frame(width: 360, height: 800)"##);
+    let mut outer = Page::open_bytes(&host_bytes, Trust::App, &[], &[], rows.surface, &mut host).unwrap();
+    outer.set_scene_only(true);
+    let mut presenter = Presenter::default();
+    let mut packed_rows = 0usize;
+    let mut replayed_total = 0usize;
+    let mut turned_count = 0usize;
+    let mut step_log = Vec::new();
+    for (step, distance) in [0., 20., 20., 20., 20.].into_iter().enumerate() {
+        rows.surface.now += 1. / 60.;
+        let snapshot = rows.page.step(&[], &[Scroll { instance, distance }], rows.surface, &mut rows.host).unwrap();
+        let child = rows.native.proof_scene(&snapshot).unwrap();
+        let parent = outer.step(&[], &[], rows.surface, &mut host).unwrap();
+        let mut hosted = Vec::new();
+        loom_render::page_paint::PagePaint::new(parent.session).hosted_pages(parent.display, &mut hosted, |_, _| Ok(Some(child.frame()))).unwrap();
+        let scene = loom_render::bindings::PageScene::new(&parent, Prepared { hosted: &hosted, ..Default::default() }).with_scene_generation(step as u64);
+        presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+        let staged = presenter.scene.clone().unwrap();
+        let turned = staged.items().iter().filter(|item| matches!(item.shape, Shape::Turned(..))).count();
+        let pk = staged.items().iter().filter(|item| matches!(item.shape, Shape::Row(..))).count();
+        let rep = presenter.rows[0].replayed();
+        let ks = snapshot.display.drawing().map_or(0, |s| s.kept_since(s.turn().saturating_sub(1)).len());
+        let turn = snapshot.display.drawing().map_or(0, |s| s.turn());
+        let child_keeps = snapshot.display.drawing().is_some_and(|s| s.kept_since(s.turn().saturating_sub(1)).iter().all(|k| child.frame().resources.keeps(k.first..k.first + k.count)));
+        step_log.push((step, turn, ks, child_keeps, pk, rep, turned));
+        turned_count += turned;
+        packed_rows = packed_rows.max(pk);
+        replayed_total += rep;
+    }
+    assert_eq!(turned_count, 0, "log={step_log:?}");
+    assert!(packed_rows >= 8, "expected packed Shape::Row entries, got {packed_rows} log={step_log:?}");
+    assert!(replayed_total >= 15, "expected replayed rows with flipped icons, got {replayed_total} log={step_log:?}");
     media::named_pictures::loom_host_page_image_source(None);
 }
 

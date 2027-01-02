@@ -986,7 +986,11 @@ impl Playing {
         let first = into.len();
         let color = |ink| theme.color(ink, "clear");
         into.extend(given.iter().enumerate().map(|(at, &(place, ink))| {
-            let place = places.map_or(place, |(from, to, by)| from[at] + (to[at] - from[at]) * by);
+            let place = places.map_or(place, |(from, to, by)| {
+                let (start, end) = (from[at], to[at]);
+                let delta = end - start;
+                if delta.is_finite() { start + delta * by } else { start * (1.0 - by) + end * by }
+            });
             let shown = colors.map_or_else(|| color(ink), |(from, to, by)| {
                 let (from, to) = (color(from[at]), color(to[at]));
                 std::array::from_fn(|part| from[part] + (to[part] - from[part]) * by)

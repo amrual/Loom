@@ -25,6 +25,31 @@ fn host_profile(path: &Path) -> Result<Value, String> {
     ]))
 }
 
+pub(super) fn packed(request: &Value, operation: &str) -> Result<Vec<u8>, String> {
+    let path = Path::new(field(request, "path")?);
+    let mut bytes = vec![0];
+    let invalid = "invalid library declaration";
+    if operation == "library" {
+        let (_, manifest) = profile::manifest(path)?;
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        super::manifest::pack(&mut bytes, &manifest).ok_or(invalid)?;
+    } else {
+        let mut profile = host_profile(path)?;
+        let libraries = profile.field("libraries").as_list().ok_or(invalid)?;
+        bytes.extend_from_slice(&u32::try_from(libraries.len()).map_err(|_| invalid)?.to_le_bytes());
+        for library in libraries {
+            super::manifest::pack(&mut bytes, library).ok_or(invalid)?;
+        }
+        if let Value::Record(fields) = &mut profile {
+            fields.remove("libraries");
+        }
+        let rest = encode(&profile);
+        bytes.extend_from_slice(&u32::try_from(rest.len()).map_err(|_| invalid)?.to_le_bytes());
+        bytes.extend_from_slice(rest.as_bytes());
+    }
+    Ok(bytes)
+}
+
 pub(super) fn call(request: &Value) -> Option<Result<String, String>> {
     let operation = request.string("operation")?;
     if operation == "hostProfileWrite" {

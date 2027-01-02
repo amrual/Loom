@@ -13,10 +13,6 @@ pub fn unit(clicks: isize, whole: bool) -> u8 {
     }
 }
 
-pub fn pressed(x: f64, y: f64, px: f64, py: f64) -> bool {
-    (x.ceil() - px.ceil()).abs() <= 1. && (y.ceil() - py.ceil()).abs() <= 1.
-}
-
 pub fn supports(code: u8, pager: bool, width: f64, height: f64) -> bool {
     use loom_runtime::layout::tree::Kind::{self, *};
     match Kind::from_code(code) {
@@ -27,45 +23,6 @@ pub fn supports(code: u8, pager: bool, width: f64, height: f64) -> bool {
         Some(HScroll) => !pager,
         Some(Image | Media) => width.is_finite() && height.is_finite(),
         _ => false,
-    }
-}
-
-pub fn select_piece(
-    selected: (isize, isize),
-    line: isize,
-    range: (isize, isize),
-    anchor: (isize, isize),
-    cursor: (isize, isize),
-) -> Option<(isize, isize)> {
-    let (first, last) = if cursor.0 < anchor.0 {
-        (cursor, anchor)
-    } else {
-        (anchor, cursor)
-    };
-    let start = if line == first.0 { first.1 } else { range.0 };
-    let end = if line == last.0 { last.1 } else { range.1 };
-    if start == end {
-        return Some(selected);
-    }
-    let total = selected
-        .1
-        .checked_sub(selected.0)?
-        .checked_add(end.max(start).checked_sub(end.min(start))?)?;
-    let lower = selected.0.min(start.min(end));
-    Some((lower, lower.checked_add(total)?))
-}
-
-#[cfg(test)]
-mod selection_tests {
-    use super::*;
-    #[test]
-    fn backwards_multi_line_drag_counts_only_shown_characters() {
-        let empty = (isize::MAX, isize::MAX);
-        let first = select_piece(empty, 1, (6, 10), (1, 9), (0, 2)).unwrap();
-        assert_eq!(first, (6, 9));
-        assert_eq!(select_piece(first, 0, (0, 5), (1, 9), (0, 2)), Some((2, 8)));
-        assert_eq!(select_piece(empty, 0, (0, 5), (0, 2), (0, 2)), Some(empty));
-        assert_eq!(select_piece(empty, 0, (0, 5), (0, 4), (0, 1)), Some((1, 4)));
     }
 }
 
@@ -148,7 +105,7 @@ pub fn block_corners(rects: &[ControlRect], outer: f64, inner: f64) -> Vec<Mark>
             let (inside, point_y, center_x, center_y) = if let Some(n) = adjacent
                 .filter(|n| probe >= n.x && probe < n.x + n.width && y >= n.y && y < n.y + n.height)
             {
-                let difference = if left && top {
+                let difference = if left {
                     r.x - n.x
                 } else {
                     r.x + r.width - (n.x + n.width)
@@ -240,6 +197,33 @@ fn selection_block_uses_neighbor_for_the_inside_turn() {
     assert_eq!(
         (left.rect.x, left.rect.y, left.rect.width, left.rect.height),
         (10., 20., 6., 24.)
+    );
+}
+
+#[test]
+fn bottom_left_inner_corner_uses_left_edge_difference() {
+    let left_aligned = [
+        ControlRect { x: 10., y: 0., width: 30., height: 20. },
+        ControlRect { x: 10., y: 16., width: 80., height: 20. },
+    ];
+    let left_marks = block_corners(&left_aligned, 8., 4.);
+    assert!(
+        !left_marks.iter().any(|m| m.kind & 7 == 5),
+        "unexpected bottom-left inner corner on flush-left block"
+    );
+
+    let right_aligned = [
+        ControlRect { x: 20., y: 0., width: 60., height: 20. },
+        ControlRect { x: 0., y: 16., width: 80., height: 20. },
+    ];
+    let right_marks = block_corners(&right_aligned, 8., 4.);
+    let bottom_left = right_marks
+        .iter()
+        .find(|m| m.kind == 5)
+        .expect("missing bottom-left inner corner on flush-right block");
+    assert_eq!(
+        (bottom_left.rect.x, bottom_left.rect.y, bottom_left.rect.width, bottom_left.rect.height),
+        (20., 16., 16., 12.)
     );
 }
 

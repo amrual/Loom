@@ -45,8 +45,7 @@ pub mod glass_wave;
 mod fire_timer;
 pub use fire_timer::{Marks as FireTimerMarks, Motion as FireTimerMotion, Timer as FireTimerStyle};
 mod code_digits;
-pub use code_digits::{CodeFieldDigit, CodeFieldSample};
-pub(crate) use code_digits::DecimalCharacters;
+pub use code_digits::{CodeFieldDigit, CodeFieldSample, DecimalCharacters};
 mod search_field;
 pub use search_field::SearchFieldSample;
 mod token_field;
@@ -199,6 +198,11 @@ pub use timing::{MotionLimits, clamped as bezier_timing, curve, input_curve, nam
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
 
 impl crate::layout::page::PageLayout {
+    pub fn backdrop_corners(&self, element: u32) -> Option<([f64; 4], bool)> {
+        let corners = self.effects.get(&element)?.corners?;
+        Some((corners.radii, corners.smooth))
+    }
+
     pub fn displaces_backdrop(&self, element: u32) -> bool {
         self.effects.get(&element).is_some_and(|fx| fx.bends_below)
     }

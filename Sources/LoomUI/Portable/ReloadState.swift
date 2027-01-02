@@ -8,7 +8,7 @@ import LoomCore
     private var scrolls: [(id: String, kind: NodeKind, offset: CGFloat)] = []
 
     public init(_ runtime: LoomRustSession) {
-        slots = Self.slots(of: runtime)
+        slots = runtime.carriedSlots()
         let list = runtime.root.scroll { $0.kind == .scroll }
         var r = runtime.pageSession?.handle?.observe([.string("heldRow"), .int(-1), .double(0)])
         let offset = r?.double()
@@ -18,15 +18,6 @@ import LoomCore
             guard e.kind.isScroll, e !== list, !e.isPager, !e.style.id.isEmpty, !e.isInactiveAlternative else { return }
             let offset = e.leadingScrollOffset(e.scrollPosition)
             if offset != 0 { scrolls.append((e.style.id, e.kind, offset)) }
-        }
-    }
-
-    static func slots(of runtime: LoomRustSession) -> [String: Value] {
-        let secrets = runtime.secretSlotNames
-        let carried = runtime.carriedSlots()
-        return runtime.document.state.reduce(into: [:]) { slots, state in
-            guard !secrets.contains(state.name), carried?.contains(state.name) != false else { return }
-            slots[state.name] = runtime.value(of: state.name)
         }
     }
 

@@ -271,7 +271,7 @@ fn table(counts: &Counts, document: &Document, symbols: &DebugSymbols, file: &Pa
     let mut owners = BTreeMap::new();
     for (index, node) in document.nodes.iter().enumerate() {
         for prop in &node.props {
-            if let PropValue::Expr(expression) | PropValue::Binding(expression) = prop.value {
+            if let PropValue::Expr(expression) = prop.value {
                 owners
                     .entry(expression)
                     .or_insert((index as i32, node.kind, prop.key));

@@ -145,7 +145,7 @@ pub(crate) fn lists(_: u64, source: &[u8]) -> LoomBridgeAnswer {
 }
 
 mod host_lists;
-mod node_facts;
+pub(super) mod node_facts;
 pub(crate) mod tables;
 
 #[cfg(test)]

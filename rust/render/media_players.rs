@@ -131,7 +131,11 @@ impl MediaPlayers {
         !source.has("paused") && (self.options & 4 == 0 || !source.repeats())
     }
 
-    pub fn frame_picture(&mut self, element: u64, instance: u32, name: &str, [width, height]: [u32; 2], emits: bool, in_view: bool) -> HostPicture {
+    pub fn frame_picture(&mut self, element: u64, instance: u32, name: &str, size: [u32; 2], emits: bool, in_view: bool) -> HostPicture {
+        self.frame_picture_tinted(element, instance, name, size, emits, in_view, 0)
+    }
+
+    pub(crate) fn frame_picture_tinted(&mut self, element: u64, instance: u32, name: &str, [width, height]: [u32; 2], emits: bool, in_view: bool, tint: u32) -> HostPicture {
         if self.owner == 0 {
             self.owner = frame_pictures::owner();
             self.begin_frames();
@@ -154,9 +158,12 @@ impl MediaPlayers {
             let opens = !moving && !emits && (self.is_active || self.options & 1 != 0)
                 && frame_pictures::is_opening(self.owner, element) && MediaSource::read(name).is_some_and(|s| self.streams(&s));
             let streamed = moving || opens;
+            let staged_tint = if shown.tintable { tint } else { 0 };
             if streamed { super::hosted::set_playing(image.id); }
             if in_view && let Some(slot) = self.reserved.get_mut(&element) {
                 let mut cycle = frame_pictures::ResidentLoop::new(self.owner, element, reports);
+                cycle.tint = tint;
+                cycle.staged_tint = staged_tint;
                 if slot.fade(&mut cycle, name, [width, height]) {
                     cycle.restages = !streamed;
                     cycle.reduced = self.options & 4 != 0 || !(self.is_active || self.options & 1 != 0);
@@ -166,6 +173,8 @@ impl MediaPlayers {
             }
             if streamed {
                 let mut cycle = frame_pictures::ResidentLoop::new(self.owner, element, reports);
+                cycle.tint = tint;
+                cycle.staged_tint = staged_tint;
                 cycle.opens = opens;
                 cycle.ahead = opens && !in_view;
                 self.loops.push((image.id, cycle));
@@ -175,6 +184,10 @@ impl MediaPlayers {
     }
 
     pub(crate) fn reserve_frame(&mut self, element: u64, name: &str, size: [u32; 2], scale: f64, ink: u32, emits: bool, in_view: bool) -> HostPicture {
+        self.reserve_frame_tinted(element, name, size, scale, ink, emits, in_view, 0)
+    }
+
+    pub(crate) fn reserve_frame_tinted(&mut self, element: u64, name: &str, size: [u32; 2], scale: f64, ink: u32, emits: bool, in_view: bool, tint: u32) -> HostPicture {
         let live = (self.is_active || self.options & 1 != 0) && !emits
             && MediaSource::read(name).is_some_and(|s| self.streams(&s));
         let outline = in_view && self.options & 2 != 0 && size.into_iter().all(|v| (1..=2048).contains(&v))
@@ -193,6 +206,7 @@ impl MediaPlayers {
         if image.id != 0 {
             super::hosted::set_playing(image.id);
             let mut cycle = frame_pictures::ResidentLoop::new(self.owner, element, false);
+            cycle.tint = tint;
             cycle.ahead = !in_view;
             if outline {
                 cycle.outline = slot.picture.0;
@@ -287,13 +301,17 @@ impl MediaPlayers {
         self.generation
     }
 
-    pub(crate) fn retain_loops(&mut self, is_staged: impl Fn(u32) -> bool, mut play: impl FnMut(u32, frame_pictures::ResidentLoop, f64) -> bool) {
+    pub(crate) fn retain_loops(&mut self, is_staged: impl Fn(u32) -> bool, play: impl FnMut(u32, frame_pictures::ResidentLoop, f64) -> bool) {
+        self.retain_loops_tinted(|id, _| is_staged(id), play);
+    }
+
+    pub(crate) fn retain_loops_tinted(&mut self, is_staged: impl Fn(u32, u32) -> bool, mut play: impl FnMut(u32, frame_pictures::ResidentLoop, f64) -> bool) {
         let mut playing = HashSet::new();
         (self.retained, self.next_frame) = (true, self.next_event);
         for &(id, cycle) in &self.loops {
-            let staged = is_staged(id);
+            let staged = is_staged(id, cycle.staged_tint);
             if !cycle.reports && !staged { continue; }
-            if staged && !playing.insert(id) && cycle.shared() { continue; }
+            if staged && !playing.insert((id, cycle.staged_tint)) && cycle.shared() { continue; }
             if staged && (cycle.opens || cycle.restages || cycle.arrival.is_none() && self.reserved.contains_key(&cycle.address().1)) {
                 self.retained &= play(id, cycle, f64::INFINITY) || !cycle.restages;
                 continue;

@@ -6,12 +6,38 @@ public final class LoomImageCache<Key: Hashable> {
         let bytes: Int
         let owned: Bool
         weak var owner: AnyObject?
+        var preview: Int?
     }
+
+    private struct Order {
+        var keys: [Key] = []
+        var head = 0
+        var removed = 0
+        var bytes = 0
+        var count: Int { keys.count - head }
+
+        mutating func trim(_ entries: inout [Key: Entry], bytes limit: Int, count capacity: Int, previews: Bool) {
+            while count > 0 && (bytes > limit || count > capacity) {
+                let key = keys[head]
+                head += 1
+                removed &+= 1
+                if previews, entries[key]?.preview != removed { continue }
+                if let old = entries.removeValue(forKey: key) { bytes -= old.bytes }
+            }
+            if head > 256 && head > count {
+                keys.removeFirst(head)
+                head = 0
+            }
+        }
+    }
+
     private var entries: [Key: Entry] = [:]
-    private var order: [Key] = []
-    private var head = 0
+    private var ready = Order()
+    private var previews = Order()
     private var ownedSets = 0
-    private(set) var bytes = 0
+    var bytes: Int { ready.bytes + previews.bytes }
+    var previewBytes: Int { previews.bytes }
+    var previewCount: Int { entries.count - ready.count }
     let byteLimit: Int
     let countLimit: Int
 
@@ -34,6 +60,26 @@ public final class LoomImageCache<Key: Hashable> {
         return .some(entry.image)
     }
 
+    func delivery(_ key: Key) -> (image: LoomPixelImage, final: Bool)? {
+        guard let entry = entries[key], let image = entry.image else { return nil }
+        return (image, entry.preview == nil)
+    }
+
+    func stage(_ key: Key, _ image: LoomPixelImage?) {
+        let old = entries[key]
+        if let old {
+            guard old.preview != nil else { return }
+            previews.bytes -= old.bytes
+        }
+        guard let image else { entries[key] = nil; return }
+        if old == nil { previews.keys.append(key) }
+        let ticket = old?.preview ?? (previews.removed &+ previews.count)
+        let size = image.rasterByteCount
+        entries[key] = Entry(image: image, bytes: size, owned: false, preview: ticket)
+        previews.bytes += size
+        previews.trim(&entries, bytes: byteLimit / 4, count: countLimit / 4, previews: true)
+    }
+
     public func set(_ key: Key, _ image: LoomPixelImage?, owner: AnyObject? = nil) {
         set(key, image, bytes: image?.rasterByteCount ?? 0, owner: owner)
     }
@@ -43,12 +89,14 @@ public final class LoomImageCache<Key: Hashable> {
     }
 
     private func set(_ key: Key, _ image: LoomPixelImage?, bytes size: Int, owner: AnyObject?) {
-        if let old = entries.updateValue(Entry(image: image, bytes: size, owned: owner != nil, owner: owner), forKey: key) {
-            bytes -= old.bytes
+        let old = entries.updateValue(Entry(image: image, bytes: size, owned: owner != nil, owner: owner), forKey: key)
+        if let old, old.preview == nil {
+            ready.bytes -= old.bytes
         } else {
-            order.append(key)
+            if let old { previews.bytes -= old.bytes }
+            ready.keys.append(key)
         }
-        bytes += size
+        ready.bytes += size
         if owner != nil {
             ownedSets += 1
             if ownedSets >= 256 {
@@ -56,47 +104,29 @@ public final class LoomImageCache<Key: Hashable> {
                 removeOrphans()
             }
         }
-        while (bytes > byteLimit || entries.count > countLimit) && head < order.count {
-            let k = order[head]
-            head += 1
-            if let e = entries.removeValue(forKey: k) { bytes -= e.bytes }
-        }
-        if head > 256 && head * 2 > order.count {
-            order.removeFirst(head)
-            head = 0
-        }
+        ready.trim(&entries, bytes: byteLimit, count: countLimit, previews: false)
     }
 
     func removeOrphans() {
-        var removed = false
-        for (key, entry) in entries where entry.owned && entry.owner == nil {
-            entries[key] = nil
-            bytes -= entry.bytes
-            removed = true
-        }
-        guard removed else { return }
-        order = order[head...].filter { entries[$0] != nil }
-        head = 0
+        remove { key in entries[key].map { $0.owned && $0.owner == nil } == true }
     }
 
     func remove(where match: (Key) -> Bool) {
-        var destination = head
-        for i in head..<order.count {
-            let key = order[i]
-            if match(key) {
-                if let entry = entries.removeValue(forKey: key) { bytes -= entry.bytes }
-            } else {
-                if i != destination { order[destination] = key }
-                destination += 1
-            }
+        var removed = 0
+        ready.keys.removeFirst(ready.head)
+        ready.head = 0
+        ready.keys.removeAll { key in
+            guard match(key) else { return false }
+            if let entry = entries.removeValue(forKey: key) { removed += entry.bytes }
+            return true
         }
-        if destination < order.count { order.removeLast(order.count - destination) }
+        ready.bytes -= removed
+        for key in previews.keys[previews.head...] where match(key) { stage(key, nil) }
     }
 
     public func removeAll() {
         entries.removeAll()
-        order.removeAll()
-        head = 0
-        bytes = 0
+        ready = Order()
+        previews = Order()
     }
 }

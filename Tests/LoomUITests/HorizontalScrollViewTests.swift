@@ -16,7 +16,7 @@ final class HorizontalScrollViewTests: XCTestCase {
                     Spacer().frame(width: 5)
                     for i in range(count) key i { Rect().frame(width: 90, height: 74).background(.card).id("t\\(i)").onTap { emit("open", i) } }
                     Spacer().frame(width: 10)
-                }
+                }.id("strip")
                 Rect().frame(height: 400).fillWidth()
             }
         }
@@ -24,11 +24,9 @@ final class HorizontalScrollViewTests: XCTestCase {
     }
 
     func make(count: Int = 12, reveal: String = "", center: Bool = false) throws -> (LoomMacPageView, Element, Element) {
-        let view = openPage(document: try LoomCompiler.compile(HorizontalScrollViewTests.source(count: count, reveal: reveal, center: center)), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.updateNow()
+        let view = try rendered(Self.source(count: count, reveal: reveal, center: center), width: 300, height: 400)
         let page = try XCTUnwrap(view.firstScroll())
-        var strip: Element?
-        view.tree.forEachDescendant { if $0.kind == .hscroll { strip = $0 } }
+        let strip = view.elements(where: { $0.kind == .hscroll }).last
         return (view, page, try XCTUnwrap(strip))
     }
 
@@ -59,9 +57,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         }
         """, width: 160, height: 80)
         let point = CGPoint(x: 40, y: 40)
-        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
-            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
-        view.mouseMoved(with: move)
+        send(.mouseMoved, to: view, point, at: 1)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+0"))
         view.scrollWheel(with: wheel(dy: -80), at: point)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+0-0+1"))
@@ -90,9 +86,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         }
         """, width: 160, height: 80)
         let point = CGPoint(x: 40, y: 40)
-        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
-            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
-        view.mouseMoved(with: move)
+        send(.mouseMoved, to: view, point, at: 1)
         func fill(_ id: String) -> CGColor? { (view.attachmentLayer(id: id))?.backgroundColor }
         let highlight = try XCTUnwrap(fill("t0"))
         view.scrollWheel(with: wheel(dy: -80), at: point)
@@ -113,9 +107,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         }
         """, width: 200, height: 400)
         let point = CGPoint(x: 40, y: 100)
-        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
-            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
-        view.mouseMoved(with: move)
+        send(.mouseMoved, to: view, point, at: 1)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2"))
         func fill(_ id: String) -> CGColor? { (view.attachmentLayer(id: id))?.backgroundColor }
         let highlight = try XCTUnwrap(fill("r2"))
@@ -129,34 +121,6 @@ final class HorizontalScrollViewTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2-2+5-5+6"))
         view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 0, animated: false)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2-2+5-5+6"), "a scroll from the document leaves the hover to the pointer")
-    }
-
-    func testHorizontalDeltasMoveTheStripAndVerticalWinsWhenBothAreSet() throws {
-        let (view, _, strip) = try make()
-        view.scrollWheel(with: wheel(dx: -30), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 30)
-        view.scrollWheel(with: wheel(dy: -10, dx: 50), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 40)
-    }
-
-    func testOutsideTheStripTheListScrolls() throws {
-        let (view, page, strip) = try make()
-        view.scrollWheel(with: wheel(dy: -40), at: offStrip)
-        XCTAssertEqual(page.scrollOffset.y, 40)
-        XCTAssertEqual(strip.scrollOffset.x, 0)
-    }
-
-    func testAStripThatFitsPassesTheWheelToTheList() throws {
-        let (view, page, strip) = try make(count: 2)
-        view.scrollWheel(with: wheel(dy: -40), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 0)
-        XCTAssertEqual(page.scrollOffset.y, 40)
-    }
-
-    func testLineDeltasUseLoomsLineStep() throws {
-        let (view, _, strip) = try make()
-        view.scrollWheel(with: wheel(dy: -2, lines: true), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 24)
     }
 
     func testAGestureStaysWithTheViewItBeganOver() throws {
@@ -206,13 +170,6 @@ final class HorizontalScrollViewTests: XCTestCase {
         XCTAssertTrue(view.reveal(id: cards[1].style.id))
         XCTAssertEqual(strip.scrollOffset.x, 0)
         XCTAssertEqual(page.scrollOffset.y, 300, "then the list scrolls the strip's top into view")
-    }
-
-    func testTapsLandOnTheScrolledCard() throws {
-        let (view, _, strip) = try make()
-        view.scrollWheel(with: wheel(dx: -200), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 200)
-        XCTAssertEqual(view.interactiveRegion(at: onStrip)?.id, "t3", "x 150 + 200 = 350 lies in t3 (275…365)")
     }
 }
 

@@ -91,7 +91,7 @@ private final class MacFlightHost: LoomPageFlightHost {
 
     func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
         guard let window else { return false }
-        let record = LoomFlights.registry.launch(launch, in: window, known: known)
+        let record = LoomFlights.registry.launch(launch, in: window)
         for case let page as LoomFlightPage in LoomRustSession.owners where page.isLive && page.flightView.window === window {
             if let session = page.flightSession, session.document.hasFlightTargets { record.rememberTargets(in: session) }
         }

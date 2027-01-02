@@ -110,14 +110,14 @@ impl Codegen<'_> {
         format!("${prefix}{n}")
     }
 
-    fn lower_operands(&mut self, operands: &[Ast]) -> Result<(Vec<Stmt>, Vec<Ast>)> {
+    fn lower_operands(&mut self, operands: &[Ast], module: i32) -> Result<(Vec<Stmt>, Vec<Ast>)> {
         let Some(last_await) = operands.iter().rposition(contains_await) else {
             return Ok((vec![], operands.to_vec()));
         };
         let mut steps = Vec::new();
         let mut values = Vec::new();
         for (index, operand) in operands.iter().enumerate() {
-            let (prelude, value) = self.lower_expr(operand)?;
+            let (prelude, value) = self.lower_expr(operand, module)?;
             steps.extend(prelude);
             if index < last_await {
                 match &value {
@@ -147,25 +147,26 @@ impl Codegen<'_> {
         &mut self,
         args: &[Ast],
         timeout: Option<&Ast>,
+        module: i32,
     ) -> Result<(Vec<Stmt>, Vec<Ast>, Option<Ast>)> {
         let Some(timeout) = timeout else {
-            let (steps, values) = self.lower_operands(args)?;
+            let (steps, values) = self.lower_operands(args, module)?;
             return Ok((steps, values, None));
         };
         let mut all = args.to_vec();
         all.push(timeout.clone());
-        let (steps, mut values) = self.lower_operands(&all)?;
+        let (steps, mut values) = self.lower_operands(&all, module)?;
         let last = values.pop();
         Ok((steps, values, last))
     }
 
-    fn lower_expr(&mut self, e: &Ast) -> Result<(Vec<Stmt>, Ast)> {
+    fn lower_expr(&mut self, e: &Ast, module: i32) -> Result<(Vec<Stmt>, Ast)> {
         if !contains_await(e) {
             return Ok((vec![], e.clone()));
         }
         match e {
             Ast::Await { name, args, timeout, loc } => {
-                let (mut pre, args, timeout) = self.lower_await_arguments(args, timeout.as_deref())?;
+                let (mut pre, args, timeout) = self.lower_await_arguments(args, timeout.as_deref(), module)?;
                 let tmp = self.next_temp("aw");
                 let call = Ast::Await { name: name.clone(), args, timeout: timeout.map(Box::new), loc: *loc };
                 pre.push(Stmt::Local { name: tmp.clone(), value: call, mutable: false, loc: *loc, declared: None });
@@ -174,7 +175,7 @@ impl Codegen<'_> {
             Ast::Binary(op, a, b)
                 if matches!(op, BinaryOp::And | BinaryOp::Or | BinaryOp::Coalesce) && contains_await(b) =>
             {
-                let (mut pre, a) = self.lower_expr(a)?;
+                let (mut pre, a) = self.lower_expr(a, module)?;
                 let tmp = self.next_temp("sc");
                 self.lowered_expressions.insert(tmp.clone(), e.clone());
                 pre.push(Stmt::Local { name: tmp.clone(), value: a, mutable: true, loc: here(), declared: None });
@@ -188,7 +189,7 @@ impl Codegen<'_> {
                 Ok((pre, id()))
             }
             Ast::Ternary(c, a, b) if contains_await(a) || contains_await(b) => {
-                let (mut pre, c) = self.lower_expr(c)?;
+                let (mut pre, c) = self.lower_expr(c, module)?;
                 let tmp = self.next_temp("sc");
                 pre.push(Stmt::Local {
                     name: tmp.clone(),
@@ -204,10 +205,10 @@ impl Codegen<'_> {
                 ));
                 Ok((pre, Ast::Ident(tmp, here())))
             }
-            Ast::Call(name, args, loc) if self.awaits_fallback(name, args) => {
+            Ast::Call(name, args, loc) if self.awaits_fallback(name, args, module) => {
                 let mut args = args.clone();
                 let fallback = args.pop().unwrap_or(Ast::Literal(Value::Null));
-                let (mut pre, subject) = self.lower_expr(&args[0])?;
+                let (mut pre, subject) = self.lower_expr(&args[0], module)?;
                 args[0] = subject;
                 if let Ast::Lambda(_, body, _) = &mut args[2] {
                     let found = Ast::List(vec![(**body).clone()]);
@@ -230,53 +231,53 @@ impl Codegen<'_> {
             }
             Ast::Lambda(_, _, loc) => Err(error("await is not allowed inside a lambda", Some(*loc))),
             Ast::Unary(op, x) => {
-                let (p, x) = self.lower_expr(x)?;
+                let (p, x) = self.lower_expr(x, module)?;
                 Ok((p, Ast::Unary(*op, Box::new(x))))
             }
             Ast::Binary(op, a, b) => {
-                let (steps, mut v) = self.lower_operands(&[(**a).clone(), (**b).clone()])?;
+                let (steps, mut v) = self.lower_operands(&[(**a).clone(), (**b).clone()], module)?;
                 let b = v.pop().unwrap_or(Ast::Literal(Value::Null));
                 let a = v.pop().unwrap_or(Ast::Literal(Value::Null));
                 Ok((steps, Ast::Binary(*op, Box::new(a), Box::new(b))))
             }
             Ast::Ternary(c, a, b) => {
-                let (p, c) = self.lower_expr(c)?;
+                let (p, c) = self.lower_expr(c, module)?;
                 Ok((p, Ast::Ternary(Box::new(c), a.clone(), b.clone())))
             }
             Ast::Field(base, name, l) => {
-                let (p, base) = self.lower_expr(base)?;
+                let (p, base) = self.lower_expr(base, module)?;
                 Ok((p, Ast::Field(Box::new(base), name.clone(), *l)))
             }
             Ast::Index(base, idx) => {
-                let (steps, mut v) = self.lower_operands(&[(**base).clone(), (**idx).clone()])?;
+                let (steps, mut v) = self.lower_operands(&[(**base).clone(), (**idx).clone()], module)?;
                 let idx = v.pop().unwrap_or(Ast::Literal(Value::Null));
                 let base = v.pop().unwrap_or(Ast::Literal(Value::Null));
                 Ok((steps, Ast::Index(Box::new(base), Box::new(idx))))
             }
             Ast::Interpolation(parts) => {
-                let (steps, values) = self.lower_operands(parts)?;
+                let (steps, values) = self.lower_operands(parts, module)?;
                 Ok((steps, Ast::Interpolation(values)))
             }
             Ast::List(items) => {
-                let (steps, values) = self.lower_operands(items)?;
+                let (steps, values) = self.lower_operands(items, module)?;
                 Ok((steps, Ast::List(values)))
             }
             Ast::Record(fields) => {
                 let operands: Vec<Ast> = fields.iter().map(|f| f.1.clone()).collect();
-                let (steps, values) = self.lower_operands(&operands)?;
+                let (steps, values) = self.lower_operands(&operands, module)?;
                 Ok((steps, Ast::Record(fields.iter().map(|f| f.0.clone()).zip(values).collect())))
             }
             Ast::Call(name, args, loc) => {
-                let (steps, values) = self.lower_operands(args)?;
+                let (steps, values) = self.lower_operands(args, module)?;
                 Ok((steps, Ast::Call(name.clone(), values, *loc)))
             }
             Ast::Literal(_) | Ast::Ident(..) | Ast::Binding(..) | Ast::EnumCase(_) => Ok((vec![], e.clone())),
         }
     }
 
-    fn awaits_fallback(&self, name: &str, args: &[Ast]) -> bool {
+    fn awaits_fallback(&self, name: &str, args: &[Ast], module: i32) -> bool {
         name == "match"
-            && !self.user_functions.contains_key(name)
+            && !self.user_functions.contains_key(&self.symbol(name, module))
             && matches!(args, [_, _, Ast::Lambda(_, body, _), fallback] if !contains_await(body) && contains_await(fallback))
     }
 
@@ -473,7 +474,7 @@ impl Codegen<'_> {
                         }
                     }
                     if args.iter().any(contains_await) || timeout.as_deref().is_some_and(contains_await) {
-                        let (pre, args, timeout) = self.lower_await_arguments(args, timeout.as_deref())?;
+                        let (pre, args, timeout) = self.lower_await_arguments(args, timeout.as_deref(), scope.module())?;
                         let call =
                             Ast::Await { name: function.clone(), args, timeout: timeout.map(Box::new), loc: *call_loc };
                         ops.extend(self.compile_lowered_local(name, *mutable, declared.as_ref(), pre, call, &scope, tail, ctx, *loc)?);
@@ -516,7 +517,7 @@ impl Codegen<'_> {
                 }
                 Stmt::Await { name: function, args, timeout, loc } => {
                     if args.iter().any(contains_await) || timeout.as_ref().is_some_and(contains_await) {
-                        let (pre, args, timeout) = self.lower_await_arguments(args, timeout.as_ref())?;
+                        let (pre, args, timeout) = self.lower_await_arguments(args, timeout.as_ref(), scope.module())?;
                         let call = Stmt::Await { name: function.clone(), args, timeout, loc: *loc };
                         ops.extend(self.compile_lowered(stmts(pre, call), &scope, tail, ctx)?);
                         return Ok(ops);
@@ -548,7 +549,7 @@ impl Codegen<'_> {
                 }
                 Stmt::CallAction { name, args, loc } => {
                     if args.iter().any(contains_await) {
-                        let (pre, args) = self.lower_operands(args)?;
+                        let (pre, args) = self.lower_operands(args, scope.module())?;
                         let call = Stmt::CallAction { name: name.clone(), args, loc: *loc };
                         ops.extend(self.compile_lowered(stmts(pre, call), &scope, tail, ctx)?);
                         return Ok(ops);
@@ -563,7 +564,7 @@ impl Codegen<'_> {
                             return Err(error("only functions can return a value", Some(*loc)));
                         }
                         if contains_await(e) {
-                            let (pre, e) = self.lower_expr(e)?;
+                            let (pre, e) = self.lower_expr(e, scope.module())?;
                             let body = stmts(pre, Stmt::Return(Some(e), *loc));
                             ops.extend(self.compile_cps_raw(&body, &scope, ctx)?);
                             return Ok(ops);
@@ -601,7 +602,7 @@ impl Codegen<'_> {
                         continue;
                     }
                     if contains_await(value) {
-                        let (pre, value) = self.lower_expr(value)?;
+                        let (pre, value) = self.lower_expr(value, scope.module())?;
                         ops.extend(self.compile_lowered_local(name, *mutable, declared.as_ref(), pre, value, &scope, tail, ctx, *loc)?);
                         return Ok(ops);
                     }
@@ -648,7 +649,7 @@ impl Codegen<'_> {
                     }
                 }
                 Stmt::Assign(name, e, loc) if contains_await(e) => {
-                    let (pre, e) = self.lower_expr(e)?;
+                    let (pre, e) = self.lower_expr(e, scope.module())?;
                     ops.extend(self.compile_lowered(
                         stmts(pre, Stmt::Assign(name.clone(), e, *loc)),
                         &scope,
@@ -658,7 +659,7 @@ impl Codegen<'_> {
                     return Ok(ops);
                 }
                 Stmt::Compound(name, op, e, loc) if contains_await(e) => {
-                    let (pre, e) = self.lower_expr(e)?;
+                    let (pre, e) = self.lower_expr(e, scope.module())?;
                     ops.extend(self.compile_lowered(
                         stmts(pre, Stmt::Compound(name.clone(), *op, e, *loc)),
                         &scope,
@@ -668,7 +669,7 @@ impl Codegen<'_> {
                     return Ok(ops);
                 }
                 Stmt::Append(name, e, loc) if contains_await(e) => {
-                    let (pre, e) = self.lower_expr(e)?;
+                    let (pre, e) = self.lower_expr(e, scope.module())?;
                     ops.extend(self.compile_lowered(
                         stmts(pre, Stmt::Append(name.clone(), e, *loc)),
                         &scope,
@@ -678,7 +679,7 @@ impl Codegen<'_> {
                     return Ok(ops);
                 }
                 Stmt::Remove(name, e, loc) if contains_await(e) => {
-                    let (pre, e) = self.lower_expr(e)?;
+                    let (pre, e) = self.lower_expr(e, scope.module())?;
                     ops.extend(self.compile_lowered(
                         stmts(pre, Stmt::Remove(name.clone(), e, *loc)),
                         &scope,
@@ -688,7 +689,7 @@ impl Codegen<'_> {
                     return Ok(ops);
                 }
                 Stmt::SetIndex(name, i, e, loc) if contains_await(i) || contains_await(e) => {
-                    let (pre, mut v) = self.lower_operands(&[i.clone(), e.clone()])?;
+                    let (pre, mut v) = self.lower_operands(&[i.clone(), e.clone()], scope.module())?;
                     let e = v.pop().unwrap_or(Ast::Literal(Value::Null));
                     let i = v.pop().unwrap_or(Ast::Literal(Value::Null));
                     ops.extend(self.compile_lowered(
@@ -701,14 +702,14 @@ impl Codegen<'_> {
                 }
                 Stmt::SetField(name, i, f, e, loc) if i.as_ref().is_some_and(contains_await) || contains_await(e) => {
                     let operands: Vec<_> = i.iter().chain(std::iter::once(e)).cloned().collect();
-                    let (pre, mut values) = self.lower_operands(&operands)?;
+                    let (pre, mut values) = self.lower_operands(&operands, scope.module())?;
                     let e = values.pop().expect("field value");
                     let set = Stmt::SetField(name.clone(), values.pop(), f.clone(), e, *loc);
                     ops.extend(self.compile_lowered(stmts(pre, set), &scope, tail, ctx)?);
                     return Ok(ops);
                 }
                 Stmt::Emit(name, args, loc) if args.iter().any(contains_await) => {
-                    let (pre, args) = self.lower_operands(args)?;
+                    let (pre, args) = self.lower_operands(args, scope.module())?;
                     ops.extend(self.compile_lowered(
                         stmts(pre, Stmt::Emit(name.clone(), args, *loc)),
                         &scope,
@@ -718,7 +719,7 @@ impl Codegen<'_> {
                     return Ok(ops);
                 }
                 Stmt::Host(name, args, loc) if args.iter().any(contains_await) => {
-                    let (pre, args) = self.lower_operands(args)?;
+                    let (pre, args) = self.lower_operands(args, scope.module())?;
                     ops.extend(self.compile_lowered(
                         stmts(pre, Stmt::Host(name.clone(), args, *loc)),
                         &scope,
@@ -733,7 +734,7 @@ impl Codegen<'_> {
                 }
                 Stmt::IfElse(cond, then, otherwise) => {
                     if contains_await(cond) {
-                        let (pre, cond) = self.lower_expr(cond)?;
+                        let (pre, cond) = self.lower_expr(cond, scope.module())?;
                         let branch = Stmt::IfElse(cond, then.clone(), otherwise.clone());
                         ops.extend(self.compile_lowered(stmts(pre, branch), &scope, tail, ctx)?);
                         return Ok(ops);
@@ -765,7 +766,7 @@ impl Codegen<'_> {
                 }
                 Stmt::ForEach { item, index, items, body, loc } => {
                     if contains_await(items) {
-                        let (pre, items) = self.lower_expr(items)?;
+                        let (pre, items) = self.lower_expr(items, scope.module())?;
                         let each = Stmt::ForEach {
                             item: item.clone(),
                             index: index.clone(),

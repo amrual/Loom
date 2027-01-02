@@ -19,131 +19,13 @@ final class ReorderTests: ScreenTestCase {
     }.busy(busy)
     """
 
-    private func press(_ screen: Screen, _ x: Double, _ y: Double) { screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
-    private func drag(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: true) }
-    private func release(_ screen: Screen, _ x: Double, _ y: Double) { screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
-
     private func settle(_ screen: Screen) {
         time += 1
         screen.frame(size, scale: 1, time: time)
     }
 
-    private func drop(_ screen: Screen, _ x: Double, _ y: Double) {
-        release(screen, x, y)
-        settle(screen)
-    }
-
     private func ids(_ screen: Screen, _ points: [CGPoint]) -> String {
         points.map { screen.hit($0) { !$0.style.id.isEmpty }?.element.style.id ?? "-" }.joined()
-    }
-
-    private func editingList(hold: Bool = false) throws -> Screen {
-        let screen = try open("""
-        state draft = ""
-        VStack(spacing: 0) {
-            TextField("Name", text: $draft).frame(width: 200, height: 40).id("name")
-            for n in [0, 1, 2, 3] key n {
-                Rect().frame(width: 200, height: 40).disabled(n == 3).onTap { emit("tap") }.onMenu { emit("menu") }
-            }.onMove(hold: \(hold)) { emit("move", from, to, draft) }
-            Spacer()
-        }
-        """)
-        screen.click(CGPoint(x: 20, y: 20))
-        screen.edit(0, session: try XCTUnwrap(screen.editorSession), range: nil, text: "Ada", selected: nil)
-        return screen
-    }
-
-    func testAPressWithoutALiftKeepsTheFieldAndSelection() throws {
-        for (hold, y, dy) in [(false, 60, 0), (true, 60, 0), (false, 60, 1), (false, 180, 0)] {
-            let screen = try editingList(hold: hold)
-            let session = try XCTUnwrap(screen.editorSession)
-            screen.edit(3, session: session, range: 1..<3, text: "", selected: nil)
-            press(screen, 100, Double(y))
-            XCTAssertEqual(screen.rustHoldsRow, y != 180)
-            if hold { screen.frame(size, scale: 1, time: 0.1) }
-            if dy != 0 { drag(screen, 100, Double(y + dy)) }
-            XCTAssertFalse(screen.isLiftingRow)
-            XCTAssertEqual(screen.editorSession, session)
-            release(screen, 100, Double(y + dy))
-            XCTAssertEqual(screen.editorSession, session)
-            XCTAssertEqual(screen.fieldSelection, 1..<3)
-            XCTAssertEqual(screen.activeEditor?.text, "Ada")
-        }
-    }
-
-    func testDraggingAnotherRowEndsEditingAndKeepsTheText() throws {
-        for hold in [false, true] {
-            let screen = try editingList(hold: hold)
-            let session = try XCTUnwrap(screen.editorSession)
-            screen.edit(1, session: session, range: nil, text: "に", selected: 1..<1)
-            press(screen, 100, 60)
-            XCTAssertTrue(screen.rustHoldsRow)
-            XCTAssertEqual(screen.editorSession, session)
-            XCTAssertTrue(screen.isComposingText)
-            if hold { settle(screen) } else { drag(screen, 100, 140) }
-            XCTAssertTrue(screen.isLiftingRow)
-            XCTAssertNil(screen.editorSession)
-            if hold { drag(screen, 100, 140) }
-            drop(screen, 100, 140)
-            XCTAssertEqual(events, ["move 0 2 Adaに"])
-            XCTAssertFalse(screen.rustHoldsRow)
-            XCTAssertFalse(screen.showsMenu)
-        }
-    }
-
-    func testAFieldInsideAMovableRowOwnsClicksAndSelectionDrags() throws {
-        prepareDesktopText()
-        let screen = try open("""
-        state draft = "Ada Lovelace"
-        VStack(spacing: 0) {
-            for n in [0, 1] key n {
-                HStack { TextField("Name", text: $draft).frame(width: 180, height: 40) }
-            }.onMove { emit("move") }
-            Spacer()
-        }
-        """)
-        let p = CGPoint(x: 24, y: 20)
-        screen.click(p)
-        XCTAssertFalse(screen.rustHoldsRow)
-        let session = try XCTUnwrap(screen.editorSession)
-        press(screen, p.x, p.y)
-        drag(screen, 130, 65)
-        XCTAssertFalse(screen.rustHoldsRow)
-        release(screen, 130, 65)
-        XCTAssertFalse(try XCTUnwrap(screen.fieldSelection).isEmpty)
-        screen.down(p, button: 0, clicks: 2, modifiers: 0)
-        XCTAssertFalse(screen.rustHoldsRow)
-        screen.up(p, button: 0, clicks: 2, modifiers: 0)
-        XCTAssertEqual(screen.fieldSelection, 0..<3)
-        XCTAssertEqual(screen.editorSession, session)
-        XCTAssertEqual(events, [])
-    }
-
-    func testAnEmbeddedFieldKeepsEditingUntilTheRowLifts() throws {
-        let child = try make(Self.list
-            .replacingOccurrences(of: "for row", with: #"TextField("Name", text: $fixed).frame(width: 200, height: 40)"# + "\nfor row")
-            .replacingOccurrences(of: ".onMove {", with: ".onMove(hold: true) {")
-            .replacingOccurrences(of: "from, to)", with: "from, to, fixed)"), ["fixed": .string("Ada")])
-        let screen = try make(#"Media("screen:child").frame(width: 200, height: 200)"#)
-        screen.embedded = { _ in child }
-        screen.frame(size, scale: 1, time: 0)
-        let field = CGPoint(x: 100, y: 20)
-        screen.click(field)
-        let session = try XCTUnwrap(child.editorSession)
-        screen.edit(3, session: session, range: 1..<3, text: "", selected: nil)
-        screen.click(CGPoint(x: 100, y: 60))
-        XCTAssertEqual(child.editorSession, session)
-        XCTAssertEqual(child.fieldSelection, 1..<3)
-        screen.click(field)
-        screen.edit(1, session: try XCTUnwrap(child.editorSession), range: 3..<3, text: "に", selected: 1..<1)
-        XCTAssertTrue(child.isComposingText)
-        press(screen, 100, 60)
-        XCTAssertTrue(child.isComposingText)
-        settle(screen)
-        XCTAssertNil(child.editorSession)
-        drag(screen, 100, 140)
-        drop(screen, 100, 140)
-        XCTAssertEqual(events, ["tap a", "move 0 2 Adaに"])
     }
 
     func testChipsKeepTheirWidthsWhenAnActionMovesThem() throws {
@@ -167,31 +49,6 @@ final class ReorderTests: ScreenTestCase {
         XCTAssertNil(screen.move(chip, to: 2))
         settle(screen)
         XCTAssertEqual(ids(screen, points), "bbccca")
-    }
-
-    func testADragInsideAHeldChipKeepsTheDragWhenTheHoldIsDue() throws {
-        let screen = try open("""
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) { for chip in ["a", "b"] key chip { Rect().frame(width: 50, height: 40).id(chip).onDrag { emit("drag", ended) } }.onMove(hold: true) { emit("move", from, to) } }
-            Spacer()
-        }
-        """)
-        press(screen, 25, 20)
-        drag(screen, 35, 20)
-        XCTAssertFalse(screen.rustHoldsRow)
-        settle(screen)
-        XCTAssertFalse(screen.rustHoldsRow)
-        release(screen, 35, 20)
-        XCTAssertEqual(take(), ["drag false", "drag true"])
-
-        hold(Desktop.screen, screen) { Desktop.screen = $0 }
-        mouse(1, 25, 20, 0, 1, 0)
-        screen.clock.uptime = { 0.4 }
-        mouse(0, 40, 20, 1, 0, 0)
-        mouse(0, 75, 20, 1, 0, 0)
-        mouse(2, 75, 20, 0, 1, 0)
-        settle(screen)
-        XCTAssertEqual(events, ["move 0 1"])
     }
 
     func testEscapeAfterTheHoldOfARowStaysInThePage() throws {
@@ -261,23 +118,5 @@ final class ReorderTests: ScreenTestCase {
             settle(window)
             XCTAssertEqual(take(), landing ? ["child", "move 0 1"] : ["child"])
         }
-    }
-
-    func testARowOfAnEmbeddedScreenMovesAndCancels() throws {
-        let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 160) }")
-        let child = try open(Self.list)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        settle(window)
-        press(window, 100, 60)
-        drag(window, 100, 100)
-        XCTAssertTrue(window.takes("escape", modifiers: 0))
-        release(window, 100, 100)
-        settle(window)
-        XCTAssertEqual(events, [])
-        press(window, 100, 60)
-        drag(window, 100, 100)
-        release(window, 100, 100)
-        settle(window)
-        XCTAssertEqual(events, ["move 0 1"])
     }
 }

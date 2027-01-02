@@ -51,17 +51,13 @@ struct LoomHostedDocument<Host: LoomHitWalkHost> {
         return LoomPosedLayer(size: own.size, toView: toView)
     }
 
-    func placedFrame(of element: Element) -> CGRect { lifted(element.frame, above: element) }
-
-    private func scrollPath(of element: Element) -> (change: LoomScrollPath.Change, corner: CGPoint)? {
-        guard let pageOffset, let path = LoomScrollPath(element), let change = path.change(at: pageOffset) else { return nil }
-        let frame = Self.layerFrame(of: element), corner = path.corner(of: frame.size)
-        return (change, CGPoint(x: frame.minX + corner.x, y: frame.minY + corner.y))
-    }
+    func placedFrame(of element: Element) -> CGRect { element.frameInRoot(from: element.frame, pose: pose) }
 
     private func pose(_ element: Element) -> CGAffineTransform? {
-        guard let path = scrollPath(of: element) else { return Host.pose(element) }
-        return path.change.carrying(Host.pose(element) ?? .identity, about: path.corner)
+        let transform = Host.pose(element)
+        guard let pageOffset, let path = LoomScrollPath(element), let change = path.change(at: pageOffset) else { return transform }
+        let frame = Self.layerFrame(of: element), corner = path.corner(of: frame.size)
+        return change.carrying(transform ?? .identity, about: CGPoint(x: frame.minX + corner.x, y: frame.minY + corner.y))
     }
 
     private static func layerFrame(of element: Element) -> CGRect { element.insetsLayer ? element.frame.inset(by: element.style.padding) : element.frame }
@@ -71,19 +67,7 @@ struct LoomHostedDocument<Host: LoomHitWalkHost> {
     }
 
     private func posed(_ frame: CGRect, of element: Element, in root: Element? = nil) -> CGRect {
-        lifted(pose(element).map(frame.applying) ?? frame, above: element, in: root)
-    }
-
-    private func lifted(_ frame: CGRect, above element: Element, in root: Element? = nil) -> CGRect {
-        var r = frame, p = element === root ? nil : element.parent
-        while let x = p {
-            p = x === root ? nil : x.parent
-            if x.kind.isTransparent { continue }
-            r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
-            if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
-            if let t = pose(x) { r = r.applying(t) }
-        }
-        return r
+        element.frameInRoot(from: pose(element).map(frame.applying) ?? frame, in: root, pose: pose)
     }
 
     func hit(_ point: CGPoint, where match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {

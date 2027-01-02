@@ -164,7 +164,7 @@ extension TextBox {
     }
 }
 
-struct LoomInkTextLine {
+public struct LoomInkTextLine {
     let line: CTLine
     let origin: CGPoint
 
@@ -182,21 +182,6 @@ struct LoomInkTextLine {
 
 enum LoomHostInk {
     static var defaultFlatness: CGFloat { NSBezierPath.defaultFlatness }
-
-    struct BezierShape {
-        private let path: NSBezierPath
-
-        static func oval(in frame: CGRect) -> BezierShape {
-            BezierShape(path: NSBezierPath(ovalIn: frame))
-        }
-
-        static func roundedRect(_ frame: CGRect, radius: CGFloat) -> BezierShape {
-            BezierShape(path: NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius))
-        }
-
-        func fill() { path.fill() }
-        func addClip() { path.addClip() }
-    }
 
     static func drawing(in context: CGContext, flipped: Bool?, _ body: () -> Void) -> Bool {
         if NSGraphicsContext.current?.cgContext === context {
@@ -298,7 +283,7 @@ public struct LoomContextCanvas: LoomPaintCanvas {
     public func fill(rect: CGRect) { context.fill(rect) }
     public func stroke(_ shape: Shape, width: CGFloat) { shape.stroke(in: context, width: width) }
     public func draw(text: LoomContextText, dirtyRect: CGRect) { text.draw(in: context, dirtyRect: dirtyRect) }
-    public func draw(ink: LoomContextInk, dirtyRect: CGRect) { ink.draw(in: context, dirtyRect: dirtyRect) }
+    public func draw(ink: LoomPictureDrawing.Page, dirtyRect: CGRect) { ink.draw(in: context, dirtyRect: dirtyRect) }
 }
 
 public typealias LoomContextNativeShape = NSBezierPath
@@ -311,7 +296,7 @@ public extension LoomContextColor {
     static func appKit(_ color: NSColor) -> Self { .native(color) }
 }
 
-private extension LoomContextShape {
+extension LoomContextShape {
     func addClip(in context: CGContext) {
         switch self {
         case let .rect(rect): context.clip(to: rect)

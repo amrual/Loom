@@ -57,6 +57,18 @@ fn a_view_that_enters_out_of_sight_leaves_a_spinner_to_the_window() {
 }
 
 #[test]
+fn an_effect_with_a_rate_tells_its_host_when_it_is_due() {
+    for (rate, wait, wake) in [("", 0., 1. / 60.), (", fps: 30", 0.025, 0.025), (", fps: 4", 0.1875, 0.1875)] {
+        let mut stage = Stage::open(&format!(r#"Rect().frame(width: 62, height: 62).distortionEffect("wave", animated: true{rate})"#));
+        let told = stage.draw(1., &[]).unwrap();
+        let waits = [crate::page_wait(stage.id, 1., true).unwrap(), crate::page_wait(stage.id, 1., false).unwrap(), told, stage.due().unwrap()];
+        for (found, wanted) in waits.into_iter().zip([wait, wait, wake, wake]) {
+            assert!((found - wanted).abs() < 1e-9, "{rate}: {waits:?}");
+        }
+    }
+}
+
+#[test]
 fn a_view_that_enters_in_sight_beside_a_spinner_gets_its_frames() {
     let mut stage = entering_below(40);
     for time in [0., 0.3, 0.7] {

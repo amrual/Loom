@@ -47,10 +47,6 @@ extension Images {
     }
 }
 
-struct PinchedView {
-    weak var view: LoomHostView?
-}
-
 private extension Face {
     func font(italic: Bool) -> LoomFont {
         let isMonospaced = family == Palette.monospaced, weight = LoomFontWeight(number: self.weight)
@@ -122,9 +118,7 @@ extension Screen: LoomWordSurface {
         }
     }
 
-    public func releasePointerLock() { PointerLock.end(on: self) }
-    public var holdsPointer: Bool { PointerLock.holds(self) }
-    public var showsInputCaptureHint: Bool { PointerLock.shownHint(on: self, at: clock.now) != nil }
+    public var showsInputCaptureHint: Bool { LoomPointerLockBridge.shownHint(id: 0, screenHint: inputCaptureHint, fallback: nil, start: captureHintStart, time: clock.now) != nil }
 
     public func hideInputCaptureHint() {
         guard captureHintStart != nil else { return }
@@ -135,31 +129,6 @@ extension Screen: LoomWordSurface {
     public func takesGameKey(_ name: String, down: Bool, isRepeat: Bool) -> Bool {
         requestHostFrame(152)
         return down ? operate(name) || playKey(name, modifiers: isRepeat ? 32 : 0) != nil : releaseKey(name)
-    }
-
-    private func swipeHandler(at p: CGPoint) -> Element? { hit(p, LoomViewSwipe.takes)?.element }
-
-    public func capturesGesture(_ kind: LoomEventKind, at p: CGPoint) -> Bool {
-        LoomPointerLockBridge.gestureCaptureAction(
-            kind: kind, containsPoint: true, hasScrollHandlers: runtime.scrollHandlers, hasScrollAtPoint: scrollHandler(at: p) != nil,
-            hasSwipeAtPoint: swipeHandler(at: p) != nil, hasPinchHandlers: runtime.pinchHandlers, hasMagnifyAtPoint: pinchTarget(.magnify, at: p) != nil,
-            hasRotateAtPoint: pinchTarget(.rotate, at: p) != nil
-        ) != 0
-    }
-
-    public func deliverGesture(_ event: LoomInputEvent, at p: CGPoint) {
-        guard event.eventKind == .scroll else {
-            if event.eventKind == .magnify { _ = magnify(event, at: p) }
-            if event.eventKind == .rotate { _ = rotate(event, at: p) }
-            return
-        }
-        guard event.eventPhase.isDisjoint(with: [.ended, .cancelled]) else { return endScrollRoute(event.eventPhase) }
-        let precise = event.hasPreciseScrollingDeltas, unit = precise ? 1 : Self.wheelLineHeight
-        let dx = Double(event.scrollingDeltaX) * unit, dy = Double(event.scrollingDeltaY) * unit
-        endGlide()
-        if turnRustPage(p, dx: dx, dy: dy, precise: precise, routed: true, heard: true) == true {
-            for child in sequence(first: self, next: \.parent) { child.parent?.glideOwner = GlideOwner(kind: .screen, screen: child) }
-        }
     }
 
     public func showInputCaptureHint() {
@@ -199,7 +168,7 @@ extension Screen: LoomWordSurface {
         return paintingWindow.map { [$0] } ?? (view.window == nil ? RenderWindows.all : [])
     }
 
-    public var measuresMedia: LoomNativeControlMeasure? {
+    public var measuresMedia: ((Element, CGFloat) -> CGSize?)? {
         get { hostMeasure }
         set { (hostMeasure, type.measureChild) = (newValue, newValue.map { measure in { measure($0, $1.width) } }) }
     }
@@ -276,16 +245,38 @@ extension Screen: LoomWordSurface {
 
     public func completed(_ libraries: LoomLibraries) -> LoomLibraries { installed(in: clock.install(in: libraries, for: document)) }
 
+    public static var passedToPage = false
+
+    public func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        if event.eventKind == .primaryDown, LoomPlatformView.input.currentEvent !== event, let host = hostingView, let hit = host.window?.root.hitTest(event.locationInWindow) {
+            let chain = sequence(first: hit, next: \.superview)
+            if chain.contains(where: { $0 === host }), let page = chain.prefix(while: { $0 !== host }).lazy.compactMap({ ($0 as? LoomView)?.runtime.handle?.id }).first {
+                LoomPointerLockBridge.passPress(page)
+            }
+        }
+        switch event.eventKind {
+        case .moved, .entered, .exited, .primaryDown, .primaryDragged, .primaryUp: Screen.passedToPage = true
+        case .scroll:
+            Screen.passedToPage = true
+            return scrollsContent(at: point, wheel: true)
+        default: return false
+        }
+        return true
+    }
+
     public var holdsSwipedRow: Bool { painter.swipes.open != nil }
     public var isReordering: Bool { rustHoldsRow }
+    public var holdsPointer: Bool { pointerLock(release: false) }
+    public func releasePointerLock() { if pointerLock(release: true) { redraw(61) } }
+
+    private func pointerLock(release: Bool) -> Bool {
+        guard let page = runtime.handle?.id else { return false }
+        var answer = LoomPointerLockBridge.call([.string("holds"), .int(Int(truncatingIfNeeded: page)), .bool(release)])
+        return answer?.byte() == 1
+    }
     public var allowsSwipe: ((CGFloat) -> Bool)? {
         get { painter.swipes.allows }
         set { painter.swipes.allows = newValue }
-    }
-
-    public var swipeRules: LoomSwipeWheelRules {
-        get { LoomSwipeWheelRules(needsHorizontalStart: painter.swipes.needsHorizontalStart, isInverted: painter.swipes.isInverted, claimed: claimedSwipe) }
-        set { (painter.swipes.needsHorizontalStart, painter.swipes.isInverted, claimedSwipe) = (newValue.needsHorizontalStart, newValue.isInverted, newValue.claimed) }
     }
 
     public func closeSwipedRow() {
@@ -305,15 +296,6 @@ extension Screen: LoomWordSurface {
         set { painter.swipes.makeIcon = newValue }
     }
 
-    public var observesLiveScroll: Bool { hostingView?.observesLiveScroll == true }
-    public func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started, gesture: liveScrollIsGesture) }
-    public func isScrollTouched(_ element: Element) -> Bool { Self.touchedScroll === element }
-    public func isGliding(_ element: Element) -> Bool { glideOffset(of: element) != nil }
-    public func glideOffset(of element: Element) -> CGFloat? {
-        guard glideOwner?.last != nil, let target = glideTarget, target.element === element else { return nil }
-        return target.offset
-    }
-
     public func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? {
         guard drawsRustPage, let hostedPage, let offsets = hostedPage.scrollOffsets(of: element) else { return nil }
         // After waking the host may have already placed a jump for the next frame.
@@ -331,13 +313,6 @@ extension Screen: LoomWordSurface {
         hostedPage?.shownOpacity(of: element) ?? Look.opacity(element)
     }
     public func textLink(at point: CGPoint) -> (element: Element, target: String)? { link(at: point).map { ($0.0, $0.1) } }
-
-    public func stopGlide(of element: Element) {
-        guard glideTarget?.element === element else { return }
-        endGlide()
-        cancelRustScroll()
-        endLiveScroll()
-    }
 
     public func shownShaderFrames(of element: Element) -> Int {
         drawsRustPage ? hostedPage?.shownShaderFrames(of: element) ?? 0 : 0
@@ -455,12 +430,6 @@ extension Screen: LoomWordSurface {
         return Typesetter(palette: type.palette, images: images)
     }
 
-    public func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText? {
-        guard let type = measurer as? Typesetter, !element.frame.isEmpty, type.hosted(element) == nil else { return nil }
-        let placed = type.placed(element)
-        return LoomShownText(string: placed.string, glyphs: placed.glyphs(revealed: revealed).map { .init(range: $0.range, rect: $0.rect, line: $0.line) })
-    }
-
     public func revealsText(of element: Element) -> Bool { type.spoilers.reveals(element) }
 
     public func highlight(_ highlights: [LoomTextHighlight]) {
@@ -477,80 +446,6 @@ extension Screen: LoomWordSurface {
         return made
     }
 
-    public func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        let unit = event.hasPreciseScrollingDeltas ? 1 : Self.wheelLineHeight
-        return scroll(point, dx: Double(event.scrollingDeltaX) * unit, dy: Double(event.scrollingDeltaY) * unit, precise: event.hasPreciseScrollingDeltas)
-    }
-
-    public func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        magnify(point, by: Double(event.magnification), phase(reachedBy: event))
-    }
-
-    public func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        rotate(point, by: Double(event.rotation), phase(reachedBy: event))
-    }
-
-    private func phase(reachedBy event: LoomInputEvent) -> Pinch {
-        if let hostingView { (event as? LoomTrackedEvent)?.reached(hostingView) }
-        return switch event.eventPhase {
-        case .began: .began
-        case .ended: .ended
-        case .cancelled: .cancelled
-        default: .changed
-        }
-    }
-
-    private func pinchHost(_ kind: LoomEventKind, at p: CGPoint, by amount: Double, _ phase: Pinch) {
-        guard let view = hostingView else {
-            if kind == .rotate { rotate(p, by: amount, phase) } else { magnify(p, by: amount, phase) }
-            return
-        }
-        let location = view.convert(p, to: nil)
-        if phase == .began {
-            let hit = view.window?.root.hitTest(location)
-            let first = hit.flatMap { $0.isDescendant(of: view) ? $0 : nil } ?? view
-            pinchPaths[kind] = [PinchedView(view: first)]
-        }
-        let path = pinchPaths[kind]?.compactMap(\.view) ?? []
-        if phase.isLast { pinchPaths[kind] = nil }
-        guard let first = path.first else { return }
-        let event = DesktopStage.pinch(kind, in: view.window, at: location, by: amount, phase) { [weak self] in
-            if phase == .began { self?.pinchPaths[kind]?.append(PinchedView(view: $0)) }
-        }
-        let connected = first.responderChain
-        let send = { (view: LoomHostView) in kind == .rotate ? view.rotate(with: event) : view.magnify(with: event) }
-        send(first)
-        if let left = path.first(where: { view in !connected.contains { $0 === view } }) { send(left) }
-    }
-
-    public func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        let modifiers = Self.mask(event.eventModifiers), clicks = max(1, event.clickCount)
-        switch event.eventKind {
-        case .moved, .entered: move(point, held: false, modifiers: modifiers)
-        case .exited: exit(at: point)
-        case .primaryDown: down(point, button: 0, clicks: clicks, modifiers: modifiers)
-        case .primaryDragged: move(point, held: true, modifiers: modifiers)
-        case .primaryUp: up(point, button: 0, clicks: clicks, modifiers: modifiers)
-        case .scroll: return scroll(event, at: point)
-        case .keyDown: return press(event.keyCode, modifiers: modifiers | (event.isARepeat ? 32 : 0))
-        default: return false
-        }
-        return true
-    }
-
-    private func press(_ code: UInt16, modifiers: UInt32) -> Bool {
-        guard let name = Self.keys.first(where: { LoomKeyNames.code(of: $0) == code }) else { return false }
-        if takesShortcut(name, modifiers: modifiers) || takes(name, modifiers: modifiers) { return true }
-        guard Self.editKeys.contains(name), editing || focused != nil else { return false }
-        key(name, modifiers: modifiers)
-        return true
-    }
-
-    private func wheelStage(_ point: CGPoint, _ wheel: HostWheel, _ run: (LoomView, DesktopStage, UInt32) -> Bool) -> Bool {
-        guard let view = hostingView, let stage = DesktopStage.holding(view) else { return false }
-        return run(view, stage, scrollModifiers)
-    }
-
     public func report(to view: LoomRuntimeDelegate) {
         host = view
         textHost = view as? LoomView
@@ -563,7 +458,6 @@ extension Screen: LoomWordSurface {
         }
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         hostActivation = { [weak self] in self?.hostingView?.elementActivated($0) }
-        hostPinch = { [weak self] in self?.pinchHost($0, at: $1, by: $2, $3) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
         isWithheld = { [weak self] in self?.hostingView?.isWithheldFromAccessibility(readsSensitive: $0) == true }
@@ -578,15 +472,6 @@ extension Screen: LoomWordSurface {
             return hosts.isEmpty ? nil : { point in hosts.allSatisfy { $0.accessibilityHitTest(window.convertPoint(toScreen: point)) != nil } }
         }
         userScrolled = { [weak self] in self?.hostingView?.userScrolled() }
-        glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
-        hostWheel = { [weak self] point, wheel in self?.wheelStage(point, wheel) { view, stage, mods in view.onUnconsumedScrollWheel != nil && stage.offers(wheel, to: view, at: point, modifiers: mods) } == true }
-        claimedWheel = { [weak self] point, wheel in
-            guard let self, let claimed = self.claimedSwipe else { return }
-            _ = self.wheelStage(point, wheel) { view, stage, mods in claimed(stage.event(wheel, in: view, at: point, modifiers: mods)); return true }
-        }
-        hostTakesWheel = { [weak self] point, wheel in self?.wheelStage(point, wheel) { $0.hostTakesWheel($1.asked(wheel, of: $0, at: point, modifiers: $2)) } == true }
-        refusesWheel = { [weak self] point, wheel in self?.wheelStage(point, wheel) { $0.refusesWheel($1.asked(wheel, of: $0, at: point, modifiers: $2)) } == true }
-        declinesWheel = { [weak self] point, wheel in self?.wheelStage(point, wheel) { !$0.holdsWheel($1.event(wheel, in: $0, at: point, modifiers: $2)) } == true }
         holdingScreen = { [weak self] in
             guard let self, let view = self.hostingView else { return nil }
             return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
@@ -1116,7 +1001,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var scrolling = false
     private var gesture: LoomEventPhase = []
     private var step: Input?
-    private var isStepTaken = false
+    private var isStepTaken = false, startsSideways = false
     private var offered: [Offered] = []
     private var isActive = false, wasOccluded = false
     private var cancelRest: () -> Void = {}
@@ -1141,7 +1026,6 @@ public final class DesktopStage: LoomWindowSystem {
         screen.session.engine.presentsPlacement = true
         screen.embedded = { [weak self] in self?.hosted[$0] }
         screen.keyScreen = { [weak self] in self?.keyScreen }
-        screen.dropInput = { [weak self] point, text in self?.dropExternalText(text, at: point) ?? false }
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
         window.system = self
         Self.stages.insert(self)
@@ -1178,7 +1062,6 @@ public final class DesktopStage: LoomWindowSystem {
         if let presenter { LoomPresentedWindow.presenter = presenter }
         LoomDustLayer.drawsSpecks = { layer, time, draw in for patch in layer.patches { patch.specks(at: time, draw) } }
         LoomFlights.host = { FlightDeck(holding($0)?.screen, in: $0) }
-        LoomView.releasePointerLocks = { PointerLock.end() }
         LoomRedrawMarks.show = { loom_show_damage($0) }
         LoomModalMorph.beep = { Screen.beep() }
         LoomModalMorph.arrowCursor = { RenderWindows.current.show(cursor: UInt32(LOOM_CURSOR_ARROW)) }
@@ -1215,12 +1098,6 @@ public final class DesktopStage: LoomWindowSystem {
     fileprivate static func holding(_ view: LoomView) -> DesktopStage? { holding(view.window) }
     private static func holding(_ window: LoomHostWindow?) -> DesktopStage? { embedded.live.first { $0.window === window } ?? RenderWindows.all.lazy.compactMap { $0.stage }.first { $0.window === window } ?? RenderWindows.current.stage }
 
-    func embed() -> Screen {
-        Self.embedded.insert(self)
-        screen.arranged = { [weak self] in self?.arrange(in: $0, scale: $1, time: $2) }
-        return screen
-    }
-
     public var isTyping: Bool { editing != nil }
     public var isWriting: Bool { editing?.input.string.isEmpty == false || screen.isWriting }
     public var takesTyping: Bool { isTyping && RenderWindows.current.screen?.showsMenu != true }
@@ -1243,8 +1120,11 @@ public final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.handling(event) { opens(event, point) }
     }
 
-    public func yieldTyping(to screen: Screen, selected: String?) {
-        if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(order.last { $0.selectedText == text }) }
+    public func focusesPressed(_ p: CGPoint) -> Bool {
+        guard !screen.showsMenu, let view = window.root.hitTest(p)?.responderChain.lazy.compactMap({ $0 as? LoomView }).first, let held = view.surface as? Screen, held !== screen, view.deepestElement(at: view.convert(p, from: nil), where: Field.takes) == nil else { return false }
+        if held.preparePress(at: view.convert(p, from: nil), button: 0) { return true }
+        view.takePointerFocus()
+        return false
     }
 
     private typealias Editor = (view: LoomView, input: LoomDocumentTextInput)
@@ -1294,11 +1174,13 @@ public final class DesktopStage: LoomWindowSystem {
 
     private func publish(_ input: LoomDocumentTextInput, of view: LoomView) {
         let caret = view.convert(input.rect(for: input.selection)?.rect ?? .zero, to: nil), selection = input.selection, marked = input.markedRange
-        let isComposing = marked.location != NSNotFound
-        RenderWindows.current.publish(RenderedField(session: session, text: input.string, anchor: UInt32(selection.location), caret: UInt32(NSMaxRange(selection)),
+        typedSecretly = view.isInSecureTextField || (input as? LoomTextEditor)?.isSecret == true
+        let isComposing = !typedSecretly && marked.location != NSNotFound
+        RenderWindows.current.publish(RenderedField(session: session, text: typedSecretly ? "" : input.string, isSecret: typedSecretly,
+                                                    anchor: typedSecretly ? 0 : UInt32(selection.location), caret: typedSecretly ? 0 : UInt32(NSMaxRange(selection)),
                                                     marked: isComposing ? UInt32(marked.location)..<UInt32(NSMaxRange(marked)) : nil, frame: caret, opensKeyboard: view.opensKeyboard))
         view.opensKeyboard? = false
-        onFieldSync?(input)
+        if !typedSecretly { onFieldSync?(input) }
     }
 
     public func index(_ asked: UInt32, _ point: CGPoint) -> Int? {
@@ -2154,6 +2036,13 @@ public final class DesktopStage: LoomWindowSystem {
         return taken == true
     }
 
+    public func passesKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard screen.keyboardChild != nil || name == "c" && screen.copyingScreen != nil else { return false }
+        if !screen.editing, screen.takes(name, modifiers: modifiers) { return true }
+        screen.key(name, modifiers: modifiers)
+        return true
+    }
+
     public var keyOwner: AnyObject? { LoomMenuPresenter.front ?? screen.openMenu?.panel ?? window.router.front?.owner }
 
     public var takesBackAsEscape: Bool { screen.showsMenu || LoomMenuPresenter.isShown || window.router.hasKey(53, atLeast: .modal) }
@@ -2216,7 +2105,9 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func offersWheel(_ p: CGPoint, dx: Double, dy: Double, modifiers: UInt32 = 0) -> Bool {
-        RenderWindows.current.screen === screen && !screen.showsMenu && window.announce(notch(p, dx: dx, dy: dy, modifiers: modifiers))
+        guard RenderWindows.current.screen === screen, !screen.showsMenu else { return false }
+        let event = notch(p, dx: dx, dy: dy, modifiers: modifiers)
+        return window.announce(event) || window.root.hitTest(p)?.responderChain.contains { ($0 as? LoomView).map { turnsAwayReveal($0, event) } == true } == true
     }
 
     public func turnsPicture(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
@@ -2255,7 +2146,6 @@ public final class DesktopStage: LoomWindowSystem {
         pointerBesideMenu = nil
         if kind == 1, let focused = window.focusTarget as? PaintedPane, focused !== hit { window.makeFirstResponder(nil) }
         if kind == 1, Self.announcePress(button, at: p, in: window) { return true }
-        if hoveredPane !== hit { screen.exit() }
         hoveredPane = hit
         if kind == 1 {
             pressedPane = hit
@@ -2433,7 +2323,6 @@ public final class DesktopStage: LoomWindowSystem {
         let isBesideMenu = LoomMenuPresenter.isShown, isOverPane = isBesideMenu && window.root.hitTest(p) is PlacedPane, event = input(kind, p, button: button, clicks: clicks, modifiers: modifiers), isTaken = window.send(event)
         if !isTaken, kind == 1 || kind == 2 { LoomPortableInput.shared.passedPress = event }
         if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && !isOverPane && kind < 3 ? p : nil }
-        if isOverPane { screen.exit() }
         return isOverPane || isTaken && kind < 3 && !showsMenu
     }
 
@@ -2458,7 +2347,9 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
-    private func dropExternalText(_ text: String?, at p: CGPoint?) -> Bool {
+    public func dropExternalText(_ phase: UInt8, _ told: String, at point: CGPoint) -> Bool {
+        let contents = LoomDropContents(kinds: DropKinds.text), text = phase == 1 ? told : nil
+        let p = phase < 2 && !screen.shieldsDrops(at: point, contents: contents) && screen.dropChild(at: point, contents: contents, raisedOnly: true) == nil ? point : nil
         guard let p, let (view, input) = editor(window.textInput(at: p)), let editor = input as? LoomTypesetEditor, editor.isEditable else {
             endDropEditor()
             return false
@@ -2530,43 +2421,48 @@ public final class DesktopStage: LoomWindowSystem {
         let began = !scrolling
         scrolling = true
         cancelRest()
-        if Screen.endsScrollAtRest, !screen.scrollingByTouch { cancelRest = screen.clock.schedule(screen.scrollRouter.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
+        if Screen.endsScrollAtRest, !screen.scrollingByTouch { cancelRest = screen.clock.schedule(Screen.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
         gesture = began ? .began : .changed
-        if began { offered = [] }
+        if began { (offered, startsSideways) = ([], dy == 0 && dx != 0) }
         let step = wheel(gesture, p, dx: dx, dy: dy)
         step.eventModifiers = Screen.flags(modifiers)
         self.step = step
-        if !began, !window.router.isSwiping, screen.followsWheel(at: p) { return window.announce(step) }
-        step.onReach = { [weak self] in self?.note($0) }
-        isStepTaken = window.send(step)
+        if let view = window.root.hitTest(p)?.responderChain.lazy.compactMap({ $0 as? LoomView }).first(where: { $0.onClaimedRevealScroll != nil }), tracksReveal(view) {
+            view.onClaimedRevealScroll?(step)
+            isStepTaken = false
+            return false
+        }
+        var reached: [LoomView] = []
+        step.onReach = { [weak self] in
+            self?.note($0)
+            if let view = $0 as? LoomView { reached.append(view) }
+        }
+        isStepTaken = window.send(step) || reached.contains { turnsAwayReveal($0, step) }
         return isStepTaken
     }
 
-    fileprivate func offers(_ wheel: HostWheel, to view: LoomView, at p: CGPoint, modifiers: UInt32) -> Bool {
-        let event = event(wheel, in: view, at: p, modifiers: modifiers)
-        guard wheel.momentum.isEmpty || view.shouldScroll?(event) != false, !view.holdsWheel(event) else { return false }
-        if wheel.touches, let index = offered.firstIndex(where: { $0.view === view }) { offered[index].hearsFallback = true }
-        return view.passesWheel(event)
+    private func tracksReveal(_ view: LoomView) -> Bool {
+        let page = (view.surface as? Screen)?.hostedPage
+        _ = page?.readMotion()
+        page?.followSwipes()
+        return view.isTrackingReveal
+    }
+
+    private func turnsAwayReveal(_ view: LoomView, _ event: LoomInputEvent) -> Bool {
+        let startsLate = view.requiresHorizontalRevealStart && event === step && !startsSideways
+        guard startsLate || view.allowsRevealDirection != nil, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY), !tracksReveal(view),
+              startsLate || view.allowsRevealDirection?(event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX) == false else { return false }
+        let passed = Screen.passedToPage
+        view.nextResponder?.scrollWheel(with: event)
+        Screen.passedToPage = passed
+        return true
     }
 
     private func note(_ view: LoomHostView) {
         if let view = view as? LoomView, !offered.contains(where: { $0.view === view }) { offered.append(Offered(view: view)) }
     }
 
-    fileprivate func asked(_ wheel: HostWheel, of view: LoomView, at p: CGPoint, modifiers: UInt32) -> LoomInputEvent {
-        if wheel.touches { note(view) }
-        return (wheel.touches ? step : nil) ?? event(wheel, in: view, at: p, modifiers: modifiers)
-    }
-
-    fileprivate func event(_ wheel: HostWheel, in view: LoomView, at p: CGPoint, modifiers: UInt32) -> LoomInputEvent {
-        let unit = wheel.precise ? 1 : Screen.wheelLineHeight
-        let event = self.wheel(wheel.touches ? gesture : [], view.convert(p, to: nil), dx: wheel.dx / unit, dy: wheel.dy / unit)
-        (event.eventMomentum, event.eventModifiers, event.hasPreciseScrollingDeltas) = (wheel.momentum, Screen.flags(modifiers), wheel.precise)
-        return event
-    }
-
     public func endScroll(_ phase: LoomEventPhase, sample: LoomScrollState = .init()) -> Bool {
-        Screen.touchedScroll = nil
         guard scrolling else { return false }
         (scrolling, gesture) = (false, [])
         cancelRest()
@@ -2627,14 +2523,12 @@ extension Screen {
         return sessions
     }
 
-    public func releaseFieldKey(_ name: String) { top.markedKeys[name] = nil }
-
     func releaseKeyboard() {
         unfocus()
         for child in nestedScreens { child.releaseKeyboard() }
     }
 
-    func takeKeyboard(back: Bool) -> Bool {
+    public func takeKeyboard(back: Bool) -> Bool {
         guard let stop = tabStop(back: back) else { return false }
         focusControl(stop)
         return true

@@ -42,9 +42,8 @@ final class ScrollState {
     var insetTop: CGFloat = 0, insetBottom: CGFloat = 0
     var contentSize: CGSize = CGSize.zero
     var pageInstance: UInt64?
-    var hostedPage: UInt64?
     var rowMoves: [RowMoves]?
-    var pageHeader: (index: Int, dy: CGFloat)?
+    var pageHeader: (index: Int, dy: CGFloat, mixed: Bool)?
     weak var headerPage: LoomRustSession?
     weak var headerScroll: Element?
     var headerOffset: CGFloat = 0
@@ -120,16 +119,15 @@ public final class Element {
         return s
     }
     public var contentSize: CGSize { get { scroll?.contentSize ?? CGSize.zero } set { scrollState.contentSize = newValue } }
-    var hostedScrollPage: UInt64? { get { scroll?.hostedPage } set { scrollState.hostedPage = newValue } }
     package internal(set) var scrollInstance: UInt64? { get { scroll?.pageInstance } set { scrollState.pageInstance = newValue } }
-    package var headerPin: (index: Int, dy: CGFloat)? {
+    var headerPin: (index: Int, dy: CGFloat, mixed: Bool)? {
         get {
             if let state = scroll, let page = state.headerPage, let id = state.pageInstance,
                let offset = state.headerScroll?.scrollOffset.y, state.headerOffset != offset,
                var reply = page.handle?.observe([.string("headerAt"), .int(Int(truncatingIfNeeded: id)), .double(offset)]),
-               let index = reply.count(), let dy = reply.double(), reply.isAtEnd {
+               let index = reply.count(), let dy = reply.double(), let mixed = dy > 0 ? reply.byte() : 0, reply.isAtEnd {
                 state.headerOffset = offset
-                state.pageHeader = index < rowCount ? (index, CGFloat(dy)) : nil
+                state.pageHeader = index < rowCount ? (index, CGFloat(dy), mixed != 0) : nil
             }
             return scroll?.pageHeader
         }
@@ -162,7 +160,6 @@ public final class Element {
         get { scroll?.offsetsValid ?? false }
         set { scrollState.offsetsValid = newValue }
     }
-    var stickyNodes: [Int32] { get { scroll?.stickyNodes ?? [] } set { scrollState.stickyNodes = newValue } }
     public internal(set) var sectionRows: [Int]? { get { scroll?.readFacts(); return scroll?.sectionRows } set { if newValue != nil || scroll != nil { scrollState.sectionRows = newValue } } }
     var gridColumns: Int {
         get { scroll?.gridColumns ?? 0 }
@@ -196,10 +193,20 @@ public final class Element {
     }
 
     public let node: Int32
-    public let kind: NodeKind
+    private var storage: LoomMediaSlot
+    public var slot: LoomMediaSlot {
+        _read {
+            if kind == .media, parent != nil { _ = link }
+            yield storage
+        }
+    }
+    public var kind: NodeKind { storage.kind }
     public var hitFlags: UInt8 = 0
     private var cachedLayoutParentKind: NodeKind??
-    var storedStyle = Style()
+    var storedStyle: Style {
+        _read { yield storage.properties }
+        _modify { yield &storage.properties }
+    }
     @inlinable public var style: ElementStyle { ElementStyle(self) }
     @inline(__always) package func withStyle<R>(_ body: (borrowing Style) -> R) -> R { body(storedStyle) }
 
@@ -232,7 +239,10 @@ public final class Element {
     private var storedParent: UnownedElement?
     public package(set) var children: [Element] {
         get { childStorage }
-        set { childStorage = newValue }
+        _modify {
+            dropLayoutChildren()
+            yield &childStorage
+        }
     }
     public internal(set) var parent: Element? { get { storedParent?.element } set { storedParent = newValue.map(UnownedElement.init); cachedLayoutParentKind = nil } }
     var storedKey: Value = .null
@@ -265,7 +275,10 @@ public final class Element {
     public var mirroredInParent: Bool { storedDirection & Element.directionMirrored != 0 }
     public internal(set) var styleStamp: UInt32 = 0
 
-    public internal(set) var frame = CGRect.zero
+    public internal(set) var frame: CGRect {
+        get { storage.frame }
+        set { storage.frame = newValue }
+    }
     public internal(set) var awaitsMeasure: Bool { get { !bit(Element.measuredBit) } set { setBit(Element.measuredBit, !newValue) } }
     public var awaitsLayout: Bool { awaitsMeasure || needsLayout || subtreeNeedsLayout }
     public var renderObject: AnyObject?
@@ -273,9 +286,9 @@ public final class Element {
     var subtreeInvalidated = false
     public var rendered: Bool { get { bit(Element.renderedBit) } set { setBit(Element.renderedBit, newValue) } }
 
-    init(node: Int32, kind: NodeKind, locals: [Value] = []) {
+    package init(node: Int32, kind: NodeKind, locals: [Value] = []) {
         self.node = node
-        self.kind = kind
+        self.storage = LoomMediaSlot(kind: kind)
         self.traits = kind.traits
         self.locals = locals
     }
@@ -286,8 +299,8 @@ public final class Element {
 
     func releaseStorage(into spare: inout [Int32: [Element]]) {
         dropLayoutChildren()
-        storedLink?.target = nil
-        storedLink = nil
+        storage.storedLink?.target = nil
+        storage.storedLink = nil
         scroll = nil
         cachedLayoutParentKind = nil
         storedParent = nil
@@ -309,7 +322,7 @@ public final class Element {
     }
 
     deinit {
-        storedLink?.target = nil
+        storage.storedLink?.target = nil
         var i = 0
         while i < children.count {
             children[i].parent = nil
@@ -317,11 +330,10 @@ public final class Element {
         }
     }
 
-    fileprivate var storedLink: ElementLink?
     public var link: ElementLink {
-        if let link = storedLink { return link }
+        if let link = storage.storedLink { return link }
         let link = ElementLink(self)
-        storedLink = link
+        storage.storedLink = link
         return link
     }
 
@@ -530,4 +542,73 @@ public struct UpdateResult {
     public var animationCurve: LoomCurve?
     package var lazyRowMoves: [LoomLazyRowMove] = []
     package var changesChildren = false
+}
+
+public struct LoomMediaSlot {
+    public let kind: NodeKind
+    public internal(set) var frame: CGRect
+    var properties: Style
+    fileprivate var storedLink: ElementLink?
+
+    package init(kind: NodeKind, frame: CGRect = .zero, properties: Style = Style()) {
+        self.kind = kind
+        self.frame = frame
+        self.properties = properties
+    }
+
+    public var image: String { properties.image }
+    public var id: String { properties.id }
+    public var value: Double { properties.value }
+    public var tint: ColorRef? { properties.tint }
+    public var foreground: ColorRef? { properties.foreground }
+    public var opacity: CGFloat { properties.opacity }
+    public var corners: Value { properties.corners }
+    public var cornerRadius: CGFloat { properties.cornerRadius }
+    public var accessibilityLabel: String { properties.accessibilityLabel }
+    public var embedState: Value { properties.embedState }
+    public var playback: Value { properties.playback }
+    public var background: ColorRef? { properties.background }
+    public var isSelectable: Bool { properties.selectable }
+    public var animatesOpacity: Bool { (properties.keyframes?.values["opacity"]?.count ?? 0) > 1 }
+    public var text: String { secretField.isEmpty ? properties.text : "" }
+    public var prefix: String { properties.prefix }
+    public var suffix: String { properties.suffix }
+    public var placeholder: String { properties.placeholder }
+    public var placeholderLines: Int { properties.placeholderLines }
+    public var lineLimit: Int { properties.lineLimit }
+    public var limit: Int { properties.limit }
+    public var allow: String { properties.allow }
+    public var secure: Bool { properties.secure }
+    public var secretField: String { properties.secretField }
+    public var disabled: Bool { properties.disabled }
+    public var hidden: Bool { properties.hidden }
+    public var rich: Value { properties.rich }
+    public var font: FontSpec { properties.font }
+    public var fontSet: Bool { properties.fontSet }
+    public var textAlign: Align { properties.textAlign }
+    public var caretColor: ColorRef? { properties.caretColor }
+    public var minHeight: CGFloat? { properties.minHeight }
+    public var maxHeight: CGFloat? { properties.maxHeight }
+    package var surface: LoomSlotSurfacePlan { LoomSlotSurfacePlan(corners: corners, cornerRadius: cornerRadius, mask: properties.mask) }
+    package var scaleX: CGFloat { properties.scaleX }
+    package var scaleY: CGFloat { properties.scaleY }
+    package var animation: Double { properties.animation }
+    package var animationCurve: LoomCurve? { properties.animationCurve }
+    public var scrollViewport: (y: CGFloat, height: CGFloat)? {
+        var y = frame.minY, node = storedLink?.element?.layoutParent
+        while let current = node {
+            if current.kind.isScroll { return (y - current.scrollOffset.y, current.frame.height) }
+            y += current.frame.minY
+            node = current.layoutParent
+        }
+        return nil
+    }
+    public func ancestorValue<Result>(_ resolve: (String) -> Result?) -> Result? {
+        var next = storedLink?.element?.parent
+        while let current = next {
+            if let result = resolve(current.style.id) { return result }
+            next = current.parent
+        }
+        return nil
+    }
 }

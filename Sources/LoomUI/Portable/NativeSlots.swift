@@ -3,7 +3,7 @@ import LoomApp; import LoomCore
 
 public protocol LoomNativeControl: LoomControlPlacement, LoomSlotViewProvider {
     var mountHost: LoomHost { get }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool)
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool)
 }
 
 public protocol LoomNativeTextInput: LoomNativeControl, LoomSlotResponderProvider {
@@ -51,19 +51,19 @@ public extension LoomNativeMotionControl {
 public protocol LoomNativeSlot: LoomNativeMotionControl {}
 
 public extension LoomNativeSlot {
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
         applySlot(element)
     }
 
-    func applySlot(_ element: Element) { applySlot(element.style) }
-    func applySlot(_ style: ElementStyle) { LoomSlotSurface.apply(style, to: mountHost) }
+    func applySlot(_ element: LoomMediaSlot) { LoomSlotSurface.apply(element.surface, to: mountHost) }
+    func applySlot(_ style: ElementStyle) { LoomSlotSurface.apply(LoomSlotSurfacePlan(style), to: mountHost) }
 
     func move(to frame: CGRect, curve: LoomCurve?) { mountHost.moveSlotFrame(to: frame, curve: curve) }
 }
 
 public final class LoomViewSlot: LoomNativeSlot {
     public var hitPolicy: LoomNativeHitPolicy = .view
-    public var onUpdate: ((Element) -> Void)?
+    public var onUpdate: ((LoomMediaSlot) -> Void)?
     public let nativeHost: LoomHost
     public let owner: AnyObject?
     public var mountHost: LoomHost { nativeHost }
@@ -73,7 +73,7 @@ public final class LoomViewSlot: LoomNativeSlot {
         nativeHost = view
     }
 
-    public func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+    public func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
         applySlot(element)
         onUpdate?(element)
     }
@@ -87,7 +87,7 @@ public extension LoomHostFramedControl {
     func slotChanged(_ frame: CGRect) {}
 }
 
-public typealias LoomNativeControlFactory = (_ element: Element, _ changed: @escaping (Value) -> Void) -> LoomNativeControl?
+public typealias LoomNativeControlFactory = (_ element: LoomMediaSlot, _ changed: @escaping (Value) -> Void) -> LoomNativeControl?
 
 public struct LoomNativePreview {
     public var frame: CGRect
@@ -99,20 +99,20 @@ public struct LoomNativePreview {
     }
 }
 
-public typealias LoomNativeControlPreview = (_ element: Element, _ size: CGSize, _ scale: CGFloat) -> LoomNativePreview?
+public typealias LoomNativeControlPreview = (_ element: LoomMediaSlot, _ size: CGSize, _ scale: CGFloat) -> LoomNativePreview?
 
 open class LoomHostedControl: LoomHostProvider {
     public var nativeHost: LoomHost
     public let followsAncestorOpacity: Bool, followsAncestorMotion: Bool, followsAncestorTransforms: Bool
     private let keepsSize: Bool
-    private let apply: ((Element) -> Void)?
+    private let apply: ((LoomMediaSlot) -> Void)?
 
-    public init(_ view: LoomHost, opacity: Bool = false, motion: Bool = false, transforms: Bool = false, keepsSize: Bool = false, apply: ((Element) -> Void)? = nil) {
+    public init(_ view: LoomHost, opacity: Bool = false, motion: Bool = false, transforms: Bool = false, keepsSize: Bool = false, apply: ((LoomMediaSlot) -> Void)? = nil) {
         (nativeHost, followsAncestorOpacity, followsAncestorMotion, followsAncestorTransforms) = (view, opacity, motion, transforms)
         (self.keepsSize, self.apply) = (keepsSize, apply)
     }
 
     open var hitPolicy: LoomNativeHitPolicy { .view }
     open func frame(for rect: CGRect) -> CGRect { keepsSize ? CGRect(origin: rect.origin, size: nativeHost.frame.size) : rect }
-    open func update(_ element: Element, theme: LoomTheme, animated: Bool) { apply?(element) }
+    open func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { apply?(element) }
 }

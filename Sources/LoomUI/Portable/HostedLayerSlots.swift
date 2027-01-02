@@ -4,7 +4,7 @@ import LoomCore
 public protocol LoomHostedLayer: LoomHostedLayerPlatform {
     var mountLayer: LoomHostLayer { get }
     func mount(in host: LoomHost?)
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme)
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme)
     var playsMedia: Bool { get }
     var playbackVisibleAncestorID: String? { get }
     var playsInBackgroundWindow: Bool { get }
@@ -41,8 +41,8 @@ public extension LoomHostedMotionLayer {
     func setShown(_ shown: Bool) {}
 }
 
-public typealias LoomHostedLayerFactory = (_ element: Element) -> LoomHostedLayer?
-public typealias LoomHostedLayerFilter = (_ element: Element) -> Bool
+public typealias LoomHostedLayerFactory = (_ element: LoomMediaSlot) -> LoomHostedLayer?
+public typealias LoomHostedLayerFilter = (_ element: LoomMediaSlot) -> Bool
 
 public protocol LoomScrollPathContent: LoomHostedLayer {
     var scrollPaths: [(layer: LoomHostLayer, path: LoomScrollPath)] { get }

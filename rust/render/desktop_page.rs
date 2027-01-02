@@ -381,10 +381,16 @@ impl NativePage {
             let image = if keyed {
                 let in_view = admit(&mut players.playback);
                 let size = media_pixels(requested, scale);
-                let image = players.frame_picture(player, layer.instance, &slot.source, size, emits, in_view);
+                let tinted = loom_render::motion::MediaSource::read(&slot.source)
+                    .is_some_and(|source| source.has("tint"));
+                let paint_tint = style.tint.shown()
+                    .or_else(|| style.foreground.shown().filter(|_| tinted))
+                    .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.));
+                let is_unseen = paint_tint.is_some_and(|color| color & 0xff == 0);
+                let loop_tint = paint_tint.filter(|color| color & 0xff != 0 && !(emits && tinted)).unwrap_or(0);
+                let image = players.frame_picture_tinted(player, layer.instance, &slot.source, size, emits, in_view, loop_tint);
                 if image.id == 0 && !media.held {
-                    let is_painted = style.tint.shown().is_some() && !loom_render::motion::MediaSource::read(&slot.source).is_some_and(|source| source.has("tint"));
-                    players.reserve_frame(player, &slot.source, size, scale, packed(snapshot.layout.theme.token("text"), 1.), emits || is_painted, in_view)
+                    players.reserve_frame_tinted(player, &slot.source, size, scale, packed(snapshot.layout.theme.token("text"), 1.), emits || is_unseen, in_view, loop_tint)
                 } else { image }
             } else {
                 pictures.slot(&slot.source, mode, requested.width, requested.height, scale, snapshot.seconds, current)
@@ -591,10 +597,12 @@ impl NativePage {
                 if let Some(play) = play {
                     let pixels = |side: f64| (side * f64::from(scale)).round().max(1.) as u32;
                     let size = [pixels(reel.frame.width), pixels(reel.frame.height)];
-                    let image = players.frame_picture(element, 0, &reel.name, size, false, play);
-                    let image = if image.id == 0 { players.reserve_frame(element, &reel.name, size, scale, reel.ink, false, play) } else { image };
-                    handle = image.id;
                     let tinted = loom_render::motion::MediaSource::read(&reel.name).is_some_and(|source| source.has("tint"));
+                    let loop_tint = if tinted && reel.ink & 0xff != 0 { reel.ink } else { 0 };
+                    let is_unseen = tinted && reel.ink & 0xff == 0;
+                    let image = players.frame_picture_tinted(element, 0, &reel.name, size, false, play, loop_tint);
+                    let image = if image.id == 0 { players.reserve_frame_tinted(element, &reel.name, size, scale, reel.ink, is_unseen, play, loop_tint) } else { image };
+                    handle = image.id;
                     tint = (image.id != 0 && tinted && !image.is_inked()).then_some(reel.ink);
                 }
                 text.set_attachment(reel.at, handle, tint);
@@ -1707,11 +1715,11 @@ impl DesktopPages {
                 }
                 if page.is_open() && split.holds == 0 && split.part == 0 {
                     let grouped = &page.presenter.grouped_images;
-                    let is_staged = |id| grouped.contains(&id) || super::stage(|stage| stage.holds_picture(before, id));
+                    let is_staged = |id, tint| grouped.contains(&id) || super::stage(|stage| stage.holds_picture(before, id, tint));
                     let mut play = |id, cycle, wait| !grouped.contains(&id) && super::stage(|stage| stage.put_loop(before, id, cycle, wait));
-                    page.root.players.retain_loops(is_staged, &mut play);
+                    page.root.players.retain_loops_tinted(is_staged, &mut play);
                     for (i, (_, _, child)) in page.children.iter_mut().enumerate() {
-                        if page.active_children.has(i) { child.players.retain_loops(is_staged, &mut play); }
+                        if page.active_children.has(i) { child.players.retain_loops_tinted(is_staged, &mut play); }
                     }
                 }
                 page.presented(handle);
@@ -1905,6 +1913,12 @@ impl DesktopPages {
 
     pub(crate) fn next_frame(&self) -> Option<f64> {
         self.last().and_then(DesktopPage::next_frame)
+    }
+
+    pub(crate) fn paces_shader(&self, handle: u64) -> bool {
+        self.last().is_some_and(|page| page.shown(handle).any(|id| {
+            loom_bridge::with_page_snapshot(id, |s| s.display.drawing().is_some_and(|scene| scene.shader_due.is_some())) == Some(true)
+        }))
     }
 
     #[cfg(feature = "capture")]
@@ -2609,13 +2623,15 @@ impl DesktopPage {
         std::iter::once(&self.root).chain(children).filter_map(|page| page.players.next_frame()).reduce(f64::min)
     }
 
+    fn shown(&self, handle: u64) -> impl Iterator<Item = u64> + '_ {
+        let children = self.children.iter().enumerate().filter(|(slot, _)| self.active_children.has(*slot));
+        std::iter::once(handle).chain(children.map(|(_, child)| child.1))
+    }
+
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {
-        let children = self.children.iter().enumerate();
-        let shown = children.filter(|(slot, _)| self.active_children.has(*slot));
         let parts = std::iter::once(&self.presenter).chain(self.others.iter().map(|(other, _)| other).filter(|other| other.hides != 0));
         let turns = parts.clone().all(|part| part.turns);
-        std::iter::once(handle)
-            .chain(shown.map(|(_, child)| child.1))
+        self.shown(handle)
             .map(|page| loom_bridge::page_wait(page, time, turns).unwrap_or(0.))
             .chain(parts.filter_map(|part| part.wake).map(|wake| (wake - time).max(0.)))
             .fold(f64::INFINITY, f64::min)
@@ -3518,6 +3534,101 @@ mod tests {
             cache.page(*id).unwrap();
             assert!(loom_bridge::loom_bridge_free(*id));
         }
+    }
+
+    #[test]
+    fn a_menu_page_placed_at_its_measured_width_keeps_every_title_at_every_interface_scale() {
+        use loom_render::runtime::Grid;
+
+        let _guard = exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let row = |title: &str, rest: &str| format!(
+            r#"Button {{ HStack(spacing: 0) {{ Rect().frame(width: 18, height: 18) Spacer().frame(width: 6)
+                Text("{title}").font(.body).lineLimit(1).smoothFonts().padding(top: 2) {rest}
+            }}.padding(leading: 9, trailing: 9).frame(height: 26, minHeight: 26).fillWidth().clip() }}
+            .spacing(0).padding(leading: 5, trailing: 5, top: 1, bottom: 1).fillWidth()"#
+        );
+        let plain = "Spacer().frame(minWidth: 0)";
+        let key = r#"Spacer().frame(minWidth: 20) Text("Ctrl+Shift+M").font(.body).lineLimit(1).smoothFonts().padding(top: 1)"#;
+        let arrow = "Spacer().frame(minWidth: 23) Rect().frame(width: 6, height: 10).padding(leading: 2)";
+        let mut lost = Vec::new();
+        for rows in [
+            vec![row("Delete and Leave", plain), row("Pin", plain)],
+            vec![row("Open In Window", plain), row("Mute", arrow)],
+            vec![row("Mute Notifications", arrow), row("Pin", plain)],
+            vec![row("Mark As Unread", key), row("Delete", plain)],
+            vec![row("\u{62d}\u{630}\u{641} \u{648}\u{645}\u{63a}\u{627}\u{62f}\u{631}\u{629}", arrow), row("\u{643}\u{62a}\u{645}", plain)],
+        ] {
+            let source = format!("VStack(spacing: 0, alignment: .leading) {{ {} }}.padding(top: 5, bottom: 5)", rows.join("\n"));
+            let data = compiled_menu(&source);
+            for right_to_left in [false, true] {
+                let mut host = DesktopMeasurer::new(1.);
+                let mut page = Page::open_bytes(&data, Trust::App, &[], &[], PageSurface { right_to_left, ..window() }, &mut host).unwrap();
+                let open = Size { width: f64::INFINITY, height: f64::INFINITY };
+                let first = PageSurface { right_to_left, grid: Grid { factor: 1., backing: 2. }, ..window() };
+                let size = page.measure_proposal(&mut host, open, &first, None).unwrap();
+                let mut titles = |factor: f64, width: f64| {
+                    let surface = PageSurface { viewport: Size { width, ..size }, right_to_left, grid: Grid { factor, backing: 1. }, ..window() };
+                    let s = page.step(&[], &[], surface, &mut host).unwrap();
+                    (0..s.session.instances().len()).filter_map(|i| s.layout.element(i)).map(|e| s.layout.layout.tree.n(e))
+                        .filter(|n| n.kind == loom_render::Kind::Text).map(|n| n.frame.width).collect::<Vec<_>>()
+                };
+                let whole = titles(1., size.width);
+                for factor in [0.9, f64::from(1.1_f32), 1.25, 1.5, 1.75, 2.] {
+                    let placed = titles(factor, size.width);
+                    if placed != whole { lost.push((size.width, right_to_left, factor, placed, whole.clone())); }
+                }
+                assert!(titles(1.25, size.width - 20.)[0] < whole[0]);
+            }
+        }
+        assert!(lost.is_empty(), "{lost:#?}");
+    }
+
+    #[test]
+    fn a_menu_title_stays_whole_beside_an_arrow_of_whole_device_pixels() {
+        use loom_render::runtime::Grid;
+
+        let _guard = exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let mut lost = Vec::new();
+        for title in ["Auto-Delete Messages", "Mute", "\u{62d}\u{630}\u{641} \u{648}\u{645}\u{63a}\u{627}\u{62f}\u{631}\u{629}"] {
+            for factor in [0.9, 1., f64::from(1.1_f32), 1.25, 1.5, 1.75, 2.] {
+                for pixels in [(6. * factor).floor(), (6. * factor).ceil()] {
+                    let source = format!(
+                        r#"VStack(spacing: 0, alignment: .leading) {{ Button {{ HStack(spacing: 0) {{ Rect().frame(width: 18, height: 18) Spacer().frame(width: 6)
+                            Text("{title}").font(.body).lineLimit(1).smoothFonts().padding(top: 2)
+                            Spacer().frame(minWidth: 23) Rect().frame(width: {}, height: 10).padding(leading: 2)
+                        }}.padding(leading: 9, trailing: 9).frame(height: 26, minHeight: 26).fillWidth().clip() }}
+                        .spacing(0).padding(leading: 5, trailing: 5, top: 1, bottom: 1).fillWidth() }}.padding(top: 5, bottom: 5)"#, pixels / factor);
+                    let data = compiled_menu(&source);
+                    for right_to_left in [false, true] {
+                        let mut host = DesktopMeasurer::new(1.);
+                        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], PageSurface { right_to_left, ..window() }, &mut host).unwrap();
+                        let open = Size { width: f64::INFINITY, height: f64::INFINITY };
+                        let first = PageSurface { right_to_left, grid: Grid { factor: 1., backing: 2. }, ..window() };
+                        let size = page.measure_proposal(&mut host, open, &first, None).unwrap();
+                        let mut titled = |width: f64, factor: f64| {
+                            let surface = PageSurface { viewport: Size { width, ..size }, right_to_left, grid: Grid { factor, backing: 1. }, ..window() };
+                            let s = page.step(&[], &[], surface, &mut host).unwrap();
+                            (0..s.session.instances().len()).filter_map(|i| s.layout.element(i)).map(|e| s.layout.layout.tree.n(e))
+                                .find(|n| n.kind == loom_render::Kind::Text).map(|n| n.frame.width).unwrap()
+                        };
+                        let whole = titled(size.width + 40., 1.);
+                        let placed = titled(size.width, factor);
+                        if placed != whole { lost.push((title, factor, pixels, right_to_left, size.width, placed, whole)); }
+                    }
+                }
+            }
+        }
+        assert!(lost.is_empty(), "{lost:#?}");
+    }
+
+    fn compiled_menu(source: &str) -> Vec<u8> {
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap()
     }
 
     #[test]

@@ -24,6 +24,10 @@ pub struct Host;
 
 impl AccessHost for Host {}
 impl TextHost for Host {
+    fn opening_scene(&mut self, session: &Session<'_>, instance: usize, frame: Frame) -> Option<std::sync::Arc<dyn loom_runtime::host::SceneHost>> {
+        loom_render::scene_pictures::opening_scene(session, instance, frame)
+    }
+
     fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
         let width = item.text.chars().count() as f64 * 8.;
         TextAnswer {

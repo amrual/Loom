@@ -28,17 +28,17 @@ final class ContextPaintImagePipelineTests: XCTestCase {
 
     func testContextInkRenderPixelsValidatesScaleBoundsAndPrevious() throws {
         let valid = CGRect(x: 0, y: 0, width: 10, height: 6)
-        let pixels = try XCTUnwrap(LoomContextInk.renderPixels(in: valid, scale: 2, over: nil))
+        let pixels = try XCTUnwrap(LoomPictureDrawing.Page.renderPixels(in: valid, scale: 2, over: nil))
         XCTAssertEqual(pixels.width, 20)
         XCTAssertEqual(pixels.height, 12)
-        XCTAssertNil(LoomContextInk.renderPixels(in: valid, scale: 0, over: nil))
-        XCTAssertNil(LoomContextInk.renderPixels(in: valid, scale: -2, over: nil))
-        XCTAssertNil(LoomContextInk.renderPixels(in: CGRect(x: CGFloat.nan, y: 0, width: 10, height: 6), scale: 1, over: nil))
-        XCTAssertNil(LoomContextInk.renderPixels(in: CGRect(x: 0, y: 0, width: 1e9, height: 6), scale: 1, over: nil))
+        XCTAssertNil(LoomPictureDrawing.Page.renderPixels(in: valid, scale: 0, over: nil))
+        XCTAssertNil(LoomPictureDrawing.Page.renderPixels(in: valid, scale: -2, over: nil))
+        XCTAssertNil(LoomPictureDrawing.Page.renderPixels(in: CGRect(x: CGFloat.nan, y: 0, width: 10, height: 6), scale: 1, over: nil))
+        XCTAssertNil(LoomPictureDrawing.Page.renderPixels(in: CGRect(x: 0, y: 0, width: 1e9, height: 6), scale: 1, over: nil))
         let matching = try solidImage(width: 20, height: 12)
         let mismatched = try solidImage(width: 10, height: 12)
-        XCTAssertNotNil(LoomContextInk.renderPixels(in: valid, scale: 2, over: matching))
-        XCTAssertNil(LoomContextInk.renderPixels(in: valid, scale: 2, over: mismatched))
+        XCTAssertNotNil(LoomPictureDrawing.Page.renderPixels(in: valid, scale: 2, over: matching))
+        XCTAssertNil(LoomPictureDrawing.Page.renderPixels(in: valid, scale: 2, over: mismatched))
     }
 
     func testImageTransformApplyHandlesFastPathCombinedEffectsAndInvalidInputs() throws {

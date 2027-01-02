@@ -98,7 +98,9 @@ final class ImageTransformationTests: XCTestCase {
         LoomImagePipeline.purge()
         defer { LoomImagePipeline.purge() }
         let photo = try halves(), pipeline = LoomImagePipeline(), loaded = expectation(description: "loaded")
+        var loads = 0
         pipeline.register("photo:") { _, _, _, deliver in
+            loads += 1
             deliver(photo, true)
             return nil
         }
@@ -120,7 +122,7 @@ final class ImageTransformationTests: XCTestCase {
         var cached: LoomPixelImage?
         XCTAssertNil(pipeline.loadImage("photo:1", size: size, scale: 2, options: options) { image, _ in cached = image })
         XCTAssertTrue(cached === shown)
-        XCTAssertEqual(pipeline.loads, 1)
+        XCTAssertEqual(loads, 1)
     }
 
     func testABakingLoaderKeepsItsPicture() throws {

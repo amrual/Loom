@@ -74,3 +74,25 @@ on flip(i) { rows[i].on = true; last = ["k": rows[i].id, "j": i]; last["z"] = 3 
     assert_eq!(state(&page, 1), "{j: 0, k: 1, z: 3}");
     assert_eq!(state(&page, 0), "[{id: 1, on: true}]");
 }
+
+#[test]
+fn json_action_keeps_escapes_number_forms_and_nested_values() {
+    let bytes = document("state output = nil\non parse(text) { output = jsonParse(text) }\nText(\"\")");
+    let mut page = open(&bytes);
+    let text = concat!("\u{feff}", r#"[{"label":"Café \ud83d\udce8\n","id":9223372036854775807,"scaled":1.50e2,"fraction":0.125,"states":[true,null,false]}]"#);
+    handle(&mut page, "parse", &[Input::Text(text)]);
+    let values = page.values();
+    let Value::List(rows) = page.state()[0] else { panic!("expected a list") };
+    let [Value::Record(row)] = values.list(rows).unwrap() else { panic!("expected one record") };
+    let (keys, fields) = values.record(*row).unwrap();
+    let names: Vec<_> = keys.iter().map(|&k| values.string(k).unwrap()).collect();
+    assert_eq!(names, ["fraction", "id", "label", "scaled", "states"]);
+    let [fraction, id, Value::String(label), scaled, Value::List(states)] = fields else { panic!("expected typed fields") };
+    assert_eq!(*fraction, Value::Double(0.125));
+    assert_eq!(*id, Value::Int(i64::MAX));
+    assert_eq!(values.string(*label).unwrap(), "Café 📨\n");
+    assert_eq!(*scaled, Value::Int(150));
+    assert_eq!(values.list(*states).unwrap(), [Value::Bool(true), Value::Null, Value::Bool(false)]);
+    handle(&mut page, "parse", &[Input::Text(r#"{"a":"\ud83d"}"#)]);
+    assert_eq!(page.state()[0], Value::Null);
+}

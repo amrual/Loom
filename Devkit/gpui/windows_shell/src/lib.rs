@@ -7,8 +7,6 @@ pub mod caption;
 pub mod clipboard;
 pub mod devices;
 pub mod fault;
-#[cfg(feature = "device-loss")]
-pub mod graphics;
 pub mod hello;
 pub mod menus;
 pub mod passkey_creation;

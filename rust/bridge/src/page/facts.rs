@@ -7,7 +7,7 @@ use loom_runtime::{
     session::Session,
 };
 
-const WATCHES_CHANGES: u32 = 1 << 0;
+pub(super) const WATCHES_CHANGES: u32 = 1 << 0;
 const PAGES: u32 = 1 << 1;
 const DECLINES_FOCUS: u32 = 1 << 2;
 const LOADS_MORE: u32 = 1 << 3;
@@ -118,6 +118,51 @@ mod tests {
         );
         assert_eq!(opened.answer.state, crate::DONE);
         opened.facts
+    }
+
+    #[test]
+    fn a_row_reports_dynamic_constant_and_absent_busy_modifiers() {
+        use crate::page::{motion, motion_tests::compiled, stage::Stage};
+        let row = r#"state taps = 0
+state rowTaps = 0
+state on = false
+state pending = false
+ZStack(alignment: .topLeading) {
+    HStack {
+        Text("Revoke").id("title")
+        Spacer()
+        Toggle(value: on).onTap { taps += 10 }.id("switch")
+    }.frame(width: 300, height: 44).margin(leading: 20, top: 20).onTap { rowTaps += 1 }.busy(pending).id("row")
+    Rect().frame(width: 32, height: 32).margin(leading: 20, top: 100).onTap { taps += 1 }.id("other")
+}"#;
+        let busy = |stage: &Stage| {
+            let answer = motion(stage.id);
+            let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+            assert!(crate::free(answer.id));
+            bytes[0] & 2 != 0
+        };
+        for (modifier, expected) in [(".busy(pending)", BUSY), (".busy(true)", BUSY | ALWAYS_BUSY), ("", 0)] {
+            let source = row.replace(".busy(pending)", modifier);
+            let mut stage = Stage::open_document(&source, compiled(&source), 0);
+            stage.size = [400., 300.];
+            stage.draw(0., &[]);
+            assert_eq!(stage.page(|live| of(live.page.session())) & (BUSY | ALWAYS_BUSY), expected);
+            assert_eq!(busy(&stage), expected & ALWAYS_BUSY != 0);
+            if expected == BUSY {
+                for pending in [true, false] {
+                    stage.draw(1., &[("pending", Bool(pending))]);
+                    assert_eq!(busy(&stage), pending);
+                }
+            } else if expected & ALWAYS_BUSY != 0 {
+                let at = stage.instance("row");
+                stage.page(|live| {
+                    let session = live.page.session();
+                    let properties = session.instances()[at as usize].properties.slice(session.properties()).unwrap();
+                    let flag = properties.iter().find(|p| p.key == PropKey::Busy as u16).unwrap();
+                    assert!(session.values().truth(flag.value).unwrap());
+                });
+            }
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::math::V3;
+use crate::math::{D3, V3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldKind {
@@ -40,13 +40,18 @@ impl Field {
         if self.mask & category == 0 {
             return V3::ZERO;
         }
-        let delta = self.center - point;
+        let delta = self.center.to_d3() - point.to_d3();
         let apart = delta.abs();
-        if self.half.is_some_and(|half| apart.x > half.x || apart.y > half.y || apart.z > half.z) {
+        if self.half.is_some_and(|half| {
+            !(apart.x <= half.x as f64 && apart.y <= half.y as f64 && apart.z <= half.z as f64)
+        }) {
             return V3::ZERO;
         }
         let squared = delta.len_sq();
-        if self.radius > 0. && squared > self.radius * self.radius {
+        if !squared.is_finite() {
+            return V3::ZERO;
+        }
+        if self.radius > 0. && squared > (self.radius as f64) * (self.radius as f64) {
             return V3::ZERO;
         }
         match self.kind {
@@ -57,23 +62,29 @@ impl Field {
             FieldKind::Magnet | FieldKind::Vortex if squared <= 0.000001 => V3::ZERO,
             FieldKind::Magnet => {
                 let distance = squared.sqrt();
-                delta * (self.strength * self.fade(distance) / distance)
+                (delta * (self.strength as f64 * self.fade(distance) / distance)).to_v3()
             }
             FieldKind::Vortex => {
-                let length = self.vector.len();
-                let swirl = if length > 0.000001 {
-                    (self.vector.to_d3().cross(-delta.to_d3()) / length as f64).to_v3()
+                let axis = self.vector.to_d3();
+                let length = axis.len();
+                let swirl = if length.is_finite() && length > 0.000001 {
+                    let crossed = axis.cross(D3::ZERO - delta);
+                    D3::new(crossed.x / length, crossed.y / length, crossed.z / length)
                 } else {
-                    V3::new(0., 0., 1.).cross(-delta)
+                    D3::new(0., 0., 1.).cross(D3::ZERO - delta)
                 };
                 let turn = swirl.len();
-                if turn > 0.000001 { swirl * (self.strength * self.fade(squared.sqrt()) / turn) } else { V3::ZERO }
+                if turn.is_finite() && turn > 0.000001 {
+                    (swirl * (self.strength as f64 * self.fade(squared.sqrt()) / turn)).to_v3()
+                } else {
+                    V3::ZERO
+                }
             }
         }
     }
 
-    fn fade(&self, distance: f32) -> f32 {
-        if self.radius > 0. { 1. - distance / self.radius } else { 1. }
+    fn fade(&self, distance: f64) -> f64 {
+        if self.radius > 0. { 1. - distance / self.radius as f64 } else { 1. }
     }
 }
 

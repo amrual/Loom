@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, ops::Range, sync::{Arc, Mutex, Weak}};
 
 const ROW_PIN: u16 = 292;
 const PARKED: f64 = -100_000.;
+pub const HOP_CURVE: [f64; 4] = [0.5, 1. + 0.4 / 3., 1., 1.];
 const HOP_DURATION: f64 = 0.35;
 
 type Key = Vec<u8>;
@@ -305,6 +306,7 @@ pub struct Motion {
     residual: f64,
     pub hop: Option<(f64, f64)>,
     pub release: Vec<(f64, f64)>,
+    pub begin_offset: f64,
     pub glide: Vec<(f64, f64)>,
 }
 
@@ -312,7 +314,7 @@ impl Motion {
     fn play(&mut self, id: InstanceId, moves: &mut Map<InstanceId, Vec<Move>>, follow: &Follow, surface: Surface) -> f64 {
         if let Some((hop, duration)) = self.hop.take() {
             moves.entry(id).or_default().push(Move { start: surface.now, duration,
-                timing: TimingCurve::new([0.5, 1. + 0.4 / 3., 1., 1.]), frames: vec![(0., hop), (1., 0.)] });
+                timing: TimingCurve::new(HOP_CURVE), frames: vec![(0., hop), (1., 0.)] });
         }
         if !self.release.is_empty() && let Some(release) = &follow.release {
             moves.entry(id).or_default().push(Move { start: release.start, duration: release.duration,
@@ -512,6 +514,13 @@ impl RowPins {
                 if notices.is_empty() || pass == 4 { break }
             }
             if page.host_changed { page.step(&[], &[], surface, host)?; }
+            if self.moved && surface.host_row_tracks {
+                let places = page.places();
+                if let Some(state) = &mut page.interaction && state.controls.resting_pointer().is_some() {
+                    state.resting.stir(places, true);
+                    page.look_again(surface, host)?;
+                }
+            }
             Ok(())
         })
     }
@@ -603,8 +612,7 @@ impl RowPins {
                 if !surface.reduces_motion && let Some(release) = &follow.release && let Some(old) = &self.frozen {
                     motion.release = old.release(entry, resting, top);
                     if native && release.start < surface.now {
-                        let elapsed = (surface.now - release.start) / release.duration;
-                        for (time, _) in &mut motion.release { *time -= elapsed; }
+                        motion.begin_offset = release.start - surface.now;
                     }
                 }
                 let keeps_glide = || {

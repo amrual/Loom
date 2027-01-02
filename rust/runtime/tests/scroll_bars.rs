@@ -684,3 +684,72 @@ fn a_missed_wheel_target_still_draws_the_due_scroll_bar() {
     assert!(window.bar().1 < before);
     assert_eq!(window.page.revision().unwrap(), revision + 1);
 }
+
+#[test]
+fn a_knob_flashes_once_until_the_last_step_and_returns_during_the_fade() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    for _ in 0..20 {
+        window.wheel(100., -5.);
+        assert_eq!(window.page.motion_schedule(), (false, 6.));
+    }
+    let full = window.bar().1;
+    window.wait(0.7);
+    window.wheel(100., -5.);
+    assert_eq!(window.page.motion_schedule(), (false, 6.7));
+    window.wait(0.5);
+    assert_eq!(window.bar().1, full);
+    assert_eq!(window.page.motion_schedule(), (false, 6.7));
+    window.wait(0.65);
+    assert!(near(window.bar().1, full / 2.));
+    window.wheel(100., -5.);
+    assert_eq!(window.bar().1, full);
+    window.hover(195., 50.);
+    window.wait(5.);
+    assert_eq!(window.bar().1, full);
+}
+
+#[test]
+fn a_knob_shown_again_before_the_frame_does_not_fade() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    window.wheel(100., -5.);
+    let full = window.bar().1;
+    for hover in [false, true] {
+        window.surface.now += 1.;
+        assert_eq!(window.bar().1, full);
+        if hover {
+            window.hover(195., 50.);
+        } else {
+            window.wheel(100., -5.);
+        }
+        window.wait(0.);
+        assert_eq!(window.bar().1, full);
+    }
+    window.hover(100., 50.);
+    window.wheel(100., -5.);
+    window.wait(1.15);
+    assert!(near(window.bar().1, full / 2.));
+    window.wait(0.15);
+    assert!(window.bars().is_empty());
+}
+
+#[test]
+fn a_knob_uses_the_skin_hold_and_fade_durations() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    window.surface.indicator = Some(loom_runtime::controls::scroll::Indicator {
+        width: 4., expanded: 4., radius: 2., inset: 3., top: None, bottom: None,
+        hold: 2., fade: 0.15, color: None,
+    });
+    window.wait(0.);
+    window.wheel(100., -5.);
+    assert_eq!(window.page.motion_schedule(), (false, 7.));
+    let full = window.bar().1;
+    window.wait(1.5);
+    assert_eq!(window.bar().1, full);
+    window.wait(0.575);
+    assert!(near(window.bar().1, full / 2.));
+    window.wait(0.075);
+    assert!(window.bars().is_empty());
+}

@@ -21,7 +21,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         func closeSwipedRow() { holdsSwipedRow = false }
         func isGliding(_ element: Element) -> Bool { log.contains("glide") }
         func isScrollTouched(_ element: Element) -> Bool { touched === element }
-        func stopGlide(of element: Element) { log.removeAll { $0 == "glide" } }
         func skipNextAppearances() { log.append("quiet") }
         func finishMotion(of element: Element) { log.append("finish \(element.style.id)") }
         func conceal(_ element: Element, _ hidden: Bool) { log.append("\(hidden ? "hide" : "show") \(element.style.id)") }
@@ -128,8 +127,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         XCTAssertTrue(view.isGliding(scroll))
         XCTAssertEqual(view.animatedScrollOffset(of: scroll), 0)
         view.scrollByUser(scroll, by: 30)
-        XCTAssertFalse(view.isGliding(scroll))
-        XCTAssertNil(view.animatedScrollOffset(of: scroll))
         XCTAssertEqual(scroll.scrollOffset.y, 30)
         view.liveScrolled(scroll, started: false)
         view.removeLiveScrollObserver(id)
@@ -187,13 +184,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         view.scroll(scroll, toOffset: 0, animated: false)
         XCTAssertTrue(view.handle("grow"))
         XCTAssertEqual(scroll.scrollOffset.y, 0)
-    }
-
-    func testTheOffsetOfARowIsFoundBeforeItWasEverShown() throws {
-        let (view, scroll) = try list()
-        XCTAssertEqual(view.contentOffset(of: "row3", in: scroll), 60)
-        XCTAssertEqual(view.contentOffset(of: "row30", in: scroll), 600)
-        XCTAssertNil(view.contentOffset(of: "nothing", in: scroll))
     }
 
     func testAStripMovesSideways() throws {

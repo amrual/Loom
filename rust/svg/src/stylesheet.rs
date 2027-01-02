@@ -464,6 +464,15 @@ fn variable<'a>(mut value: &'a str, root: &'a Attributes) -> Option<&'a str> {
     None
 }
 
+fn decimal(s: &str) -> Option<f64> {
+    if let Some(dot) = s.find('.')
+        && !s.as_bytes().get(dot + 1).is_some_and(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    s.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 fn mixed_paint(value: &str, root: &Attributes) -> Option<String> {
     let body = value.strip_prefix("color-mix(")?.strip_suffix(')')?;
     let (space, colors) = body.split_once(',')?;
@@ -483,7 +492,7 @@ fn mixed_paint(value: &str, root: &Attributes) -> Option<String> {
         let weight = if rest.is_empty() {
             None
         } else {
-            let percent = text::finite(rest.strip_suffix('%')?)?;
+            let percent = decimal(rest.strip_suffix('%')?)?;
             if !(0.0..=100.0).contains(&percent) {
                 return None;
             }
@@ -518,7 +527,11 @@ fn resolved_value(raw: &str, root: &Attributes) -> Option<String> {
         && matches!(function, "hsl" | "hsla" | "rgb" | "rgba")
         && relative.starts_with("var(")
     {
-        let (origin, channels) = relative.split_once(' ')?;
+        let sep = end_of(relative.as_bytes(), 0, relative.len(), is_space);
+        if sep >= relative.len() {
+            return None;
+        }
+        let (origin, channels) = (&relative[..sep], relative[sep..].trim_ascii_start());
         let base = color(variable(origin, root)?, None)?;
         Some(format!("{function}(from #{base:08x} {channels}"))
     } else {

@@ -146,10 +146,6 @@ public final class TextBlock {
     }
 
     func x(_ line: Int, _ byte: Int) -> Double { Double(loom_text_x(id, UInt32(line), UInt32(byte))) }
-    func glyph(_ line: Int, _ byte: Int) -> (left: Double, right: Double) {
-        let glyph = loom_text_glyph(id, UInt32(line), UInt32(byte))
-        return (Double(glyph.left), Double(glyph.right))
-    }
     func start(_ line: Int) -> Int { rows.indices.contains(line) ? Int(rows[line].start) : 0 }
     func end(_ line: Int) -> Int { rows.indices.contains(line) ? Int(rows[line].end) : 0 }
 
@@ -272,7 +268,7 @@ public final class Typesetter: LoomHostLinkMeasurer {
     public var textFieldInset: CGFloat = 8
     var alignsTextFieldsByWritingDirection = false
     var measureChild: ((Element, CGSize) -> CGSize?)?
-    var measureNative: ((Element, CGFloat) -> CGSize?)?
+    var measureNative: ((LoomMediaSlot, CGFloat) -> CGSize?)?
     var grown: [(field: Element, untouched: Bool, end: CGFloat)] = []
     private(set) var blocks: [Key: TextBlock] = [:]
     var recorded: [TextBlock]?
@@ -525,7 +521,7 @@ public final class Typesetter: LoomHostLinkMeasurer {
 
     public func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureChild?(element, offered) }
 
-    public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { measureNative?(element, maxWidth) }
+    public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { measureNative?(element.slot, maxWidth) }
 }
 
 extension Typesetter {

@@ -132,6 +132,28 @@ fn a_page_is_compiled_with_an_exported_profile_or_with_its_parts() {
 }
 
 #[test]
+fn prelude_parse_errors_report_and_excerpt_the_prelude() {
+    let folder = Folder::new();
+    write(&folder, "screen.loom", "Text(\"from screen\")\n");
+    write(&folder, "broken.loom", "component {\n");
+    let direct = loomc(&folder, &["screen.loom", "--prelude", "broken.loom"]);
+    assert_eq!(direct.code, Some(1));
+    assert!(direct.stderr.starts_with("broken.loom:1:"), "{}", direct.stderr);
+    assert!(direct.stderr.contains("1 | component {"), "{}", direct.stderr);
+    assert!(!direct.stderr.contains("screen.loom"), "{}", direct.stderr);
+    assert!(!direct.stderr.contains("from screen"), "{}", direct.stderr);
+
+    write(&folder, "host/profile.json", r#"{"name":"Bad","prelude":"bad_prelude.loom","libraries":[]}"#);
+    write(&folder, "host/bad_prelude.loom", "component {\n");
+    let profiled = loomc(&folder, &["screen.loom", "--profile", "host"]);
+    assert_eq!(profiled.code, Some(1));
+    assert!(profiled.stderr.contains("bad_prelude.loom:1:"), "{}", profiled.stderr);
+    assert!(profiled.stderr.contains("1 | component {"), "{}", profiled.stderr);
+    assert!(!profiled.stderr.contains("screen.loom"), "{}", profiled.stderr);
+    assert!(!profiled.stderr.contains("from screen"), "{}", profiled.stderr);
+}
+
+#[test]
 fn fmt_refuses_a_page_with_an_unclosed_string() {
     let folder = Folder::new();
     write(&folder, "open.loom", "VStack {\nText(\"\"\"\n  one\n      two\n}\n");

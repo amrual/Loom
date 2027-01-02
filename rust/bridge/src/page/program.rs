@@ -450,6 +450,10 @@ impl Hosted {
         self.library.as_ref().is_some_and(|library: &std::sync::Arc<library::Library>| library.has_own_pictures())
     }
 
+    pub(super) fn has_own_spots(&self, draws: bool) -> bool {
+        self.library.is_some() && library::page_spots().is_some() && (draws || self.has_own_pictures())
+    }
+
     pub(super) fn own_spots(&self, draws: bool) -> Option<(&'static PageSpots, library::Question)> {
         let spots = library::page_spots().filter(|_| draws || self.has_own_pictures())?;
         Some((spots, self.library.as_ref()?.lend_fonts()))

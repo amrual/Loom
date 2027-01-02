@@ -395,3 +395,167 @@ fn a_known_name_in_an_argument_that_nothing_reads_is_accepted() {
         assert!(result.is_ok(), "{source}: {}", result.unwrap_err().message);
     }
 }
+
+#[test]
+fn await_in_an_argument_that_nothing_reads_is_rejected() {
+    let modules = [];
+    for (source, line, column) in [
+        ("func f(a: int) -> int = 1\nText(str(f(await Foo.bar())))", 2, 12),
+        ("func pick(r) = r.a\nText(str(pick([\"a\": 1, \"b\": await Foo.bar()])))", 2, 29),
+        ("component C(a) { Text(\"x\") }\nC(a: await Foo.bar())", 2, 6),
+        ("component C(a) { Text(\"x\") }\nC(a: x => await Foo.bar())", 2, 11),
+    ] {
+        let error = compile_with_modules(source, &modules).unwrap_err();
+        assert_eq!(error.message, "await is only allowed inside actions", "{source}");
+        assert_eq!((error.line, error.column), (line, column), "{source}");
+    }
+    let mut libraries = Libraries::standard();
+    libraries.declare(loom_compiler::libraries::Library::from_json(
+        r#"{"name":"demo","functions":[{"name":"fetch","kind":"async","params":[],"returnType":"int"}]}"#,
+    ).unwrap());
+    let source = "import demo\nfunc f(a: int) -> int = 1\nButton(\"Go\") { let x = f(await demo.fetch()) }";
+    let compiled = compile(source, &Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    });
+    if let Err(error) = compiled {
+        panic!("{source}: {}", error.message);
+    }
+}
+
+#[test]
+fn match_lookup_uses_the_calling_modules_symbol() {
+    let builtin_in_module = concat!(
+        "enum Kind { one, two(string) }\n",
+        "func label() = match(Kind.two(\"hi\"), Kind.two, t => t, \"none\")\n",
+    );
+    let user_in_module = concat!(
+        "func match(a, b, c, d) = a + b + c + d\n",
+        "func total() = match(1, 2, 3, 4)\n",
+    );
+    let async_in_module = concat!(
+        "import api\n",
+        "enum Kind { one, two(string) }\n",
+        "component Card() {\n",
+        "    Button(\"Go\") { let value = match(Kind.one, Kind.two, t => t, await api.fetch(1)) }\n",
+        "}\n",
+    );
+    let modules = [
+        ("./builtin.loom", builtin_in_module),
+        ("./user.loom", user_in_module),
+        ("./async.loom", async_in_module),
+    ];
+    let mut failures = Vec::new();
+    for (name, source) in [
+        ("builtin_in_module", "import B from \"./builtin.loom\"\nfunc match(x) = x + 1\nText(B.label())"),
+        ("user_in_module", "import U from \"./user.loom\"\nText(str(U.total()))"),
+        ("async_in_module", "import A from \"./async.loom\"\nfunc match(x) = x + 1\nA.Card()"),
+    ] {
+        if let Err(err) = compile_with_modules(source, &modules) {
+            failures.push(format!("{name}: {}", err.message));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn slice_folding_respects_shadowing() {
+    use loom_compiler::{PropKey, PropValue, Value, vm};
+
+    let eval_text = |document: &Document| -> Value {
+        let prop = document
+            .nodes
+            .iter()
+            .flat_map(|node| &node.props)
+            .find(|prop| prop.key == PropKey::Text)
+            .unwrap();
+        match &prop.value {
+            PropValue::Constant(value) => value.clone(),
+            PropValue::Expr(index) => {
+                let mut work = 0;
+                vm::eval(&document.exprs[*index as usize], &[], &document.exprs, &mut work)
+            }
+            _ => panic!("unexpected text prop"),
+        }
+    };
+
+    let cases = [
+        (
+            "builtin_slice_loop",
+            "inline for x in slice([1, 2, 3], 0, 1) { Text(x) }\n",
+            Value::Int(1),
+        ),
+        (
+            "closure_quantifier",
+            concat!(
+                "component Card(slice: fn) {\n",
+                "    inline for _ in [0] { Text(any(slice([1, 2, 3], 0, 1), x => x == 99)) }\n",
+                "}\n",
+                "Card(slice: (xs, from, to) => [99])\n",
+            ),
+            Value::Bool(true),
+        ),
+        (
+            "closure_higher_order",
+            concat!(
+                "func useSlice(slice: fn) = any(slice([1, 2, 3], 0, 1), x => x == 99)\n",
+                "inline for _ in [0] { Text(useSlice((xs, from, to) => [99])) }\n",
+            ),
+            Value::Bool(true),
+        ),
+    ];
+
+    let closure_loop = concat!(
+        "component Card(slice: fn) {\n",
+        "    inline for x in slice([1, 2, 3], 0, 1) { Text(x) }\n",
+        "}\n",
+        "Card(slice: (xs, from, to) => [99])\n",
+    );
+
+    let module_src = concat!(
+        "func slice(xs, from, to) = [99]\n",
+        "component Card() { inline for x in slice([1, 2, 3], 0, 1) { Text(x) } }\n",
+    );
+    let main_src = concat!(
+        "import S from \"./slice.loom\"\n",
+        "S.Card()\n",
+    );
+
+    let mut failures = Vec::new();
+    match compile_with_modules(closure_loop, &[]) {
+        Ok(doc) => failures.push(format!(
+            "closure_loop: unexpectedly compiled with {:?}",
+            eval_text(&doc)
+        )),
+        Err(err) if !err.message.starts_with("inline for repeats a list literal when compiling") => {
+            failures.push(format!("closure_loop: unexpected compile error: {}", err.message));
+        }
+        Err(_) => {}
+    }
+    for (name, source, expected) in cases {
+        match compile_with_modules(source, &[]) {
+            Ok(doc) => {
+                let actual = eval_text(&doc);
+                if actual != expected {
+                    failures.push(format!("{name}: got {actual:?}, expected {expected:?}"));
+                }
+            }
+            Err(err) => failures.push(format!("{name}: compile error: {}", err.message)),
+        }
+    }
+    match compile_with_modules(main_src, &[("./slice.loom", module_src)]) {
+        Ok(doc) => {
+            let actual = eval_text(&doc);
+            if actual != Value::Int(99) {
+                failures.push(format!("module_func_slice: got {actual:?}, expected Int(99)"));
+            }
+        }
+        Err(err) => failures.push(format!("module_func_slice: compile error: {}", err.message)),
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

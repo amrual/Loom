@@ -253,15 +253,6 @@ final class LoomDemoCatalogTests: XCTestCase {
         XCTAssertTrue(LoomDemoCatalog.read(folder).engine.isEmpty)
     }
 
-    func testPathSafety() {
-        XCTAssertTrue(LoomDemoCatalog.isSafe("engine/layout/layout.loom"))
-        XCTAssertFalse(LoomDemoCatalog.isSafe("/etc/passwd"))
-        XCTAssertFalse(LoomDemoCatalog.isSafe("engine/../../secret"))
-        XCTAssertFalse(LoomDemoCatalog.isSafe("engine//x.loom"))
-        XCTAssertFalse(LoomDemoCatalog.isSafe("./x.loom"))
-        XCTAssertFalse(LoomDemoCatalog.isSafe(""))
-    }
-
     func testEmptyFolderGivesAnEmptySnapshot() {
         XCTAssertTrue(LoomDemoCatalog.read(folder).engine.isEmpty)
         XCTAssertTrue(LoomDemoCatalog.read(folder).telegram.isEmpty)

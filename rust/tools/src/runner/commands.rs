@@ -1,6 +1,6 @@
 use super::elements::{Advice, Elements};
 use super::{
-    expression::{self, Resolver, evaluate},
+    expression::{Resolver, evaluate},
     screen::Screen,
     values::with_inputs,
 };
@@ -45,12 +45,12 @@ impl Screen<'_> {
         }
         let resolver = super::screen::ScreenResolver(std::cell::RefCell::new(&mut *self));
         let value = evaluate(e, &resolver)?;
-        if value.is_truthy() {
-            return self.settle();
+        if let Some(message) = loom_compiler::fixture::expression::expectation_failure(
+            e, &value, &resolver, super::values::compute,
+        ) {
+            return Err(message);
         }
-        let message = expression::failure(e, &resolver)
-            .unwrap_or_else(|_| format!("{} is {}", expression::source(e), value.text()));
-        Err(format!("expectation failed: {message}"))
+        self.settle()
     }
     pub fn command(&mut self, step: &Step) -> Result<(), String> {
         if step.name == "expect"
@@ -279,27 +279,7 @@ impl Screen<'_> {
     }
 
     fn type_code(&mut self, i: usize, input: &str, secret: bool) -> Result<bool, String> {
-        use loom_runtime::controls::{
-            characters::Characters, code_entry::CodeEntry, field::Grapheme,
-        };
-        struct DecimalDigits;
-        impl Characters for DecimalDigits {
-            fn non_ascii(&self, text: &str) -> Option<std::borrow::Cow<'_, [Grapheme]>> {
-                Some(std::borrow::Cow::Owned(
-                    text.chars()
-                        .map(|ch| {
-                            let decimal = ch.is_ascii_digit().then(|| (ch as u8) - b'0');
-                            Grapheme {
-                                bytes: ch.len_utf8(),
-                                number: decimal.is_some() || ch.is_numeric(),
-                                decimal,
-                                ..Default::default()
-                            }
-                        })
-                        .collect(),
-                ))
-            }
-        }
+        use loom_runtime::{controls::code_entry::CodeEntry, display::DecimalCharacters};
         let binding = self.prop(i, PropKey::Binding).and_then(|p| p.binding);
         let change = self.prop(i, PropKey::OnChange).and_then(|p| p.action);
         let submit = self.prop(i, PropKey::OnTap).and_then(|p| p.action);
@@ -323,11 +303,11 @@ impl Screen<'_> {
         let mut entry = CodeEntry::default();
         entry.resize(count as i32).map_err(|e| format!("{e:?}"))?;
         entry
-            .show(&DecimalDigits, &current)
+            .show(&DecimalCharacters, &current)
             .map_err(|e| format!("{e:?}"))?;
         entry.focused = Some(entry.resting_focus());
-        let digits =
-            CodeEntry::sanitized(&DecimalDigits, input, usize::MAX).map_err(|e| format!("{e:?}"))?;
+        let digits = CodeEntry::sanitized(&DecimalCharacters, input, usize::MAX)
+            .map_err(|e| format!("{e:?}"))?;
         for digit in digits.bytes() {
             let Some(cell) = entry.focused else { break };
             entry.set(Some(digit - b'0'), cell);
@@ -377,7 +357,7 @@ impl Screen<'_> {
             at = current_at;
             if !secret && binding.is_some() {
                 entry
-                    .show(&DecimalDigits, &self.text(at))
+                    .show(&DecimalCharacters, &self.text(at))
                     .map_err(|e| format!("{e:?}"))?;
             }
             if submits && entry.complete() {

@@ -6,7 +6,7 @@ extension LoomControlRect {
     package init(_ r: CGRect?) { self.init(x: Double(r?.minX ?? 0), y: Double(r?.minY ?? 0), width: Double(r?.width ?? .nan), height: Double(r?.height ?? 0)) }
 }
 
-public enum LoomMenuPlacement {
+package enum LoomMenuPlacement {
     package static let inset: CGFloat = 20, shadowInset: CGFloat = 40
     package static let topPanelOverlap: CGFloat = 40, topPanelDrop: CGFloat = 25
 
@@ -27,7 +27,7 @@ extension LoomMenuPanelLayout {
 package typealias LoomMenuPlace = CLoomBridge.LoomMenuPlace
 
 extension LoomMenuPlace {
-    package init(_ content: CGSize, shown: CGRect? = nil, row: CGRect? = nil, button: CGRect? = nil, source: CGRect? = nil,
+    package init(_ content: CGSize = .zero, shown: CGRect? = nil, row: CGRect? = nil, button: CGRect? = nil, source: CGRect? = nil,
                  parent: CGRect? = nil, owner: CGRect? = nil, screen: CGRect? = nil) {
         self.init()
         (self.shown, self.row, self.button, self.source) = (.init(shown), .init(row), .init(button), .init(source))
@@ -35,5 +35,5 @@ extension LoomMenuPlace {
         (width, height) = (content.width, content.height)
     }
 
-    package var placed: LoomMenuPlaced { loom_menu_place(self) }
+    package var placed: LoomMenuPlaced { loom_menu_place(self, .nan, 0, 0, 0, false, nil, 0) }
 }

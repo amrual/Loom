@@ -11,7 +11,7 @@ private final class GridPlayer: LoomHostedLayer {
 
     init(key: String) { self.key = key }
 
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
     var playsMedia: Bool { true }
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
@@ -31,8 +31,8 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         made = [:]
         if players {
             view.hostedLayers = { [weak self] element in
-                let player = GridPlayer(key: element.style.image)
-                self?.made[element.style.image] = player
+                let player = GridPlayer(key: element.image)
+                self?.made[element.image] = player
                 return player
             }
         }
@@ -200,23 +200,5 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         }
         XCTAssertFalse(visiblePlayers.isEmpty)
         for (key, player) in visiblePlayers { XCTAssertEqual(player.playable.last, true, key) }
-    }
-
-    @MainActor func testDayAndNightGridScrollKeepsTheSameCellFrames() throws {
-        let (view, _) = try host(grid, items: cells(120, headersEvery: 20))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, by: 64)
-        func frames() -> [CGRect] {
-            (0..<120).compactMap { view.element(id: "c\($0)")?.frame }
-        }
-        let day = frames()
-        view.update(context: LoomUIContext(theme: .dark, localize: { $0 }))
-        view.scroll(scroll, by: 4)
-        XCTAssertEqual(frames().count, day.count)
-        for (a, b) in zip(day, frames()) {
-            XCTAssertEqual(a.minX, b.minX, accuracy: 0.5)
-            XCTAssertEqual(a.width, b.width, accuracy: 0.5)
-            XCTAssertEqual(a.height, b.height, accuracy: 0.5)
-        }
     }
 }

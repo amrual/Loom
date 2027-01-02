@@ -212,3 +212,33 @@ VStack {
         &[Value::string("done")]
     );
 }
+
+#[test]
+fn secret_code_normalizes_decimal_digits_without_showing_them() {
+    let replies = drive(
+        "decimal-secret",
+        r#"state size = 0
+VStack {
+    CodeField(count: 4).secretField("auth.code").onChange { size = newValue.length }.onTap { emit("done") }
+    Text(str(size)).id("length")
+}"#,
+        r#"{}
+{"action":"type","target":"@0.0","value":"７٩²"}
+{"action":"type","target":"@0.0","value":"۵६"}
+"#,
+    )
+    .unwrap();
+    assert_eq!(row(&replies[1], "length").string("text"), Some("2"));
+    assert!(replies[1].field("events").as_list().unwrap().is_empty());
+    assert_eq!(row(&replies[2], "length").string("text"), Some("4"));
+    assert_eq!(
+        replies[2].field("events").as_list().unwrap(),
+        &[Value::string("done")]
+    );
+    for reply in &replies {
+        let encoded = loom_tools::protocol::encode(reply);
+        for text in ["７٩", "۵६", r#""79""#, "7956"] {
+            assert!(!encoded.contains(text), "{encoded}");
+        }
+    }
+}

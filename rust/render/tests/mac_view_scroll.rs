@@ -20,6 +20,74 @@ fn size(width: f64, height: f64) -> Surface {
     Surface { viewport: Size { width, height }, renders_frames: true, ..Surface::default() }
 }
 
+#[test]
+fn prepending_rows_respects_each_held_key_until_its_list_scrolls_even_by_zero() {
+    use desktop_input::{Host, compiled};
+    use loom_runtime::{model::{SlotId, Value}, session::Event};
+
+    let document = compiled(include_str!("../../../Tests/Fixtures/held-two-scrolls.loom"));
+    let surface = size(200., 300.);
+    let rows_a: Vec<_> = (-9..=30).map(Input::Int).collect();
+    let rows_b: Vec<_> = (91..=130).map(Input::Int).collect();
+    for (both, release, expected) in [(false, false, [400., 0.]), (true, false, [400., 400.]), (true, true, [0., 400.])] {
+        let mut page = Page::open_owned(&document, Trust::Untrusted, &[], &[], surface, &mut Host).unwrap();
+        let initial = [
+            Event::Set(SlotId(1), Input::List(&rows_a[10..])),
+            Event::Set(SlotId(2), Input::List(&rows_b[10..])),
+        ];
+        page.step(&initial, &[], surface, &mut Host).unwrap();
+        let a = page.scroll_instance(Some("a")).unwrap();
+        let b = page.scroll_instance(Some("b")).unwrap();
+        assert_ne!(a, b);
+        let first = page.scroll_instance(None).unwrap();
+        assert_eq!(first, a);
+        assert_eq!(page.scroll_instance(Some("a")), Some(a));
+        assert_eq!(page.scroll_instance(Some("missing")), None);
+        assert!(page.named_instance("a1").is_some());
+        assert_eq!(page.scroll_instance(Some("a1")), None);
+        let owners = [a, b].map(|id| page.session().instances()[id as usize].identity);
+        let mut anchor = |scroll: u32| {
+            let layout = page.snapshot().unwrap().layout;
+            let element = layout.element(scroll as usize).unwrap();
+            let (list, index, y) = layout.held_row_in_view(element, 0.).unwrap();
+            let index = index as u32;
+            let Value::Int(key) = page.with_session(|s| s.with_row_keys(list, index..index + 1, |_, keys| keys[0])).unwrap() else {
+                panic!("expected an integer row key");
+            };
+            (key, y)
+        };
+        let (key_a, y_a) = anchor(first);
+        let (key_b, y_b) = anchor(b);
+        assert_eq!((key_a, y_a), (1, 50.));
+        assert_eq!((key_b, y_b), (101, 0.));
+        assert_eq!(anchor(a), (key_a, y_a));
+        assert_eq!(anchor(b), (key_b, y_b));
+        page.hold_row(Some(a), Some(Input::Int(key_a)), y_a, false).unwrap();
+        if both {
+            page.hold_row(Some(b), Some(Input::Int(key_b)), y_b, false).unwrap();
+        }
+        if release {
+            page.scroll_by_key(owners[0], 0., false).unwrap();
+            page.step(&[], &[], surface, &mut Host).unwrap();
+        }
+        let prepended = [
+            Event::Set(SlotId(1), Input::List(&rows_a)),
+            Event::Set(SlotId(2), Input::List(&rows_b)),
+        ];
+        let changes = if both { &prepended[..] } else { &prepended[..1] };
+        page.step(changes, &[], surface, &mut Host).unwrap();
+        let offsets = ["a", "b"].map(|name| {
+            let id = page.scroll_instance(Some(name)).unwrap();
+            let layout = page.snapshot().unwrap().layout;
+            let element = layout.element(id as usize).unwrap();
+            (layout.identity(element), layout.layout.offset(element).y)
+        });
+        assert_eq!(offsets, [(owners[0], expected[0]), (owners[1], expected[1])]);
+        assert_eq!(page.inspected_frame(page.named_instance("a1").unwrap()).unwrap().y, if release { 450. } else { 50. });
+        assert_eq!(page.inspected_frame(page.named_instance("b101").unwrap()).unwrap().y, 0.);
+    }
+}
+
 /// `HorizontalScrollViewTests.source`, with ids on the two scroll views.
 fn strip_page(count: usize, reveal: &str, center: bool) -> String {
     let center = if center { ", justify: .center" } else { "" };
@@ -690,4 +758,115 @@ fn an_initial_column_target_survives_an_empty_list_then_moves_to_a_distant_colum
     select(&mut screen, "c20");
     let frame = screen.place("c20");
     assert!(frame.x >= -0.5 && frame.x + frame.width <= 300.5, "{frame:?}");
+}
+
+#[test]
+fn a_plain_strip_prefers_vertical_deltas_and_passes_the_wheel_when_it_fits() {
+    let mut screen = open(12, "", false, false);
+    screen.scroll(ON_STRIP, -30., 0., true);
+    assert_eq!(strip(&screen), 30.);
+    screen.scroll(ON_STRIP, 50., -10., true);
+    assert_eq!(strip(&screen), 40.);
+
+    let mut fitting = open(2, "", false, false);
+    fitting.scroll(ON_STRIP, 0., -40., true);
+    assert_eq!((strip(&fitting), fitting.offset("page").y), (0., 40.));
+}
+
+#[test]
+fn a_wheel_moves_the_tappable_card_under_the_pointer() {
+    let mut screen = open(12, "", false, false);
+    screen.scroll(ON_STRIP, -200., 0., true);
+    assert_eq!(strip(&screen), 200.);
+    let hit = screen.page.control_hit(ON_STRIP).unwrap().unwrap();
+    assert!(screen.page.anchor(hit.instance, None).unwrap().is_some());
+    let shown = screen.page.snapshot().unwrap();
+    let element = shown.layout.element(hit.instance as usize).unwrap();
+    assert_eq!(shown.layout.id(shown.session, element), "t3");
+}
+
+#[test]
+fn a_horizontal_only_strip_routes_vertical_gestures_to_its_list() {
+    use desktop_input::Wheel;
+    use loom_runtime::controls::wheel::Phase;
+
+    let source = r#"ScrollView {
+        VStack(spacing: 0) {
+            Rect().frame(height: 300).fillWidth()
+            ScrollView(.horizontal, wheel: "horizontal") {
+                for i in range(12) key i { Rect().frame(width: 90, height: 74).background(.card).id("t\(i)") }
+            }.id("strip")
+            Rect().frame(height: 400).fillWidth()
+        }
+    }.id("page")"#;
+    let surface = Surface { host_row_tracks: true, host_window_input: true, ..size(300., 400.) };
+    let mut gesture = Screen::open(source, surface);
+    for phase in [Phase::MayBegin, Phase::Began] {
+        gesture.turn(Wheel { point: ON_STRIP, delta: at(0., 0.), precise: true, phase, momentum: Phase::None });
+    }
+    assert_eq!(gesture.offset("page").y, 0.);
+    gesture.turn(Wheel { point: ON_STRIP, delta: at(0., -20.), precise: true, phase: Phase::Changed, momentum: Phase::None });
+    assert_eq!((strip(&gesture), gesture.offset("page").y), (0., 20.));
+}
+
+#[test]
+fn each_list_keeps_its_anchor_until_its_own_scroll() {
+    use desktop_input::{Host, Wheel, near};
+    use loom_runtime::{controls::wheel::Phase, model::Value, session::Event};
+    let source = include_str!("../../../Tests/Fixtures/held-two-scrolls.loom");
+    let surface = Surface { host_row_tracks: true, host_window_input: true, ..size(200., 300.) };
+    let rows = |first, last| (first..=last).map(Input::Int).collect::<Vec<_>>();
+    for action in ["hold", "programmatic", "gesture"] {
+        let mut screen = Screen::open(source, surface);
+        let (a, b) = (screen.slot("rowsA"), screen.slot("rowsB"));
+        let initial = [Event::Set(a, Input::List(&rows(1, 30))), Event::Set(b, Input::List(&rows(101, 130)))];
+        screen.page.step(&initial, &[], surface, &mut Host).unwrap();
+        let [left, right] = ["a", "b"].map(|name| screen.page.named_instance(name).unwrap());
+        let other = screen.page.scroll_instance(Some("b")).unwrap();
+        let mut anchor = |instance: u32| {
+            let shown = screen.page.snapshot().unwrap();
+            let scroll = shown.layout.element(instance as usize).unwrap();
+            let (list, index, offset) = shown.layout.held_row_in_view(scroll, 0.).unwrap();
+            let index = index as u32;
+            let key = screen.page.with_session(|s| s.with_row_keys(list, index..index + 1, |_, keys| keys[0])).unwrap();
+            let Value::Int(key) = key else { panic!() };
+            (key, offset)
+        };
+        let (first, second) = (anchor(left), anchor(right));
+        assert_eq!(anchor(other), second);
+        assert_ne!(first.0, second.0);
+        for (instance, (key, y)) in [(left, first), (right, second)] {
+            screen.page.hold_row(Some(instance), Some(Input::Int(key)), y, false).unwrap();
+        }
+        if action == "programmatic" {
+            let id = screen.page.session().instances()[left as usize].identity;
+            screen.page.scroll_by_key(id, -screen.offset("a").y, false).unwrap();
+            screen.frame();
+        } else if action == "gesture" {
+            let rect = screen.place("a");
+            let point = at(rect.x + rect.width / 2., rect.y + rect.height / 2.);
+            for (dy, phase) in [(0., Phase::Began), (-5., Phase::Changed), (5., Phase::Changed)] {
+                screen.turn(Wheel { point, delta: at(0., dy), precise: true, phase, momentum: Phase::None });
+                screen.frame();
+            }
+        }
+        let merged = [Event::Set(a, Input::List(&rows(-9, 30))), Event::Set(b, Input::List(&rows(91, 130)))];
+        screen.page.step(&merged, &[], surface, &mut Host).unwrap();
+        if action == "hold" {
+            assert!(near(screen.place("a1").y, 50., 0.5));
+            assert!(near(screen.place("b101").y, 0., 0.5));
+        }
+        let expected = if action == "hold" { 10. * 40. } else { 0. };
+        assert!(near(screen.offset("a").y, expected, 0.5), "{action} {:?}", screen.offset("a"));
+        assert!(near(screen.offset("b").y, 10. * 40., 0.5));
+        if action == "gesture" {
+            let right = screen.page.scroll_instance(Some("b")).unwrap();
+            screen.page.hold_row(Some(right), None, 0., false).unwrap();
+            let id = screen.page.session().instances()[right as usize].identity;
+            screen.page.scroll_by_key(id, -screen.offset("b").y, false).unwrap();
+            screen.frame();
+            screen.set("rowsB", Input::List(&rows(81, 130)));
+            assert!(near(screen.offset("b").y, 0., 0.5));
+        }
+    }
 }

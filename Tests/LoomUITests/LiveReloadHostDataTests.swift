@@ -82,12 +82,13 @@ final class LiveReloadHostDataTests: LoomUITestCase {
             }
             """)
         }
-        for (direction, distance, expected) in [(NSUserInterfaceLayoutDirection.leftToRight, CGFloat(70), CGFloat(70)), (.rightToLeft, -680, 0)] {
+        for (direction, distance, expected) in [(NSUserInterfaceLayoutDirection.leftToRight, Int32(70), CGFloat(70)), (.rightToLeft, -680, 0)] {
             let view = openPage(document: try screen("Old"), frame: NSRect(x: 0, y: 0, width: 320, height: 300))
             view.userInterfaceLayoutDirection = direction
             keepWindow(view, style: [.titled])
             view.updateNow()
-            view.scroll(try XCTUnwrap(view.element(id: "strip")), by: distance)
+            let frame = try XCTUnwrap(view.element(id: "strip")).frame
+            view.scrollWheel(with: wheel(dx: -distance), at: CGPoint(x: frame.midX, y: frame.midY))
             XCTAssertEqual(view.element(id: "strip")?.scrollOffset.x, expected)
             let next = try screen("New")
             LoomMacPageView.replaceAppearance { view.reload(context: LoomUIContext(theme: .dark, localize: { $0 }), document: next) }

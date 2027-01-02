@@ -50,10 +50,10 @@ public final class HostWebPage: PlatformWebView {
     private(set) var pane: HostWebPane?
     private var handler: ((PlatformWebEvent) -> Void)?
     private var items: (back: [HostWebHistoryItem], forward: [HostWebHistoryItem]) = ([], [])
-    private var answers: [UInt32: (Result<Any?, PlatformWebScriptError>) -> Void] = [:]
+    private static let noAnswer: Result<Any?, PlatformWebScriptError> = .failure(PlatformWebScriptError("The page didn't answer."))
+    private let answers = HostReplies<Result<Any?, PlatformWebScriptError>>()
     private let loads = HostWebLoads()
     private let loaders: HostWebLoaders
-    private var lastCall: UInt32 = 0
 
     init(_ options: [String: Any]?, loaders: [String: PlatformWebViewSetup.Loader] = [:], pane: HostWebPane?, _ handler: @escaping (PlatformWebEvent) -> Void) {
         self.loaders = HostWebLoaders(loaders)
@@ -136,8 +136,7 @@ public final class HostWebPage: PlatformWebView {
     public func commit(_ text: String, as action: String = "commit") { send(action, ["text": text]) }
 
     public func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) {
-        let kinds: [LoomWebkitInputKind] = [.move, .press, .release]
-        guard let kind = kinds.indices.contains(Int(kind)) ? kinds[Int(kind)] : nil else { return }
+        guard kind < 3, let kind = LoomWebkitInputKind(rawValue: kind) else { return }
         _ = loom_webkit_input(id, LoomWebkitInput(kind: kind, x: point.x, y: point.y, dx: 0, dy: 0, button: button, clicks: clicks, modifiers: modifiers))
     }
 
@@ -210,23 +209,15 @@ public final class HostWebPage: PlatformWebView {
     }
 
     private func ask(_ action: String, _ values: [String: Any], _ answer: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
-        lastCall += 1
-        let call = lastCall
-        answers[call] = answer
-        if !send(action, ticket: call, values) { self.answer(call, nil, error: "The page didn't answer.") }
+        let call = answers.add(answer)
+        if !send(action, ticket: call, values) { answers.answer(call, Self.noAnswer) }
     }
 
     private func answer(_ call: UInt32, _ value: String?, error: String?) {
-        guard let answer = answers.removeValue(forKey: call) else { return }
-        if let error { return answer(.failure(PlatformWebScriptError(error))) }
-        answer(.success(value.flatMap(HostWebText.value)))
+        answers.remove(call)?(error.map { .failure(PlatformWebScriptError($0)) } ?? .success(value.flatMap(HostWebText.value)))
     }
 
-    private func failAnswers() {
-        let waiting = answers.values
-        answers = [:]
-        for answer in waiting { answer(.failure(PlatformWebScriptError("The page didn't answer."))) }
-    }
+    private func failAnswers() { answers.removeAll().forEach { $0(Self.noAnswer) } }
 
     private func change(_ history: LoomWebkitHistory) {
         let items = HostWebHistoryItem.items((0 ..< history.back + history.forward).map { Int(loom_webkit_item(history, $0)) }, known: items.back + items.forward)
@@ -250,7 +241,8 @@ public final class HostWebPage: PlatformWebView {
             handler?(.decide(request, PlatformReply(fallback: false, answer)))
         case .failed:
             let reasons: [PlatformWebLoadError] = [.other, .cancelled, .interrupted, .hostNotFound, .fileNotFound]
-            handler?(.failed(reasons[Int(event.code)], isCommitted: event.flag))
+            let reason = reasons.indices.contains(Int(event.code)) ? reasons[Int(event.code)] : .other
+            handler?(.failed(reason, isCommitted: event.flag))
         case .title: handler?(.title(text))
         case .progress: handler?(.progress(event.value))
         case .historyChanged: if event.flag { handler?(.canGoBack(event.code != 0)) }

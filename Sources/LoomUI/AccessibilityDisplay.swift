@@ -31,8 +31,10 @@ public enum LoomAccessibilityDisplay {
     public static func refresh() {
         settings.refresh()
         let reduced = reduceMotion()
-        for owner in LoomRustSession.owners {
-            (owner as? LoomMacPageView)?.reducedMotion = reduced
+        let opaque = reduceTransparency()
+        for case let owner as LoomMacPageView in LoomRustSession.owners {
+            owner.reducedMotion = reduced
+            owner.reducedTransparency = opaque
         }
     }
 }

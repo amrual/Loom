@@ -13,11 +13,6 @@ public protocol LoomNativeAnimatedControl: LoomNativeControl, LoomKeyframedContr
 
 extension LoomKeyframes {
     var drivesControl: Bool { !params.isEmpty || !events.isEmpty }
-
-    func controlParameters(after elapsed: Double) -> [String: Double]? {
-        var timeline = LoomControlKeyframeTimeline(self, start: 0)
-        return timeline.step(at: elapsed, reduced: false).values
-    }
 }
 
 final class LoomControlTimeline {

@@ -7,10 +7,6 @@ public enum LoomPresentationHostPlan {
     public static let standInPollInterval = 0.05
     public static let standInFadeDuration = 0.1
 
-    public static func originalFrame(elementFrame: CGRect, offset: CGPoint) -> CGRect {
-        elementFrame.offsetBy(dx: offset.x, dy: offset.y)
-    }
-
     public static func parkedFrame(snapshotFrame: CGRect?, launchFrame: CGRect) -> CGRect { snapshotFrame ?? launchFrame }
 
     public static func shouldMaskParked(cornerRadius: CGFloat) -> Bool {

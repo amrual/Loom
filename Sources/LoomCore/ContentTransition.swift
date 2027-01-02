@@ -52,14 +52,3 @@ public struct LoomContentTransition: Hashable {
         return sign == "-" || sign == "\u{2212}" ? -value : value
     }
 }
-
-public struct LoomSourceImageChange {
-    public let fade: Double
-    public let clearsWhilePending: Bool
-
-    public init(crossfade: Double?, hasPicture: @autoclosure () -> Bool, sameContent: Bool, sameName: Bool, waitingFade: Double = 0) {
-        let fade = crossfade.map { sameName ? waitingFade : sameContent && waitingFade == 0 ? 0 : $0 } ?? 0
-        self.fade = fade != 0 && hasPicture() ? fade : 0
-        clearsWhilePending = !sameContent && self.fade == 0
-    }
-}

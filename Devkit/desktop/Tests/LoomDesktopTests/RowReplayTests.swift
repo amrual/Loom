@@ -3,10 +3,10 @@
 import CLoomHost
 import LoomCompiler
 @testable import LoomCore
+@testable import LoomUI
 import XCTest
 
-final class RowReplayTests: ScreenTestCase {
-
+final class RowReplayTests: OpenStageTestCase {
     private let shelf = """
     state count = 0
     state late = false
@@ -28,26 +28,34 @@ final class RowReplayTests: ScreenTestCase {
     .fillWidth().fillHeight()
     """
 
-    private func shelf(_ picture: String, steps: Int, scrolls: Bool = false, reuses: Bool = true, each: @escaping (Screen, Int) -> Void = { _, _ in }) throws -> (picture: Data, replayed: Int) {
+    private func led(_ screen: Screen, _ size: CGSize, _ scale: Double, steps: Int, reuses: Bool, _ act: @escaping (Int) -> Void) throws -> Data {
+        var next = 0
+        screen.painter.reusesRows = reuses
+        let page = try XCTUnwrap(screen.leadPage())
+        loom_host_open_window(0, screen.title, Float(size.width), Float(size.height), false, false, page)
+        return try captureData(size, scale, step: { _ in
+            guard next < steps else { return false }
+            act(next)
+            next += 1
+            return true
+        })
+    }
+
+    private func shelf(_ picture: String, steps: Int, scrolls: Bool = false, reuses: Bool = true) throws -> (picture: Data, replayed: Int) {
         let folder = try temporaryFolder()
         let leaf = """
         <svg width="24" height="24" viewBox="0 0 24 24"><linearGradient id="g"><stop stop-color="#00aa44"/><stop offset="1" stop-color="#0044aa"/></linearGradient>\
         <path d="M12 2C18 6 22 10 20 20C10 22 4 16 2 6L7 9Z" fill="url(#g)"/><path d="M3 21L21 3" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>
         """
         try Data(leaf.utf8).write(to: folder.appendingPathComponent("leaf.svg"))
-        let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
-        try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/sample.png"), to: folder.appendingPathComponent("late.png"))
-        try Data(#"{"late": {"file": "late.png"}}"#.utf8).write(to: folder.appendingPathComponent("icons.json"))
         let page = folder.appendingPathComponent("page.loom"), size = CGSize(width: 160, height: 240)
         try Data(shelf.replacingOccurrences(of: "PICTURE", with: picture).utf8).write(to: page)
         let screen = try Screen(Options([page.path, "--icons", folder.path, "--size", "160,240"]))
         var earlier = 0
-        screen.painter.reusesRows = reuses
-        let picture = try film(screen, size, 2, steps: steps) { step in
+        let picture = try led(screen, size, 2, steps: steps, reuses: reuses) { step in
             if step == 0 { earlier = screen.replayedRows }
             screen.change(0) { $0.set("count", .int(step)) }
-            if scrolls { screen.scroll(CGPoint(x: 80, y: 120), dx: 0, dy: step == 5 ? 4 : -7, precise: true) }
-            each(screen, step)
+            if scrolls { loom_host_send_scroll(80, 120, 0, step == 5 ? 4 : -7) }
         }
         return (picture, screen.replayedRows - earlier)
     }
@@ -80,35 +88,11 @@ final class RowReplayTests: ScreenTestCase {
         }
     }
 
-    private let list = """
-    state rows = []
-    state open = -1
-    state marked = -1
-    state gone = -1
-    ScrollView {
-        VStack(spacing: 4) {
-            for row in rows key row {
-                if row != gone {
-                    HStack(spacing: 6) {
-                        Rect().fill("accent").frame(width: open == row ? 90 : 20, height: 20).opacity(open == row ? 0.4 : 1)
-                        if row == 3 { Circle().fill("red").frame(width: 8, height: 8).keyframes(opacity: [0.2, 1], duration: 0.05) }
-                        Text("Row \\(row)").font(size: 13)
-                        if marked == row { HStack { Rect().fill(open == row ? "accent" : "red").frame(width: 16, height: 16) }.transition("fade/0.2/linear|fade/0.2/linear") }
-                    }
-                    .padding(4).fillWidth().background(open == row ? "highlight" : "surface").transition("fade/0.2/linear|fade/0.2/linear")
-                }
-            }
-        }
-    }
-    .fillWidth().fillHeight()
-    """
-
-    private func play(of source: String? = nil, _ steps: Int, scale: Double = 2, reuses: Bool, _ act: @escaping (Int, Screen) -> Void) throws -> (picture: Data, replays: [Int]) {
+    private func play(of source: String, _ steps: Int, scale: Double = 2, reuses: Bool, _ act: @escaping (Int, Screen) -> Void) throws -> (picture: Data, replays: [Int]) {
         let size = CGSize(width: 260, height: 300)
-        let screen = try Screen(document: LoomCompiler.compile(source ?? list), title: "", size: size, state: ["rows": numbers(0..<40)])
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": .list((0..<40).map(Value.int))])
         var counts: [Int] = []
-        screen.painter.reusesRows = reuses
-        let picture = try film(screen, size, scale, steps: steps) { step in
+        let picture = try led(screen, size, scale, steps: steps, reuses: reuses) { step in
             counts.append(screen.replayedRows)
             act(step, screen)
         }
@@ -116,23 +100,19 @@ final class RowReplayTests: ScreenTestCase {
         return (picture, zip(counts.dropFirst(), counts).map { $0 - $1 })
     }
 
-    private func keptPictures(_ handle: UInt64) -> [LoomKeptPicture] {
-        (0..<loom_host_page_kept_picture(handle, 0).count).map { loom_host_page_kept_picture(handle, $0) }
-    }
-
-    private func compare(of source: String? = nil, _ steps: some Sequence<Int>, scale: Double = 2, _ act: @escaping (Int, Screen) -> Void) throws {
+    private func compare(of source: String, _ steps: some Sequence<Int>, scale: Double = 2, _ act: @escaping (Int, Screen) -> Void) throws {
         for count in steps {
             let painted = try play(of: source, count, scale: scale, reuses: false, act), replayed = try play(of: source, count, scale: scale, reuses: true, act)
             XCTAssertEqual(replayed.picture, painted.picture, "step \(count) at \(scale)x")
         }
     }
 
-    private func scrollAtEdge(_ step: Int, _ screen: Screen, lastDelta: Double) {
+    private func scrollAtEdge(_ step: Int, _ screen: Screen, lastDelta: Float) {
         switch step {
-        case 4, 5: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -7, precise: true)
+        case 4, 5: loom_host_send_scroll(100, 100, 0, -7)
         case 9: screen.change(0) { $0.set("tall", .double(231)) }
         case 13: screen.change(0) { $0.set("tall", .double(190)) }
-        case 17: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: lastDelta, precise: true)
+        case 17: loom_host_send_scroll(100, 100, 0, lastDelta)
         default: break
         }
     }
@@ -167,7 +147,11 @@ final class RowReplayTests: ScreenTestCase {
         XCTAssertEqual(replays[21], 7)
     }
 
-    private func messages(_ part: String, steps: Int, scale: Double = 1, resizes: Range<Int> = 0..<0, reuses: Bool) throws -> (picture: Data, replayed: Int, kept: Int, resting: Int) {
+    private func keptPictures(_ handle: UInt64) -> [LoomKeptPicture] {
+        (0..<loom_host_page_kept_picture(handle, 0).count).map { loom_host_page_kept_picture(handle, $0) }
+    }
+
+    private func messages(_ part: String, steps: Int, scale: Double = 1, reuses: Bool) throws -> (picture: Data, replayed: Int, kept: Int, resting: Int) {
         let size = CGSize(width: 200, height: 220)
         let document = try LoomCompiler.compile("""
         ScrollView { for n in \(Array(0..<20)) key n {
@@ -178,24 +162,15 @@ final class RowReplayTests: ScreenTestCase {
         for name in ["sample.png", "sample.gif"] { try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/" + name), to: folder.appendingPathComponent(name)) }
         try #"{"still": "sample.png", "moving": "sample.gif"}"#.write(to: media, atomically: true, encoding: .utf8)
         let screen = try Screen(document: document, title: "", size: size, state: [:], images: Images(icons: nil, media: media))
-        var time = 0.0, now = size, kept = 0
-        (screen.painter.reusesRows, screen.clock.uptime) = (reuses, { time })
-        let picture = try captureData(size, scale, frame: { screen.frame(now, scale: $0, time: time) }, step: { step in
-            guard step < steps else {
-                guard let page = screen.hostedPage?.handle else { XCTFail("Missing hosted page"); return false }
-                kept = Int(loom_host_page_kept_picture(page, 0).rows)
-                if reuses, part.contains("still") { XCTAssertEqual(Set(self.keptPictures(page).map(\.tint)).subtracting([0]).count, 2, "each color of the mask is kept") }
-                return false
+        let picture = try led(screen, size, scale, steps: steps, reuses: reuses) { step in
+            if step % 3 != 2 {
+                loom_host_send_scroll(60, 60, 0, step % 7 == 6 ? 5.5 : -4)
             }
-            time = Double(step + 1) / 60
-            if resizes.contains(step) {
-                now.width = size.width - CGFloat(step * 7 % 60)
-            } else if step % 3 != 2 {
-                screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: step % 7 == 6 ? 5.5 : -4, precise: true)
-            }
-            if step == 9 { screen.move(CGPoint(x: 80, y: 90), held: false) }
-            return true
-        })
+            if step == 9 { loom_host_send_mouse(0, 80, 90, false, 0) }
+        }
+        let handle = try XCTUnwrap(screen.hostedPage?.handle)
+        let kept = Int(loom_host_page_kept_picture(handle, 0).rows)
+        if reuses, part.contains("still") { XCTAssertEqual(Set(keptPictures(handle).map(\.tint)).subtracting([0]).count, 2, "each color of the mask is kept") }
         var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")]))
         return (picture, try XCTUnwrap(counts.count()), kept, try XCTUnwrap(counts.count()))
     }
@@ -222,24 +197,31 @@ final class RowReplayTests: ScreenTestCase {
     }
 
     func testARowThatScrolledAwayLetsGoOfASecret() throws {
-        let size = CGSize(width: 120, height: 200), screen = try make("ScrollView { for n in \(Array(0..<20)) key n { VStack { Text(\"\").secretText(\"code\").frame(width: 80, height: 30) } } }.fillWidth().fillHeight()", size: size)
-        screen.setSecretText("a1234", for: "code")
+        let size = CGSize(width: 120, height: 200)
+        window = LoomViewWindow(size: size)
+        let source = "ScrollView { for n in \(Array(0..<20)) key n { VStack { Text(\"\").secretText(\"code\").frame(width: 80, height: 30) } } }.fillWidth().fillHeight()"
+        let view = try LoomView(document: LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        stage = try DesktopStage(window, title: "Secret")
+        stage.show()
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        view.setSecretText("a1234", for: "code")
         var texts: [UInt32] = [], kept: [UInt32]?
-        _ = try captureData(size, 1, frame: { screen.frame(size, scale: $0, time: 1) }, step: { step in
-            switch step {
-            case 0:
+        ledSteps([
+            {
                 var rows = screen.runtime.pageSession?.handle?.observe([.string("mountedRowCount")])
                 XCTAssertEqual(rows?.count(), 20)
-                texts = screen.privateBlocks
-                screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: -200, precise: true)
-            case 2: screen.setSecretText(nil, for: "code")
-            case 5: kept = texts.filter { loom_text_ascent($0) > 0 }
-            default: break
-            }
-            return step < 5
-        })
+                let page = screen.hostedPage?.handle ?? 0
+                texts = (0..<21).map { loom_text_private_block(page, $0) }.filter { $0 != 0 }
+                loom_host_send_scroll(60, 60, 0, -200)
+            },
+            {},
+            { view.setSecretText(nil, for: "code") },
+            {},
+            {},
+            { kept = texts.filter { loom_text_ascent($0) > 0 } },
+        ])
         XCTAssertEqual(texts.count, 20)
         XCTAssertEqual(kept, [])
     }
-
 }

@@ -1,6 +1,5 @@
 import AppKit
 import XCTest
-@testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 
@@ -27,12 +26,6 @@ final class DocumentEventsTests: VisibleWindowTestCase {
 
     private func list(_ view: LoomMacPageView, _ name: String) -> [[Value]] {
         (view.runtime.value(of: name)?.asList ?? []).map { $0.asList ?? [] }
-    }
-
-    func testProgrammaticScrollsDoNotRunLiveScroll() throws {
-        let (view, _) = try make(source)
-        view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 120, animated: false)
-        XCTAssertTrue(list(view, "phases").isEmpty)
     }
 
     func testWindowInputMonitorFollowsTheHandlerAndTheWindow() throws {

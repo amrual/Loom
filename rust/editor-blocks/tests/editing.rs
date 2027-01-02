@@ -2,6 +2,8 @@
 
 use loom_editor_blocks::*;
 
+mod canvas;
+
 fn run(text: &str) -> Vec<Run> {
     match text {
         "" => Vec::new(),
@@ -826,6 +828,84 @@ fn deleting_rows_shrinks_and_moves_cells_that_span_them() {
 }
 
 #[test]
+fn tab_and_shift_tab_cross_rows_shortened_by_spans() {
+    let mut tall = editor(vec![row_spanning(2), paragraph("after", "end")], 0, 0);
+    tall.execute(Command::Move { movement: Movement::DocumentStart, extending: false });
+    for mark in ["1", "2", "3", "4", "5", "6"] {
+        tall.execute(Command::InsertText(mark.into()));
+        tall.execute(Command::Tab { backwards: false });
+    }
+    assert_eq!(shape(&tall.document().blocks), "table('1tall'|'2top'|'3mid'|'4left'|'5right') '6end'");
+
+    let mut back = editor(vec![row_spanning(2)], 0, 0);
+    back.execute(Command::Move { movement: Movement::DocumentEnd, extending: false });
+    for mark in ["1", "2", "3", "4", "5"] {
+        back.execute(Command::InsertText(mark.into()));
+        back.execute(Command::Tab { backwards: true });
+    }
+    assert_eq!(shape(&back.document().blocks), "table('5tall'|'4top'|'3mid'|'2left'|'right1')");
+
+    let mut two = row_spanning(2);
+    let Kind::Table(table) = &mut two.kind else { unreachable!() };
+    table.rows.pop();
+    let mut leaving = editor(vec![two, paragraph("after", "end")], 0, 0);
+    leaving.execute(Command::Move { movement: Movement::DocumentStart, extending: false });
+    for _ in 0..3 {
+        leaving.execute(Command::Tab { backwards: false });
+    }
+    leaving.execute(Command::InsertText("x".into()));
+    assert_eq!(shape(&leaving.document().blocks), "table('tall'|'top'|'mid') 'xend'");
+
+    let mut wide = editor(vec![spanning(), paragraph("after", "end")], 0, 0);
+    wide.execute(Command::Move { movement: Movement::DocumentStart, extending: false });
+    for mark in ["1", "2", "3", "4"] {
+        wide.execute(Command::InsertText(mark.into()));
+        wide.execute(Command::Tab { backwards: false });
+    }
+    assert_eq!(shape(&wide.document().blocks), "table('1over'|'2one'|'3two') '4end'");
+
+    let mut wide_back = editor(vec![spanning()], 0, 0);
+    wide_back.execute(Command::Move { movement: Movement::DocumentEnd, extending: false });
+    for mark in ["1", "2", "3"] {
+        wide_back.execute(Command::InsertText(mark.into()));
+        wide_back.execute(Command::Tab { backwards: true });
+    }
+    assert_eq!(shape(&wide_back.document().blocks), "table('3over'|'2one'|'two1')");
+
+    let mut covered = row_spanning(2);
+    let Kind::Table(table) = &mut covered.kind else { unreachable!() };
+    table.rows[0].cells[1].row_span = 2;
+    table.rows[1].cells.clear();
+    let mut skip = editor(vec![covered.clone(), paragraph("after", "end")], 0, 0);
+    skip.execute(Command::Move { movement: Movement::DocumentStart, extending: false });
+    for mark in ["1", "2", "3", "4", "5"] {
+        skip.execute(Command::InsertText(mark.into()));
+        skip.execute(Command::Tab { backwards: false });
+    }
+    assert_eq!(shape(&skip.document().blocks), "table('1tall'|'2top'|'3left'|'4right') '5end'");
+
+    let mut skip_back = editor(vec![covered], 0, 0);
+    skip_back.execute(Command::Move { movement: Movement::DocumentEnd, extending: false });
+    for mark in ["1", "2", "3", "4"] {
+        skip_back.execute(Command::InsertText(mark.into()));
+        skip_back.execute(Command::Tab { backwards: true });
+    }
+    assert_eq!(shape(&skip_back.document().blocks), "table('4tall'|'3top'|'2left'|'right1')");
+
+    let mut trailing = row_spanning(2);
+    let Kind::Table(table) = &mut trailing.kind else { unreachable!() };
+    table.rows[0].cells[1].row_span = 2;
+    table.rows[1].cells.clear();
+    table.rows.pop();
+    let mut exit_covered = editor(vec![trailing, paragraph("after", "end")], 0, 0);
+    exit_covered.execute(Command::Move { movement: Movement::DocumentStart, extending: false });
+    exit_covered.execute(Command::Tab { backwards: false });
+    exit_covered.execute(Command::Tab { backwards: false });
+    exit_covered.execute(Command::InsertText("x".into()));
+    assert_eq!(shape(&exit_covered.document().blocks), "table('tall'|'top') 'xend'");
+}
+
+#[test]
 fn a_colour_goes_to_the_selected_column_and_typing_drops_the_selection() {
     let mut editor = editor(vec![table(["a", "b"])], 0, 0);
     select_columns(&mut editor, 1, 1);
@@ -991,6 +1071,213 @@ fn a_caret_key_and_select_all_drop_the_selected_column() {
         editor.execute(command);
         assert_eq!(editor.table_selection(), None);
     }
+}
+
+fn copied_table_snapshot(clip: &Clip) -> (Vec<f64>, Vec<Vec<(u32, u32)>>, String) {
+    assert_eq!(clip.blocks.len(), 1);
+    let Kind::Table(table) = &clip.blocks[0].kind else { panic!("a table") };
+    let spans = table
+        .rows
+        .iter()
+        .map(|row| row.cells.iter().map(|cell| (cell.column_span, cell.row_span)).collect())
+        .collect();
+    (table.column_widths.clone(), spans, shape(&clip.blocks))
+}
+
+fn cell_block(id: &str, text: &str, column_span: u32, row_span: u32) -> Cell {
+    Cell {
+        id: BlockId(id.into()),
+        blocks: vec![paragraph(&format!("{id}p"), text)],
+        background: None,
+        alignment: Alignment::Center,
+        vertical_alignment: VerticalAlignment::Top,
+        header: false,
+        column_span,
+        row_span,
+    }
+}
+
+#[test]
+fn copying_selected_columns_and_rows_follows_visual_grid_with_row_spans() {
+    let table_id = BlockId("table".into());
+
+    let mut editor_col0 = editor(vec![row_spanning(2)], 0, 0);
+    select_columns(&mut editor_col0, 0, 0);
+    let col0 = editor_col0.copy(ClipMedia::Withheld).expect("col 0");
+    assert_eq!(
+        copied_table_snapshot(&col0),
+        (vec![120.], vec![vec![(1, 2)], vec![], vec![(1, 1)]], "table('tall'|'left')".into())
+    );
+    assert_eq!(col0.text, "tall\n\nleft");
+
+    let mut editor_col1 = editor(vec![row_spanning(2)], 0, 0);
+    select_columns(&mut editor_col1, 1, 1);
+    let col1 = editor_col1.copy(ClipMedia::Withheld).expect("col 1");
+    assert_eq!(
+        copied_table_snapshot(&col1),
+        (vec![120.], vec![vec![(1, 1)], vec![(1, 1)], vec![(1, 1)]], "table('top'|'mid'|'right')".into())
+    );
+    assert_eq!(col1.text, "top\nmid\nright");
+
+    let mut editor_row0 = editor(vec![row_spanning(2)], 0, 0);
+    editor_row0.execute(Command::SelectTable { table: table_id.clone(), columns: false, first: 0, last: 0 });
+    let row0 = editor_row0.copy(ClipMedia::Withheld).expect("row 0");
+    assert_eq!(
+        copied_table_snapshot(&row0),
+        (vec![120., 120.], vec![vec![(1, 1), (1, 1)]], "table('tall'|'top')".into())
+    );
+    assert_eq!(row0.text, "tall\ttop");
+
+    let mut editor_row1 = editor(vec![row_spanning(2)], 0, 0);
+    editor_row1.execute(Command::SelectTable { table: table_id.clone(), columns: false, first: 1, last: 1 });
+    let row1 = editor_row1.copy(ClipMedia::Withheld).expect("row 1");
+    assert_eq!(
+        copied_table_snapshot(&row1),
+        (vec![120., 120.], vec![vec![(1, 1), (1, 1)]], "table('tall'|'mid')".into())
+    );
+    assert_eq!(row1.text, "tall\tmid");
+
+    let mut editor_row2 = editor(vec![row_spanning(2)], 0, 0);
+    editor_row2.execute(Command::SelectTable { table: table_id, columns: false, first: 2, last: 2 });
+    let row2 = editor_row2.copy(ClipMedia::Withheld).expect("row 2");
+    assert_eq!(
+        copied_table_snapshot(&row2),
+        (vec![120., 120.], vec![vec![(1, 1), (1, 1)]], "table('left'|'right')".into())
+    );
+    assert_eq!(row2.text, "left\tright");
+}
+
+#[test]
+fn copying_selected_columns_and_rows_clips_column_spans_and_mixed_spans() {
+    let table_id = BlockId("table".into());
+
+    let mut col0_editor = editor(vec![spanning()], 0, 0);
+    select_columns(&mut col0_editor, 0, 0);
+    let col0 = col0_editor.copy(ClipMedia::Withheld).expect("col 0");
+    assert_eq!(
+        copied_table_snapshot(&col0),
+        (vec![120.], vec![vec![(1, 1)], vec![(1, 1)]], "table('over'|'one')".into())
+    );
+    assert_eq!(col0.text, "over\none");
+
+    let mut col1_editor = editor(vec![spanning()], 0, 0);
+    select_columns(&mut col1_editor, 1, 1);
+    let col1 = col1_editor.copy(ClipMedia::Withheld).expect("col 1");
+    assert_eq!(
+        copied_table_snapshot(&col1),
+        (vec![120.], vec![vec![(1, 1)], vec![(1, 1)]], "table('over'|'two')".into())
+    );
+    assert_eq!(col1.text, "over\ntwo");
+
+    let mut both_editor = editor(vec![spanning()], 0, 0);
+    select_columns(&mut both_editor, 0, 1);
+    let both = both_editor.copy(ClipMedia::Withheld).expect("cols 0..=1");
+    assert_eq!(
+        copied_table_snapshot(&both),
+        (vec![120., 120.], vec![vec![(2, 1)], vec![(1, 1), (1, 1)]], "table('over'|'one'|'two')".into())
+    );
+    assert_eq!(both.text, "over\none\ttwo");
+
+    let mixed = block(
+        "table",
+        Kind::Table(Table {
+            column_widths: vec![100., 120., 140.],
+            rows: vec![
+                Row { id: BlockId("r0".into()), height: None, cells: vec![cell_block("big", "big", 2, 2), cell_block("r0c2", "r0c2", 1, 1)] },
+                Row { id: BlockId("r1".into()), height: None, cells: vec![cell_block("r1c2", "r1c2", 1, 1)] },
+                Row {
+                    id: BlockId("r2".into()),
+                    height: None,
+                    cells: vec![cell_block("r2c0", "r2c0", 1, 1), cell_block("r2c1", "r2c1", 1, 1), cell_block("r2c2", "r2c2", 1, 1)],
+                },
+            ],
+            compact: false,
+            bordered: true,
+        }),
+    );
+
+    let mut mixed_cols = editor(vec![mixed.clone()], 0, 0);
+    select_columns(&mut mixed_cols, 1, 2);
+    let cols12 = mixed_cols.copy(ClipMedia::Withheld).expect("cols 1..=2");
+    assert_eq!(
+        copied_table_snapshot(&cols12),
+        (
+            vec![120., 140.],
+            vec![vec![(1, 2), (1, 1)], vec![(1, 1)], vec![(1, 1), (1, 1)]],
+            "table('big'|'r0c2'|'r1c2'|'r2c1'|'r2c2')".into(),
+        )
+    );
+    assert_eq!(cols12.text, "big\tr0c2\nr1c2\nr2c1\tr2c2");
+
+    let mut mixed_col1 = editor(vec![mixed.clone()], 0, 0);
+    select_columns(&mut mixed_col1, 1, 1);
+    let mcol1 = mixed_col1.copy(ClipMedia::Withheld).expect("col 1");
+    assert_eq!(
+        copied_table_snapshot(&mcol1),
+        (vec![120.], vec![vec![(1, 2)], vec![], vec![(1, 1)]], "table('big'|'r2c1')".into())
+    );
+    assert_eq!(mcol1.text, "big\n\nr2c1");
+
+    let mut mixed_rows = editor(vec![mixed.clone()], 0, 0);
+    mixed_rows.execute(Command::SelectTable { table: table_id.clone(), columns: false, first: 1, last: 2 });
+    let rows12 = mixed_rows.copy(ClipMedia::Withheld).expect("rows 1..=2");
+    assert_eq!(
+        copied_table_snapshot(&rows12),
+        (
+            vec![100., 120., 140.],
+            vec![vec![(2, 1), (1, 1)], vec![(1, 1), (1, 1), (1, 1)]],
+            "table('big'|'r1c2'|'r2c0'|'r2c1'|'r2c2')".into(),
+        )
+    );
+    assert_eq!(rows12.text, "big\tr1c2\nr2c0\tr2c1\tr2c2");
+
+    let mut mixed_row0 = editor(vec![mixed], 0, 0);
+    mixed_row0.execute(Command::SelectTable { table: table_id.clone(), columns: false, first: 0, last: 0 });
+    let row0 = mixed_row0.copy(ClipMedia::Withheld).expect("row 0");
+    assert_eq!(
+        copied_table_snapshot(&row0),
+        (vec![100., 120., 140.], vec![vec![(2, 1), (1, 1)]], "table('big'|'r0c2')".into())
+    );
+    assert_eq!(row0.text, "big\tr0c2");
+
+    let center_span = block(
+        "table",
+        Kind::Table(Table {
+            column_widths: vec![120., 120., 120.],
+            rows: vec![
+                Row {
+                    id: BlockId("r0".into()),
+                    height: None,
+                    cells: vec![cell_block("a", "a", 1, 1), cell_block("b", "b", 1, 2), cell_block("c", "c", 1, 1)],
+                },
+                Row {
+                    id: BlockId("r1".into()),
+                    height: None,
+                    cells: vec![cell_block("d", "d", 1, 1), cell_block("e", "e", 1, 1)],
+                },
+                Row {
+                    id: BlockId("r2".into()),
+                    height: None,
+                    cells: vec![cell_block("f", "f", 1, 1), cell_block("g", "g", 1, 1), cell_block("h", "h", 1, 1)],
+                },
+            ],
+            compact: false,
+            bordered: true,
+        }),
+    );
+
+    let mut center_editor = editor(vec![center_span], 0, 0);
+    center_editor.execute(Command::SelectTable { table: table_id, columns: false, first: 1, last: 2 });
+    let center_clip = center_editor.copy(ClipMedia::Withheld).expect("rows 1..=2 with center row_span");
+    assert_eq!(
+        copied_table_snapshot(&center_clip),
+        (
+            vec![120., 120., 120.],
+            vec![vec![(1, 1), (1, 1), (1, 1)], vec![(1, 1), (1, 1), (1, 1)]],
+            "table('d'|'b'|'e'|'f'|'g'|'h')".into(),
+        )
+    );
+    assert_eq!(center_clip.text, "d\tb\te\nf\tg\th");
 }
 
 /// An app that draws what the answers say: the copy stays equal to the document, and a number reported free
@@ -1213,4 +1500,123 @@ fn paragraph_back_stops_inside_a_multiline_list_item() {
         assert_eq!(editor.selection(), (end, end - 3), "{separator:?}");
         assert_eq!(move_by(&mut editor, Movement::ParagraphBackward), 1);
     }
+}
+
+fn col_spanning_for_ops() -> Block {
+    let mut block = table(["wide", "end"]);
+    let Kind::Table(model) = &mut block.kind else { unreachable!() };
+    model.column_widths = vec![120., 120., 120.];
+    model.rows[0].cells[0].column_span = 2;
+    let template = model.rows[0].cells[1].clone();
+    let cell = |id: &str, text: &str| {
+        let mut cell = template.clone();
+        cell.id = BlockId(id.into());
+        cell.blocks = vec![paragraph(&format!("{id}p"), text)];
+        cell
+    };
+    model.rows.push(Row {
+        id: BlockId("r1".into()),
+        height: None,
+        cells: vec![cell("c0", "0"), cell("c1", "1"), cell("c2", "2")],
+    });
+    block
+}
+
+fn editor_at_cell(block: Block, columns: bool, first: usize) -> Editor {
+    let mut editor = editor(vec![block], 0, 0);
+    let table_id = editor.document().blocks[0].id.clone();
+    editor.execute(Command::SelectTable { table: table_id, columns, first, last: first });
+    let pos = editor.selection().1;
+    editor.execute(Command::Select { anchor: pos, head: pos });
+    editor
+}
+
+#[test]
+fn insert_and_delete_column_at_caret_follow_visual_columns_with_spans() {
+    let mut row_left = editor_at_cell(row_spanning(2), false, 1);
+    row_left.execute(Command::InsertColumn { left: true });
+    assert_eq!(
+        shape(&row_left.document().blocks),
+        "table('tall'|''|'top'|''|'mid'|'left'|''|'right')"
+    );
+    assert_eq!(grid(&row_left), [vec![(1, 2), (1, 1), (1, 1)], vec![(1, 1), (1, 1)], vec![(1, 1), (1, 1), (1, 1)]]);
+
+    let mut row_del = editor_at_cell(row_spanning(2), false, 1);
+    row_del.execute(Command::DeleteColumns);
+    assert_eq!(shape(&row_del.document().blocks), "table('tall'|'left')");
+    assert_eq!(grid(&row_del), [vec![(1, 2)], vec![], vec![(1, 1)]]);
+
+    let mut col_left = editor_at_cell(col_spanning_for_ops(), true, 2);
+    col_left.execute(Command::InsertColumn { left: true });
+    assert_eq!(shape(&col_left.document().blocks), "table('wide'|''|'end'|'0'|'1'|''|'2')");
+    assert_eq!(grid(&col_left), [vec![(2, 1), (1, 1), (1, 1)], vec![(1, 1), (1, 1), (1, 1), (1, 1)]]);
+
+    let mut col_right = editor_at_cell(col_spanning_for_ops(), true, 2);
+    col_right.execute(Command::InsertColumn { left: false });
+    assert_eq!(shape(&col_right.document().blocks), "table('wide'|'end'|''|'0'|'1'|'2'|'')");
+    assert_eq!(grid(&col_right), [vec![(2, 1), (1, 1), (1, 1)], vec![(1, 1), (1, 1), (1, 1), (1, 1)]]);
+
+    let mut col_del = editor_at_cell(col_spanning_for_ops(), true, 2);
+    col_del.execute(Command::DeleteColumns);
+    assert_eq!(shape(&col_del.document().blocks), "table('wide'|'0'|'1')");
+    assert_eq!(grid(&col_del), [vec![(2, 1)], vec![(1, 1), (1, 1)]]);
+}
+
+fn row_spanning_4col() -> Block {
+    let mut block = table(["tall", "a"]);
+    let Kind::Table(model) = &mut block.kind else { unreachable!() };
+    model.column_widths = vec![120., 120., 120., 120.];
+    model.rows[0].cells[0].row_span = 2;
+    let template = model.rows[0].cells[1].clone();
+    let cell = |id: &str, text: &str| {
+        let mut cell = template.clone();
+        cell.id = BlockId(id.into());
+        cell.blocks = vec![paragraph(&format!("{id}p"), text)];
+        cell
+    };
+    model.rows[0].cells.extend([cell("b", "b"), cell("c", "c")]);
+    model.rows.push(Row {
+        id: BlockId("r1".into()),
+        height: None,
+        cells: vec![cell("x", "x"), cell("y", "y"), cell("z", "z")],
+    });
+    block
+}
+
+#[test]
+fn table_row_and_column_edits_place_caret_by_visual_column_with_spans() {
+    let mut row_left = editor_at_cell(row_spanning(2), false, 1);
+    row_left.execute(Command::InsertColumn { left: true });
+    row_left.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&row_left.document().blocks), "table('tall'|''|'top'|'!'|'mid'|'left'|''|'right')");
+
+    let mut col_left = editor_at_cell(col_spanning_for_ops(), true, 2);
+    col_left.execute(Command::InsertColumn { left: true });
+    col_left.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&col_left.document().blocks), "table('wide'|'!'|'end'|'0'|'1'|''|'2')");
+
+    let mut wide_right = editor_at_cell(col_spanning_for_ops(), true, 0);
+    wide_right.execute(Command::InsertColumn { left: false });
+    wide_right.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&wide_right.document().blocks), "table('!wide'|'end'|'0'|''|'1'|'2')");
+
+    let mut row_del_empty = editor_at_cell(row_spanning(2), false, 1);
+    row_del_empty.execute(Command::DeleteColumns);
+    row_del_empty.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&row_del_empty.document().blocks), "table('!tall'|'left')");
+
+    let mut row_del_4 = editor_at_cell(row_spanning_4col(), false, 1);
+    row_del_4.execute(Command::DeleteColumns);
+    row_del_4.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&row_del_4.document().blocks), "table('tall'|'b'|'c'|'!y'|'z')");
+
+    let mut ins_row = editor_at_cell(col_spanning_for_ops(), true, 2);
+    ins_row.execute(Command::InsertRow { above: false });
+    ins_row.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&ins_row.document().blocks), "table('wide'|'end'|''|''|'!'|'0'|'1'|'2')");
+
+    let mut del_row = editor_at_cell(row_spanning(2), false, 1);
+    del_row.execute(Command::DeleteRows);
+    del_row.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&del_row.document().blocks), "table('tall'|'top'|'left'|'!right')");
 }

@@ -117,8 +117,6 @@ public final class LoomIconMaskRep: NSImageRep, LoomIconPixels {
 
     public var colored: CGImage? { memo.value { bitmap.colored() } }
 
-    public var holdsColored: Bool { memo.isHeld }
-
     func bitmapRep() -> NSImageRep {
         guard let image = colored else { return self }
         let rep = NSBitmapImageRep(cgImage: image)

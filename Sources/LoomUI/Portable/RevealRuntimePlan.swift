@@ -9,8 +9,4 @@ public enum LoomRevealRuntimePlan {
     static func lightColor(_ theme: LoomTheme) -> LoomColor? {
         theme.colorOrNil(.token("focus")) ?? theme.color(nil, default: "accent").copy(alpha: fallbackFocusAlpha)
     }
-
-    public static func revealContentOffset(rowMinY: CGFloat, scrollMinY: CGFloat, scrollOffsetY: CGFloat) -> CGFloat {
-        rowMinY - scrollMinY + scrollOffsetY
-    }
 }

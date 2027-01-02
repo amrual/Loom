@@ -91,6 +91,7 @@ struct HeldLock {
     id: u64,
     page: u64,
     window: u64,
+    target: Option<loom_runtime::identity::InstanceId>,
     lock: PointerLock<BridgeCapture>,
 }
 
@@ -113,20 +114,20 @@ pub(crate) fn release_page(page: u64) {
 
 fn event_kind(value: Input<'_>) -> Option<EventKind> {
     Some(match integer::<u8>(value)? {
-        0 => EventKind::Moved,
-        1 => EventKind::PrimaryDown,
-        2 => EventKind::SecondaryDown,
-        3 => EventKind::PrimaryDragged,
+        0 => EventKind::PrimaryDown,
+        1 => EventKind::PrimaryDragged,
+        3 => EventKind::SecondaryDown,
         4 => EventKind::SecondaryDragged,
-        5 => EventKind::OtherDragged,
-        6 => EventKind::Scroll,
-        7 => EventKind::Magnify,
-        8 => EventKind::Rotate,
-        9 => EventKind::Swipe,
-        10 => EventKind::SmartMagnify,
-        11 => EventKind::KeyDown,
-        12 => EventKind::KeyUp,
-        13 => EventKind::Other,
+        7 => EventKind::OtherDragged,
+        9 => EventKind::Moved,
+        12 => EventKind::Scroll,
+        13 => EventKind::Magnify,
+        14 => EventKind::SmartMagnify,
+        15 => EventKind::Rotate,
+        16 => EventKind::Swipe,
+        17 => EventKind::KeyDown,
+        18 => EventKind::KeyUp,
+        2 | 5 | 6 | 8 | 10 | 11 | 19..=21 => EventKind::Other,
         _ => return None,
     })
 }
@@ -153,6 +154,83 @@ fn write_look(w: &mut frame::Writer, look: Look) -> Option<()> {
 
 fn matches_held(held: &HeldLock, id: u64, window: u64) -> bool {
     (id == 0 || held.id == id) && (window == 0 || held.window == window)
+}
+
+pub(super) fn gesture(
+    page: &mut loom_runtime::page::Page<'_>,
+    kind: Input<'_>,
+    point: Point,
+    delivering: bool,
+    w: &mut frame::Writer,
+) -> Option<()> {
+    use loom_runtime::controls::batch::Pinch;
+    let kind = event_kind(kind)?;
+    let scroll = kind == EventKind::Scroll && page.wheel_handler(point, None).ok()?.is_some();
+    let swipe = kind == EventKind::Scroll && !scroll && page.swipe_target(point, false, None).ok()?.is_some();
+    let magnify = kind == EventKind::Magnify && (delivering || page.pinch_handler(Pinch::Magnify, point, None).ok()?.is_some());
+    let rotate = kind == EventKind::Rotate && (delivering || page.pinch_handler(Pinch::Rotate, point, None).ok()?.is_some());
+    let action = gesture_capture_action(kind, &GestureProbes {
+        contains_point: true,
+        has_scroll_handlers: true,
+        has_scroll_handler_at_point: &|| scroll,
+        has_swipe_at_point: &|| swipe,
+        has_pinch_handlers: true,
+        has_magnify_at_point: &|| magnify,
+        has_rotate_at_point: &|| rotate,
+    });
+    let code = match action {
+        GestureCaptureAction::Scroll | GestureCaptureAction::Swipe => 3,
+        GestureCaptureAction::Magnify => 4,
+        GestureCaptureAction::Rotate => 5,
+        GestureCaptureAction::None => return w.byte(6),
+    };
+    w.byte(code)?;
+    w.floats(&[point.x, point.y])
+}
+
+pub(super) fn look_state(
+    page: &mut loom_runtime::page::Page<'_>,
+    owner: u64,
+    args: &[Input<'_>],
+    w: &mut frame::Writer,
+) -> Option<()> {
+    let &[Input::Int(id), kind, dx, dy, Input::Bool(visible), x, y, width, height] = args else { return None };
+    let matches = |held: &HeldLock| held.id == id as u64 && held.page == owner;
+    let (target, point) = {
+        let guard = active();
+        let held = guard.as_ref().filter(|held| matches(held))?;
+        (held.target?, held.lock.place())
+    };
+    let status = page.look_target_status(target).ok()?;
+    let (x, y) = (number(x)?, number(y)?);
+    let valid = visible && status == 2
+        && (x..x + number(width)?).contains(&point.x)
+        && (y..y + number(height)?).contains(&point.y);
+    let mut guard = active();
+    let held = guard.as_mut().filter(|held| matches(held))?;
+    if !matches!(kind, Input::Null) {
+        match captured_pointer_action(event_kind(kind)?, || valid) {
+            CapturedPointerAction::Ignore => return w.byte(0),
+            CapturedPointerAction::ForwardGesture => {
+                drop(guard);
+                return gesture(page, kind, point, true, w);
+            }
+            CapturedPointerAction::Accumulate => {
+                held.lock.capture.feed(number(dx)?, number(dy)?, true);
+                held.lock.route(Phase::Moved, false, false, true, point);
+                return w.byte(2);
+            }
+            CapturedPointerAction::Release => {}
+        }
+    }
+    let step = held.lock.frame(1., valid);
+    if step.ended { guard.take(); }
+    w.byte(u8::from(step.ended))?;
+    if let Some(look) = step.look.filter(|_| status != 0) {
+        w.u64(target.0)?;
+        write_look(w, look)?;
+    }
+    Some(())
 }
 
 fn dispatch(args: &[Input<'_>]) -> Option<Vec<u8>> {
@@ -212,7 +290,13 @@ fn dispatch(args: &[Input<'_>]) -> Option<Vec<u8>> {
             scale,
             Input::Bool(system),
             Input::Bool(locked),
+            ref extra @ ..
         ] => {
+            let target = match *extra {
+                [] => None,
+                [Input::Int(target)] if !system && target != 0 => Some(loom_runtime::identity::InstanceId(target as u64)),
+                _ => return None,
+            };
             let page: u64 = integer(page)?;
             let window: u64 = integer(window)?;
             let place = Point { x: number(x)?, y: number(y)? };
@@ -232,7 +316,7 @@ fn dispatch(args: &[Input<'_>]) -> Option<Vec<u8>> {
             match PointerLock::begin(capture, place, time, scale) {
                 Ok((lock, look)) => {
                     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-                    *guard = Some(HeldLock { id, page, window, lock });
+                    *guard = Some(HeldLock { id, page, window, target, lock });
                     w.byte(1)?;
                     w.put(&id.to_le_bytes())?;
                     write_look(&mut w, look)?;
@@ -240,6 +324,17 @@ fn dispatch(args: &[Input<'_>]) -> Option<Vec<u8>> {
                 Err(_) => {
                     w.byte(0)?;
                 }
+            }
+        }
+        [Input::Text("holds"), page, Input::Bool(release)] => {
+            let page: u64 = integer(page)?;
+            let mut guard = active();
+            let held = guard
+                .as_mut()
+                .filter(|held| (page == 0 || held.page == page) && held.lock.is_held() && held.lock.capture.is_locked());
+            w.byte(u8::from(held.is_some()))?;
+            if let Some(held) = held.filter(|_| release) {
+                held.lock.capture.unlock();
             }
         }
         [Input::Text("isLocked"), id, window] => {
@@ -568,6 +663,60 @@ mod tests {
     }
 
     #[test]
+    fn host_event_kinds_select_pointer_capture_and_release() {
+        use Input::{Bool, Int, Null, Text};
+        for kind in 0..=21 {
+            let begin = send(&[
+                Text("canBegin"), Bool(true), Bool(false), Int(kind), Text("Exit"), Null,
+                Bool(false), Bool(true), Bool(true), Bool(true), Bool(false), Bool(true), Bool(true), Bool(true),
+            ]);
+            assert_eq!(begin, [u8::from(kind == 0)]);
+            let monitor = send(&[Text("monitor"), Int(kind), Int(53), Bool(false), Bool(true), Bool(true)]);
+            assert_eq!(monitor, [u8::from(matches!(kind, 0 | 3 | 17))]);
+            let captured = send(&[Text("action"), Int(kind), Bool(true)]);
+            assert_eq!(captured, [match kind {
+                1 | 4 | 7 | 9 => 2,
+                12 | 13 | 15 | 16 => 3,
+                _ => 0,
+            }]);
+        }
+        assert!(dispatch(&[Text("action"), Int(22), Bool(true)]).is_none());
+    }
+
+    #[test]
+    fn captured_page_owns_target_motion_and_gesture_origin_until_release() {
+        use super::super::{queries::query, stage::Stage};
+        use Input::{Bool, Int, Null, Text};
+        let _guard = TEST_GUARD.lock().unwrap_or_else(PoisonError::into_inner);
+        let stage = Stage::ready_raw(r#"Rect().frame(width: 200, height: 200).onLook { emit("look", dx) }.onScroll { emit("wheel", dy) }"#);
+        let target = read_u64(&query(stage.id, &[Text("lookTarget"), Int(80), Int(60)]).unwrap());
+        let start = send(&[
+            Text("begin"), Int(stage.id as i64), Int(0), Int(80), Int(60), Int(0), Int(1),
+            Bool(false), Bool(true), Int(target as i64),
+        ]);
+        let id = read_u64(&start[1..]);
+        let step = |kind, x, y, width| query(stage.id, &[
+            Text("lookState"), Int(id as i64), kind, Int(x), Int(y), Bool(true),
+            Int(0), Int(0), Int(width), Int(200),
+        ]);
+        assert_eq!(step(Int(9), 6, 2, 200).unwrap(), [2]);
+        assert_eq!(step(Int(1), 4, -3, 200).unwrap(), [2]);
+        let wheel = step(Int(12), 0, 0, 200).unwrap();
+        assert_eq!(wheel[0], 3);
+        assert_eq!([read_f64(&wheel[1..]), read_f64(&wheel[9..])], [80., 60.]);
+        let frame = step(Null, 0, 0, 200).unwrap();
+        assert_eq!(frame[0], 0);
+        assert_eq!(read_u64(&frame[1..]), target);
+        assert_eq!([read_f64(&frame[9..]), read_f64(&frame[17..])], [10., -1.]);
+        assert_eq!(frame[25], 1);
+        assert_eq!(step(Null, 0, 0, 200).unwrap(), [0]);
+        let ended = step(Null, 0, 0, 80).unwrap();
+        assert_eq!(ended[0], 1);
+        assert_eq!(ended[25], 0);
+        assert!(step(Null, 0, 0, 200).is_none());
+    }
+
+    #[test]
     fn closing_locked_page_releases_capture() {
         let _guard = TEST_GUARD.lock().unwrap_or_else(PoisonError::into_inner);
         clear_active();
@@ -587,6 +736,42 @@ mod tests {
         assert_eq!(send(&[Input::Text("isLocked"), Input::Int(id as i64), Input::Int(7)]), vec![1]);
         release_page(42);
         assert_eq!(send(&[Input::Text("isLocked"), Input::Int(id as i64), Input::Int(7)]), vec![0]);
+    }
+
+    #[test]
+    fn a_page_lets_go_of_its_own_lock_and_the_next_frame_reports_it() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(PoisonError::into_inner);
+        clear_active();
+        let reply = send(&[
+            Input::Text("begin"),
+            Input::Int(42),
+            Input::Int(7),
+            Input::Double(50.),
+            Input::Double(50.),
+            Input::Double(1.),
+            Input::Double(2.),
+            Input::Bool(false),
+            Input::Bool(true),
+        ]);
+        let id = read_u64(&reply[1..9]);
+        let holds = |page: i64, release: bool| send(&[Input::Text("holds"), Input::Int(page), Input::Bool(release)]);
+        assert_eq!(holds(41, true), vec![0]);
+        assert_eq!(holds(42, false), vec![1]);
+        assert_eq!(holds(0, true), vec![1]);
+        assert_eq!(holds(42, false), vec![0]);
+        let ended = send(&[
+            Input::Text("frame"),
+            Input::Int(id as i64),
+            Input::Int(7),
+            Input::Double(2.),
+            Input::Bool(true),
+            Input::Bool(false),
+            Input::Double(0.),
+            Input::Double(0.),
+            Input::Bool(false),
+        ]);
+        assert_eq!(ended[0] & 7, 1 | 2 | 4);
+        assert_eq!(ended[ended.len() - 1], 0);
     }
 
     #[test]

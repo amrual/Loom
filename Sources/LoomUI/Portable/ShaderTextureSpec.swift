@@ -1,29 +1,23 @@
-import Foundation
-import LoomCore
+import CLoomBridge
 
 package final class LoomTextureReservation {
-    private static let lock = NSLock()
-    private static var used = 0
+    private let id: UInt64
+
     static var allocated: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return used
+        var target = LoomPictureTarget()
+        target.action = LOOM_TARGET_USAGE
+        _ = loom_picture_layer_open(.init(), 1, false, &target)
+        return target.bytes
     }
-    private let bytes: Int
 
     package init?(width: Int, height: Int, mipmapped: Bool = false) {
-        guard LoomShaderTextureSpec.valid(width, height) else { return nil }
-        let cost = width * height * (mipmapped ? 16 : 12) / 3
-        Self.lock.lock()
-        defer { Self.lock.unlock() }
-        guard Self.used + cost <= 32 << 20 else { return nil }
-        Self.used += cost
-        bytes = cost
+        var target = LoomPictureTarget()
+        target.width = width
+        target.height = height
+        target.action = mipmapped ? LOOM_TARGET_MIPMAP : LOOM_TARGET_RESERVE
+        id = loom_picture_layer_open(.init(), 1, false, &target).answer.id
+        guard id != 0 else { return nil }
     }
 
-    deinit {
-        Self.lock.lock()
-        Self.used -= bytes
-        Self.lock.unlock()
-    }
+    deinit { _ = loom_bridge_free(id) }
 }

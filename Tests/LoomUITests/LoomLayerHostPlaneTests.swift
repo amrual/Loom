@@ -57,7 +57,7 @@ final class LoomLayerHostPlaneTests: XCTestCase {
     func testAHostedLayerFollowsItsKeyBetweenTheContentAndTheForegroundInOneFlush() throws {
         let shared = LoomHostedArtwork(CALayer(), playsMedia: false)
         let host = LoomLayerHost(document: try document(planes), initialState: ["back": .list([.string("gift")])], size: CGSize(width: 100, height: 100),
-                                 layers: { $0.style.image == "gift" ? shared : nil }, scale: 2)
+                                 layers: { $0.image == "gift" ? shared : nil }, scale: 2)
         let foreground = host.foreground
         host.updateNow()
         XCTAssertTrue(shared.layer.isDescendant(of: host.layer))

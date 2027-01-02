@@ -1,11 +1,76 @@
-use crate::number::{max, min};
+use crate::number::{max, min, unit};
 use crate::{Curve, Point, Rect, Size, transforms::Matrix};
 use std::collections::{HashMap, HashSet};
 
 pub mod mirror;
 mod playback;
+pub mod rows;
 pub mod runs;
 mod values;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GradientTrack {
+    pub top: f64,
+    pub bottom: f64,
+    pub duration: f64,
+    pub previous: [f64; 4],
+    pub changes: bool,
+    pub moves: bool,
+}
+
+impl GradientTrack {
+    pub fn plan(&mut self) {
+        self.top = f64::from(unit(self.top) as f32);
+        self.bottom = f64::from(min(1., max(self.top, self.bottom)) as f32);
+        self.changes = self.previous != [0., self.top, self.bottom, 1.];
+        self.moves = self.changes && self.duration.is_finite() && self.duration > 0. && self.previous[0].is_finite();
+    }
+}
+
+#[test]
+fn slot_fade_stops_stay_ordered_inside_the_slot() {
+    for (top, bottom, expected) in [
+        (0.25, 0.75, [0., 0.25, 0.75, 1.]),
+        (-1., 2., [0., 0., 1., 1.]),
+        (0.75, 0.25, [0., 0.75, 0.75, 1.]),
+    ] {
+        let mut track = GradientTrack { top, bottom, previous: [f64::NAN; 4], ..Default::default() };
+        track.plan();
+        assert!(track.changes);
+        assert_eq!([0., track.top, track.bottom, 1.], expected);
+    }
+}
+
+#[test]
+fn slot_fade_stops_handle_non_finite_values() {
+    for (top, bottom, expected) in [
+        (f64::NAN, 0.5, [0., 0., 0.5, 1.]),
+        (0.5, f64::NAN, [0., 0.5, 0.5, 1.]),
+        (f64::NAN, f64::NAN, [0., 0., 0., 1.]),
+        (f64::NEG_INFINITY, f64::INFINITY, [0., 0., 1., 1.]),
+        (f64::INFINITY, f64::NEG_INFINITY, [0., 1., 1., 1.]),
+    ] {
+        let mut track = GradientTrack { top, bottom, previous: [f64::NAN; 4], ..Default::default() };
+        track.plan();
+        assert!(track.changes);
+        assert_eq!([0., track.top, track.bottom, 1.], expected);
+    }
+}
+
+#[test]
+fn a_slot_fade_moves_from_the_shown_stops_and_stays_when_nothing_changes() {
+    let motion = |duration: f64, previous| {
+        let mut track = GradientTrack { top: 0.25, bottom: 0.75, duration, previous, ..Default::default() };
+        track.plan();
+        (track.changes, track.moves)
+    };
+    assert_eq!(motion(0., [f64::NAN; 4]), (true, false));
+    assert_eq!(motion(0., [0., 0., 1., 1.]), (true, false));
+    assert_eq!(motion(0.2, [f64::NAN; 4]), (true, false));
+    assert_eq!(motion(0.2, [0., 0., 1., 1.]), (true, true));
+    assert_eq!(motion(0.2, [0., 0.25, 0.75, 1.]), (false, false));
+}
 
 pub fn axis_aligned(Matrix(m): Matrix) -> bool {
     [1, 2, 3, 4, 6, 7, 8, 9, 11].into_iter().all(|i| m[i] == 0.) && m[10] == 1. && m[15] == 1.

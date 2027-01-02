@@ -186,17 +186,7 @@ pub fn validate(value: &Value, source: &str) -> Result<(), String> {
             return Err(format!("invalid function access {access}"));
         }
         if let Some(tag) = f.string("sensitive")
-            && !matches!(
-                tag,
-                "signIn"
-                    | "security"
-                    | "sessions"
-                    | "account"
-                    | "secrets"
-                    | "money"
-                    | "developer"
-                    | "connection"
-            )
+            && loom_compiler::libraries::Sensitivity::named(tag).is_none()
         {
             return Err(format!("invalid function sensitivity {tag}"));
         }

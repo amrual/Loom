@@ -5,123 +5,65 @@ import XCTest
 @testable import LoomUI
 
 final class ListMoveAnimationTests: XCTestCase {
-    private func view(_ rows: String = "ScrollView { List(spacing: 0) { for row in rows key row { ZStack { Rect().fill(\"#ff0000\").frame(width: 40, height: 20) }.frame(width: 100, height: 20).id(\"row\" + str(row)) } } }.frame(height: 100)",
-                      prepare: (LoomView) -> Void) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("state rows = range(0, 60)\n" + rows), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        view.trust = .app; view.structuralAnimation = 0.4
-        prepare(view); view.updateNow()
-        return view
+    private func view(horizontal: Bool = false, backdrop: String? = nil) throws -> LoomMacPageView {
+        let page = try openPage("""
+        state rows = range(60)
+        ScrollView(\(horizontal ? ".horizontal" : ".vertical")) {
+            \(horizontal ? "HList" : "List")(spacing: 0) {
+                for row in rows key row {
+                    ZStack { Rect().fill("#ff0000").frame(width: \(horizontal ? 20 : 40), height: \(horizontal ? 40 : 20)) }
+                        .frame(width: \(horizontal ? 20 : 100), height: \(horizontal ? 100 : 20)).id("row" + str(row))
+                }
+            }
+        }.frame(width: 100, height: 100)
+        """, width: 100, height: 100, trust: .app)
+        page.structuralAnimation = 0.4
+        _ = page.session.request([.string("rowMoves"), .int(1), backdrop.map(Value.string) ?? .null])
+        return page
     }
 
-    private func move(_ key: Int, to index: Int, in view: LoomView) {
+    private func move(_ key: Int, to index: Int, in view: LoomMacPageView) -> Double {
+        view.session.animateNextFlush(0.4)
         XCTAssertTrue(view.runtime.applyListOps("rows", [.move(key: .int(key), to: index)]))
-        view.updateNow(); view.rustPage?.flushPendingSync()
-    }
-
-    private func retiring(_ view: LoomView) -> CALayer? { view.layer?.sublayers?.first { $0.animation(forKey: "retire") != nil } }
-
-    private func layer(_ view: LoomView, _ row: Int) throws -> CALayer {
-        try XCTUnwrap(view.attachmentLayers(id: "row\(row)").first, "\(row)")
-    }
-
-    private func slide(_ layer: CALayer, axis: KeyPath<CGPoint, CGFloat> = \.y) -> CGFloat? {
-        (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CABasicAnimation }.first { $0.keyPath == "position" }
-            .flatMap { a in (a.fromValue as? NSValue).map { $0.pointValue[keyPath: axis] - (a.isAdditive ? 0 : layer.position[keyPath: axis]) } }
-    }
-
-    func testARowThatLeavesTheScreenFadesWhereItWas() throws {
-        let view = try view { $0.fadesOffscreenListMoves = true }
-        let place = try layer(view, 1).convert(CGPoint.zero, to: view.layer)
-        move(1, to: 40, in: view)
-        let old = try XCTUnwrap(retiring(view)), copy = try XCTUnwrap(old.sublayers?.first)
-        XCTAssertFalse(view.attachmentLayers(id: "row1").contains(copy))
-        XCTAssertNotNil(old.superlayer)
-        XCTAssertEqual(copy.convert(CGPoint.zero, to: view.layer), place)
-        let fade = try XCTUnwrap(old.animation(forKey: "retire") as? CABasicAnimation)
-        XCTAssertEqual(fade.keyPath, "opacity")
-        XCTAssertEqual(fade.fromValue as? Float, 1)
-        XCTAssertEqual(fade.toValue as? Float, 0)
-        XCTAssertEqual(fade.duration, 0.4)
-        XCTAssertEqual(slide(try layer(view, 2)), 20)
-    }
-
-    func testAMovedRowDoesNotPlayTheExitOfAViewThatIsRemoved() throws {
-        let view = try view("ScrollView { List(spacing: 0) { for row in rows key row { ZStack { Rect().fill(\"#ff0000\").frame(width: 40, height: 20) }.frame(width: 100, height: 20).transition(\"|shrink/0.7\").id(\"row\" + str(row)) } } }.frame(height: 100)") {
-            $0.fadesOffscreenListMoves = true
-        }
-        _ = try layer(view, 1)
-        move(1, to: 40, in: view)
-        let old = try XCTUnwrap(retiring(view))
-        XCTAssertEqual(old.animation(forKey: "retire")?.duration, 0.4)
-        XCTAssertNil(old.animation(forKey: "retireScale"))
-    }
-
-    func testARowThatComesOntoTheScreenFadesInItsPlace() throws {
-        let view = try view { $0.fadesOffscreenListMoves = true }
-        move(40, to: 1, in: view)
-        let new = try layer(view, 40), fade = try XCTUnwrap(new.animation(forKey: CALayer.listMoveEntrance) as? CABasicAnimation)
-        XCTAssertEqual(fade.keyPath, "opacity")
-        XCTAssertEqual(fade.fromValue as? Int, 0)
-        XCTAssertEqual(fade.toValue as? Float, 1)
-        XCTAssertEqual(fade.duration, 0.4)
-        XCTAssertNil(slide(new))
-        XCTAssertEqual(slide(try layer(view, 1)), -20)
-    }
-
-    func testARowThatFadesInStandsOnItsBackdrop() throws {
-        let view = try view { ($0.fadesOffscreenListMoves, $0.listMoveBackdrop) = (true, "card") }
-        move(40, to: 1, in: view)
-        let new = try layer(view, 40), cover = try XCTUnwrap(new.sublayers?.last), fade = try XCTUnwrap(cover.animation(forKey: "retire") as? CABasicAnimation)
-        XCTAssertNil(new.animation(forKey: CALayer.listMoveEntrance))
-        XCTAssertEqual([new.animation(forKey: LoomView.listMoveBackdropKey)?.duration, new.animation(forKey: LoomView.listMoveRaiseKey)?.duration, fade.duration], [0.4, 0.4, 0.4])
-        XCTAssertEqual([fade.fromValue as? Int, fade.toValue as? Int], [1, 0])
-        XCTAssertEqual(cover.frame, new.bounds); XCTAssertEqual(cover.bounds.size, CGSize(width: 100, height: 20))
-        XCTAssertNotNil(cover.backgroundColor)
+        view.updateNow()
+        return Date().timeIntervalSince1970
     }
 
     func testARowThatStaysOnTheScreenSlides() throws {
-        let view = try view { $0.fadesOffscreenListMoves = true }
-        let old = try layer(view, 3)
-        move(3, to: 1, in: view)
-        let new = try layer(view, 3)
-        XCTAssertTrue(old === new)
-        XCTAssertNil(retiring(view))
-        XCTAssertNil(new.animation(forKey: CALayer.listMoveEntrance))
-        XCTAssertEqual(slide(new), 40)
+        let page = try view()
+        let start = move(3, to: 1, in: page)
+        XCTAssertEqual(try XCTUnwrap(page.pageRect(id: "row3")).minY, 60, accuracy: 1)
+        _ = page.display.advance(to: start + 0.12)
+        let mid = try XCTUnwrap(page.pageRect(id: "row3")).minY
+        XCTAssertGreaterThan(mid, 20)
+        XCTAssertLessThan(mid, 60)
+        _ = page.display.advance(to: start + 0.401)
+        XCTAssertEqual(page.pageRect(id: "row3")?.minY, 20)
+        XCTAssertEqual(page.pageRect(id: "row1")?.minY, 40)
     }
 
     func testAMovedRowFadesWhereAScrollThatKeepsTheOtherRowsPutsIt() throws {
-        let view = try view { $0.fadesOffscreenListMoves = true }
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, by: 200)
-        view.updateNow()
-        let place = try layer(view, 12).convert(CGPoint.zero, to: view.layer).y + scroll.scrollOffset.y
-        move(12, to: 2, in: view)
-        XCTAssertEqual(scroll.scrollOffset.y, 220)
-        let old = try XCTUnwrap(retiring(view)), copy = try XCTUnwrap(old.sublayers?.first)
-        XCTAssertFalse(view.attachmentLayers(id: "row12").contains(copy))
-        XCTAssertNotNil(old.animation(forKey: "retire"))
-        XCTAssertEqual(copy.convert(CGPoint.zero, to: view.layer).y + scroll.scrollOffset.y, place + 20)
-    }
-
-    func testAMovedRowIsRaisedOnItsBackdrop() throws {
-        let view = try view { $0.listMoveBackdrop = "card" }
-        move(3, to: 1, in: view)
-        let moved = try layer(view, 3), other = try layer(view, 1)
-        XCTAssertEqual((moved.animation(forKey: LoomView.listMoveRaiseKey) as? CABasicAnimation)?.fromValue as? CGFloat, moved.zPosition + 1)
-        XCTAssertEqual([LoomView.listMoveRaiseKey, LoomView.listMoveBackdropKey].map { moved.animation(forKey: $0)?.duration }, [0.4, 0.4])
-        XCTAssertEqual(moved.bounds.size, CGSize(width: 100, height: 20))
-        XCTAssertNil(other.animation(forKey: LoomView.listMoveRaiseKey))
+        let page = try view()
+        page.scroll(try XCTUnwrap(page.firstScroll()), by: 200)
+        let place = try XCTUnwrap(page.pageRect(id: "row12"))
+        let start = move(12, to: 2, in: page)
+        XCTAssertEqual(page.pageScroll?.scrollOffset.y, 220)
+        _ = page.display.advance(to: start + 0.401)
+        XCTAssertEqual(page.pageRect(id: "row11")?.maxY, place.minY)
+        XCTAssertEqual(page.pageRect(id: "row13")?.minY, place.minY)
+        XCTAssertTrue(page.attachmentLayers(id: "row12").isEmpty)
     }
 
     func testAMovedRowOfAHorizontalListIsRaisedToo() throws {
-        let view = try view("ScrollView(.horizontal) { HList(spacing: 0) { for row in rows key row { ZStack { Rect().fill(\"#ff0000\").frame(width: 20, height: 40) }.frame(width: 20, height: 100).id(\"row\" + str(row)) } } }.frame(width: 100, height: 100)") {
-            $0.listMoveBackdrop = "card"
-        }
-        move(3, to: 1, in: view)
-        let moved = try layer(view, 3)
-        XCTAssertEqual(slide(moved, axis: \.x), 40)
-        XCTAssertNotNil(moved.animation(forKey: LoomView.listMoveRaiseKey))
-        XCTAssertNil(try layer(view, 1).animation(forKey: LoomView.listMoveRaiseKey))
+        let page = try view(horizontal: true, backdrop: "card")
+        let start = move(3, to: 1, in: page)
+        XCTAssertEqual(try XCTUnwrap(page.pageRect(id: "row3")).minX, 60, accuracy: 1)
+        _ = page.display.advance(to: start + 0.12)
+        let mid = try XCTUnwrap(page.pageRect(id: "row3")).minX
+        XCTAssertGreaterThan(mid, 20)
+        XCTAssertLessThan(mid, 60)
+        _ = page.display.advance(to: start + 0.401)
+        XCTAssertEqual(page.pageRect(id: "row3")?.minX, 20)
+        XCTAssertEqual(page.pageRect(id: "row1")?.minX, 40)
     }
 }

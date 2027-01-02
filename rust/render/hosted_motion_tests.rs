@@ -183,6 +183,19 @@ fn an_entering_view_that_is_stopped_is_shown_whole() {
 }
 
 #[test]
+fn a_fading_view_that_is_stopped_is_shown_whole() {
+    let views = r##"if on { Rect().fill("#c02020").frame(width: 40, height: 40).transition("fade/1/linear|fade/1/linear").id("glass") }"##;
+    let shown = |opacity| [Shape { opacity, ..shape(RED, 0., 0., 40., 40.) }];
+    let acts = [
+        after(0.01, |page| page.call("turn"), shown(0.)),
+        after(0.5, |_| (), shown(0.5)),
+        after(0.1, |page| page.stop(&[3, 2, 0]), shown(1.)),
+        after(0.1, |_| (), shown(1.)),
+    ];
+    compare("fading", views, &acts);
+}
+
+#[test]
 fn views_come_and_go_without_a_fade_when_the_app_moves_them() {
     let views = r##"VStack(spacing: 2) { if on { Rect().fill("#c02020").frame(width: 60, height: 20).transition("fade/0.4/linear") } else { Rect().fill("#20a020").frame(width: 60, height: 40) } Rect().fill("#2020c0").frame(width: 60, height: 20) }"##;
     let (red, green, blue) = (shape(RED, 0., 0., 60., 20.), shape(GREEN, 0., 0., 60., 40.), |y| shape(BLUE, 0., y, 60., 20.));

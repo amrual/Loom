@@ -7,7 +7,7 @@ mod first_pictures;
 mod own_pictures;
 #[path = "hosted_pictures.rs"]
 mod hosted_pictures;
-pub use own_pictures::set_own;
+pub use own_pictures::{VectorRequest, set_own};
 #[path = "desktop_symbol_fill.rs"]
 mod symbol_fill;
 use super::{loom_image_session, runtime_samples::Samples, still, symbol};

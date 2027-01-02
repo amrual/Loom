@@ -106,51 +106,6 @@ impl Note {
 }
 
 #[derive(Default)]
-pub(super) struct Host {
-    wanted: Heard,
-    queued: Vec<Note>,
-}
-
-impl Host {
-    pub(super) fn hearing(&self, native: Heard) -> Heard {
-        Heard(self.wanted.0 | native.0)
-    }
-
-    fn collect(&mut self, native: Heard, notes: &mut Vec<Note>) {
-        if self.wanted.0 == 0 { return; }
-        for note in notes.extract_if(.., |n| !native.has(n.name)) {
-            if self.queued.len() < 256 {
-                self.queued.push(note);
-            }
-        }
-    }
-}
-
-impl super::super::Scene {
-    pub fn physics_events(&self, handlers: &[Input<'_>]) -> Vec<(&'static str, Vec<Arc<str>>, Option<f64>)> {
-        let Ok(mut worlds) = self.simulations.lock() else { return vec![] };
-        let mut wanted = Heard::default();
-        for handler in handlers.iter().take(NAMES.len()) {
-            if let Input::Text(text) = handler
-                && let Some(i) = NAMES.iter().position(|name| name == text)
-                && i >= 2
-            {
-                wanted.0 |= 1 << i;
-            }
-        }
-        if wanted.contacts() && !worlds.host.wanted.contacts() {
-            for simulation in worlds.worlds.values_mut() {
-                for member in simulation.members.values().filter(|m| m.body.events) {
-                    simulation.world.enable_contact_events(member.id);
-                }
-            }
-        }
-        worlds.host.wanted = wanted;
-        worlds.host.queued.drain(..).map(|n| (n.name, n.ids, n.number)).collect()
-    }
-}
-
-#[derive(Default)]
 struct Frame {
     collisions: Vec<Note>,
     sensors: Vec<Note>,
@@ -301,7 +256,7 @@ impl Simulation {
         notes.truncate(PER_FRAME);
     }
 
-    fn close(&mut self, time: f64, trust: Trust, frame: &mut Frame, host_tick: bool) -> Option<f64> {
+    fn close(&mut self, time: f64, trust: Trust, frame: &mut Frame) {
         let mut own = |name, number| frame.notes.push(Note { name, ids: Vec::new(), number });
         let interval = match trust {
             Trust::App => 1. / 60.,
@@ -309,21 +264,14 @@ impl Simulation {
             Trust::Untrusted => 1. / 15.,
         };
         let past = (time - self.last_tick).min(0.25);
-        let mut pending = None;
-        if (self.heard.has("tick") || host_tick) && past >= interval * 0.999 {
+        if self.heard.has("tick") && past >= interval * 0.999 {
             self.last_tick = time;
-            let dt = Some((past * 1000.).round() / 1000.);
-            if self.heard.has("tick") {
-                own("tick", dt);
-            } else {
-                pending = dt;
-            }
+            own("tick", Some((past * 1000.).round() / 1000.));
         }
         let awake = self.world.awake_body_count() > 0 || self.softs_move() || self.confetti.active() || self.letters_active();
         if std::mem::replace(&mut self.was_awake, awake) && !awake && self.heard.has("settle") {
             own("settle", None);
         }
-        pending
     }
 }
 
@@ -409,11 +357,9 @@ pub(crate) fn advance(worlds: &Mutex<Simulations>, session: &mut Session<'_>, ti
     let mut charges = sims.surface.as_ref().map(|_| [super::budget::Charge::default(), super::budget::Charge::default()]);
     for i in 0..sims.order.len() {
         let Some(&id) = sims.order.get(i) else { break };
-        let combined = sims.host.hearing(heard);
-        let host_tick = sims.host_tick && sims.primary == Some(id);
         let Some(sim) = sims.worlds.get_mut(&id) else { continue };
-        sim.heard = combined;
-        if !host_tick && !sim.started && !sim.was_awake && !sim.active() {
+        sim.heard = heard;
+        if !sim.started && !sim.was_awake && !sim.active() {
             sim.time = time;
             continue;
         }
@@ -435,18 +381,12 @@ pub(crate) fn advance(worlds: &Mutex<Simulations>, session: &mut Session<'_>, ti
             sim.step();
             sim.gather(&mut frame);
         }
-        let host_tick = sims.host_tick && sims.primary == Some(id);
         if let Some(sim) = sims.worlds.get_mut(&id) {
             sim.step_softs(elapsed);
             frame.notes.append(&mut sim.notes);
             frame.notes.truncate(PER_FRAME);
             sim.show();
-            if let Some(dt) = sim.close(time, trust, &mut frame, host_tick) {
-                sims.pending_tick = Some(dt);
-            }
-        }
-        for notes in [&mut frame.collisions, &mut frame.sensors, &mut frame.notes] {
-            sims.host.collect(heard, notes);
+            sim.close(time, trust, &mut frame);
         }
         if !frame.collisions.is_empty() || !frame.sensors.is_empty() || !frame.notes.is_empty() {
             drop(sims);

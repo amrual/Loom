@@ -16,6 +16,7 @@ mod flight_deck;
 mod formats;
 pub use effects::{effect_seen, picture_shown};
 mod frame;
+mod picture;
 pub(crate) mod fonts;
 pub(crate) mod keyframes;
 pub(crate) mod flights;
@@ -27,9 +28,13 @@ mod rules_tests;
 #[cfg(test)]
 mod app_tests;
 #[cfg(test)]
+mod token_field_tests;
+#[cfg(test)]
 mod code_tests;
 #[cfg(test)]
 mod disabled_tests;
+#[cfg(test)]
+mod swipe_rule_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
@@ -64,6 +69,7 @@ mod pins;
 mod pointer;
 pub(crate) mod holder;
 pub(crate) mod pointer_lock;
+pub(crate) mod press_pass;
 mod popovers;
 mod row_ways;
 pub(crate) mod navigation;
@@ -126,6 +132,8 @@ struct LivePage {
     presented: Option<u64>,
     shown_rects: Vec<queries::ShownRect>,
     projection: Option<Box<projection::Projection>>,
+    pending_row_ranges: Vec<u32>,
+    supplied_slots: Vec<bool>,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
     drag_revision: Option<u64>,
@@ -133,6 +141,10 @@ struct LivePage {
     spelling: Vec<spelling::Field>,
     spelling_stamps: u64,
     pressed_search: Option<loom_runtime::identity::InstanceId>,
+    pressed_entry: Option<loom_runtime::identity::InstanceId>,
+    hold_point: Option<loom_runtime::controls::Point>,
+    reported_scroll: Option<loom_runtime::layout::tree::Point>,
+    awaited_scroll: Option<f64>,
     find: find::Find,
     finder: Option<find::Finder>,
     raised: raised::State,
@@ -281,6 +293,8 @@ impl LivePage {
             presented: None,
             shown_rects: Vec::new(),
             projection: None,
+            pending_row_ranges: Vec::new(),
+            supplied_slots: Vec::new(),
             audio: audio::Audio::default(),
             selection: None,
             drag_revision: None,
@@ -288,6 +302,10 @@ impl LivePage {
             spelling: Vec::new(),
             spelling_stamps: 0,
             pressed_search: None,
+            pressed_entry: None,
+            hold_point: None,
+            reported_scroll: None,
+            awaited_scroll: None,
             find: Default::default(),
             finder: None,
             raised: Default::default(),
@@ -368,7 +386,7 @@ pub fn media_played(id: u64, instance: u32, event: loom_motion::MediaEvent) {
 }
 
 pub use pointer::{window_finger, window_pointer, window_scroll};
-pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, keeps_wheel, place_spoken, scroll_places};
+pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, ask_hits, holds_slot, inner_slots, keeps_wheel, place_spoken, scroll_places};
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
 
@@ -413,6 +431,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
         flat_glass: flags & 65536 != 0,
+        hosts_glass: flags & (1 << 31) != 0,
         raises_thumbs: flags & 1048576 != 0,
         overflows_viewport: flags & 524288 != 0,
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0, keeps_size: flags & 2097152 != 0 },
@@ -1354,6 +1373,14 @@ impl Measurements {
         Some(found.and_then(|found| found.link).map(|link| link.bytes).filter(|bytes| !bytes.is_empty()))
     }
 
+    fn holds_any_letters(&self) -> bool {
+        self.hosted.as_ref().is_some_and(|host| host.has_own_spots(host.measures_texts()))
+    }
+
+    fn holds_letters(&self, instance: u32, session: &Session<'_>) -> bool {
+        self.hosted.as_ref().is_some_and(|host| host.has_own_spots(host.measures(instance, session)))
+    }
+
     fn covered(&mut self, spot: &TextSpot, session: &Session<'_>) -> bool {
         if spot.uncovered > 0. || spot.spans == Value::Null && !spot.text.contains("||") {
             return false;
@@ -1864,6 +1891,10 @@ pub(crate) fn open_with_facts(
                     [mode @ .., Input::Text("elementLimit"), limit] => (mode, Some(integer::<usize>(*limit)?)),
                     _ => (mode, None),
                 };
+                let (mode, still) = match mode {
+                    [mode @ .., Input::Text("still")] => (mode, true),
+                    _ => (mode, false),
+                };
                 let (mode, fonts) = match mode {
                     [mode @ .., Input::Text("fonts"), fonts] => (mode, *fonts),
                     _ => (mode, Input::Null),
@@ -1892,11 +1923,13 @@ pub(crate) fn open_with_facts(
                     [mode @ .., Input::Text("drawsTexts")] => (mode, true),
                     _ => (mode, false),
                 };
+                let projects = matches!(mode, [Input::Bool(true), Input::Text("hostInputs" | "hostPins")]);
                 let (deferred, lookup, draws_pins, host_animates) = match mode {
                     [] => (false, false, false, false),
                     [Input::Bool(true)] => (true, false, false, false),
                     [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true, false, false),
-                    [Input::Bool(true), Input::Text("drawsPins")] => (true, true, true, true),
+                    [Input::Bool(true), Input::Text("hostInputs")] => (true, true, false, false),
+                    [Input::Bool(true), Input::Text("drawsPins" | "hostPins")] => (true, true, true, true),
                     [Input::Text("drawsPins")] => (false, true, true, false),
                     [Input::Text("drawsPins"), Input::Bool(animates)] => (false, true, true, *animates),
                     _ => return None,
@@ -1949,7 +1982,7 @@ pub(crate) fn open_with_facts(
                     asker.ask_into(kind, req, buf)
                 };
                 let mut env = input::appearance(library.environment(), colors)?;
-                env.eager_rows = eager;
+                (env.eager_rows, env.still) = (eager, still);
                 if rules == Some("overlay") { env.root_without = OVER_A_WINDOW; }
                 if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if let Some(scope) = scope { env = env.with_document_scope((*scope).clone()); }
@@ -1996,7 +2029,16 @@ pub(crate) fn open_with_facts(
                 };
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 if let (Ok(page), true) = (&mut page, lookup) { page.set_hosts_text(); }
-                Some(page.map(|page| (LivePage::boxed(page, surface, metrics, library), previous, swiped, replaced)))
+                Some(page.map(|page| {
+                    let mut live = LivePage::boxed(page, surface, metrics, library);
+                    if !initial.is_empty() || !streamed.is_empty() {
+                        live.supplied_slots.resize(live.page.session().state().len(), false);
+                        for slot in initial.iter().map(|s| s.0).chain(streamed.iter().map(|s| s.0)) {
+                            if let Some(supplied) = live.supplied_slots.get_mut(slot.0 as usize) { *supplied = true; }
+                        }
+                    }
+                    (live, previous, swiped, replaced, projects)
+                }))
             });
             match opened {
                 None if checked.is_some() || broken.is_some() => {
@@ -2020,7 +2062,7 @@ pub(crate) fn open_with_facts(
                 Some(Ok((live, ..))) if live.metrics.missing => {
                     refuse("a text or a picture was not measured".into())
                 }
-                Some(Ok((mut live, previous, swiped, replaced))) => {
+                Some(Ok((mut live, previous, swiped, replaced, projects))) => {
                     if let Some(replaced) = replaced {
                         let mut replaced = replaced.try_lock().ok()?;
                         let replaced = replaced.as_mut().filter(|page| page.page.session().trust() == access)?;
@@ -2039,7 +2081,11 @@ pub(crate) fn open_with_facts(
                     {
                         live.take_swiped_rows(previous);
                     }
-                    facts.set(facts::of(live.page.session()));
+                    let flags = facts::of(live.page.session());
+                    if projects && flags & facts::WATCHES_CHANGES != 0 {
+                        live.page.project_changes(Vec::new(), None).ok()?;
+                    }
+                    facts.set(flags);
                     Some(Mutex::new(Some(live)))
                 }
             }
@@ -2053,6 +2099,7 @@ pub(crate) fn open_with_facts(
 }
 
 pub(crate) struct ControlResources<'a> {
+    pub(crate) hosts_glass: bool,
     pub(crate) direct: bool,
     pub(crate) reduces_motion: bool,
     pub(crate) fonts: Option<&'a PageFonts>,
@@ -2093,8 +2140,8 @@ impl ControlResources<'_> {
         host.asker.ask_with(host::LINE_CARETS, &mut bytes, |reply| packet(reply, input::line_carets))
     }
 
-    pub(crate) fn panel(&mut self, session: &Session<'_>, instance: u32) -> Option<(u32, u64)> {
-        self.keep_look(host::panel(session, instance)?)
+    pub(crate) fn panel(&mut self, page: &loom_runtime::page::Snapshot<'_, '_>, instance: u32, style: &mut crate::mac_display::Style) -> Option<(u32, u64)> {
+        self.keep_look(host::panel(page, instance, style, None)?)
     }
 
     pub(crate) fn shader(&mut self, session: &Session<'_>, spec: Value, shader: &SceneShader) -> Option<(u32, u64)> {
@@ -2156,6 +2203,7 @@ pub(crate) fn with_display<T>(
     let entries = &mut live.control_resources;
     let fonts = if live.display_link { Some(live.library.fonts.read().ok()?) } else { None };
     let mut labels = ControlResources {
+        hosts_glass: live.surface.hosts_glass,
         direct: live.display_link,
         reduces_motion: live.surface.reduces_motion,
         fonts: fonts.as_deref().map(AsRef::as_ref),
@@ -2629,6 +2677,11 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             w.u64(instance.identity.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
             w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
+            if offset.y < 0. || offset.y > (content.height - frame.height).max(0.) {
+                w.u32(u32::MAX - 8)?;
+            } else if x < 0. || x > (content.width - frame.width).max(0.) {
+                w.u32(u32::MAX - 7)?;
+            }
             if live.page.holds_hosted_pager(instance.identity) && let Some(state) = layout.tree.scroll(e) {
                 w.u32(u32::MAX - 6)?;
                 w.count(layout.tree.n(e).laid.len())?;
@@ -2994,7 +3047,9 @@ pub fn settling_edge(id: u64) -> Option<(f64, f64, loom_motion::GlidePlan, f64, 
     let guard = handle.try_lock().ok()?;
     let live = guard.as_ref()?;
     let (offset, limit, plan, now, sole) = live.page.settling_edge()?;
-    let animating = live.pins.as_deref().is_some_and(|pins| pins.schedule().0)
+    let (_, due) = live.page.schedule_without(true);
+    let (pins_moving, next) = live.with_pins_wait((false, due), true);
+    let animating = pins_moving || next < plan.finish()
         || live.screen_stack.as_ref().is_some_and(|nav| nav.turning())
         || crate::split::moves(live.split)
         || live.page.effect_needs_turn(crate::reels::effect_needs_turn);
@@ -3182,11 +3237,16 @@ pub(crate) fn recited_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f
         let mut guard=handle.try_lock().ok()?;
         let live=guard.as_mut()?;
         let texts = if shown.is_empty() { ShownTexts::new() } else { packet(shown, shown_texts)? };
-        recited_tree_live(live, sensitive, surface, x, y, focus, recited, texts)
+        recited_tree_live(live, sensitive, surface, x, y, focus, recited, texts, false)
     })
 }
 
-fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f64,y:f64,focus:u64,recited:&[u32],shown:ShownTexts)->Option<Vec<u8>> {
+fn link_rows(snapshot: &loom_runtime::page::Snapshot<'_, '_>, metrics: &Measurements, instance: u32) -> Option<loom_runtime::controls::typing::Rows> {
+    let spot = snapshot.layout.text_spot(snapshot.session, instance, loom_runtime::controls::Point::default()).ok()??;
+    interaction::measured_rows(snapshot, metrics, instance, spot.inner, &spot.text, None)
+}
+
+fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f64,y:f64,focus:u64,recited:&[u32],shown:ShownTexts,direct:bool)->Option<Vec<u8>> {
         let recited=recital(recited)?;
         live.page.follow_session(live.surface, &mut live.metrics).ok()?;
         live.page.snapshot().ok()?;
@@ -3209,16 +3269,16 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
         let viewport: loom_runtime::model::Frame = surface.bounds.into();
         let boxes = nodes.iter().zip(&identities).map(|(node, &identity)| {
             let placed = live.page.spoken_box(node.instance, identity, (surface.slide, surface.shown)).ok()?;
-            let shown = placed.and_then(|(full, clip)| {
-                let visible = match clip {
-                    Some(clip) => loom_runtime::controls::popover::clipped_anchor(full, clip)?,
-                    None => full,
-                };
-                loom_runtime::controls::popover::clipped_anchor(visible, viewport)
+            let visible = placed.and_then(|(full, clip)| match clip {
+                Some(clip) => loom_runtime::controls::popover::clipped_anchor(full, clip),
+                None => Some(full),
             });
+            let shown = visible.and_then(|frame| loom_runtime::controls::popover::clipped_anchor(frame, viewport));
+            let placed = placed.map(|(full, clip)| (full, clip.map(|bounds| if direct { visible.unwrap_or_default() } else { bounds })));
             Some((placed, shown))
         }).collect::<Option<Vec<_>>>()?;
         let mut hit = u32::MAX;
+        let mut hit_part = 0;
         let mut local = None;
         if x.is_finite() && y.is_finite() {
             let mut inside = Vec::with_capacity(nodes.len());
@@ -3275,7 +3335,8 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
             let (placed, shown) = boxes[row];
             let clip = placed.and_then(|(_, clip)| clip);
             let is_secret = loom_runtime::access::is_secret(snapshot.session, node.instance).unwrap_or(true);
-            out.byte(u8::from(is_link) | u8::from(lists_tabs) << 1 | u8::from(shown.is_some()) << 2 | u8::from(placed.is_some()) << 3 | u8::from(clip.is_some()) << 4 | u8::from(is_secret) << 5 | u8::from(instance.kind == loom_runtime::layout::tree::Kind::SearchField as u8) << 6)?;
+            let joins = direct && lists_tabs && node.parent.and_then(|p| nodes.get(p as usize)).is_some_and(|p| p.role == Role::TabGroup);
+            out.byte(u8::from(is_link) | u8::from(lists_tabs) << 1 | u8::from(shown.is_some()) << 2 | u8::from(placed.is_some()) << 3 | u8::from(clip.is_some()) << 4 | u8::from(is_secret) << 5 | u8::from(instance.kind == loom_runtime::layout::tree::Kind::SearchField as u8) << 6 | u8::from(joins) << 7)?;
             if let Some((frame, _)) = placed {
                 out.floats(&[frame.x, frame.y, frame.width, frame.height])?;
                 if let Some(clip) = clip {
@@ -3317,13 +3378,22 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
                     tab.frame.is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height)
                 }));
                 use loom_runtime::access::Allowed;
+                if let Some(index) = picked { hit_part = u32::try_from(index + 1).ok()?; }
                 for (i, tab) in tabs.items.iter().enumerate() {
                     out.string(&tab.title)?;
                     out.byte(u8::from(picked == Some(i))
                         | u8::from(tab.is_selected) << 1
                         | u8::from(tabs.allowed.has(Allowed::PRESS)) << 2
-                        | u8::from(tabs.allowed.has(Allowed::MENU)) << 3)?;
-                    let f = tab.frame.unwrap_or_default();
+                        | u8::from(tabs.allowed.has(Allowed::MENU) && (!direct || tabs.allowed.has(Allowed::PRESS))) << 3)?;
+                    let mut f = tab.frame.unwrap_or_default();
+                    if direct && let Some((base, _)) = placed {
+                        if f.width > 0. && f.height > 0. {
+                            f.x += base.x;
+                            f.y += base.y;
+                        } else {
+                            f = base;
+                        }
+                    }
                     out.floats(&[f.x, f.y, f.width, f.height])?;
                 }
             } else if instance.kind == loom_runtime::layout::tree::Kind::Text as u8 && node.link.is_none()
@@ -3335,6 +3405,16 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
                         .into_iter().map(|link| (link.text, link.target, link.range)).collect::<Vec<_>>(),
                 };
                 out.count(links.len())?;
+                if direct && live.display_link && !links.is_empty() && hit as usize == row
+                    && let Some((x, y)) = local
+                    && let Some(rows) = link_rows(&snapshot, &live.metrics, node.instance)
+                    && let Some(index) = links.iter().position(|(_, _, range)| {
+                        let r = rows.frame(range.clone(), false);
+                        x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
+                    })
+                {
+                    hit_part = u32::try_from(index + 1).ok()?;
+                }
                 for (title, target, range) in links {
                     out.string(&title)?;
                     out.string(&target)?;
@@ -3345,6 +3425,7 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
                 out.count(0)?;
             }
         }
+        if direct { out.u32(hit_part)?; }
         Some(out.0)
 }
 
@@ -3856,7 +3937,7 @@ fn compile_plan_returns_a_page_document() {
 
 #[test]
 fn bundled_layout_plans_open_as_pages() {
-    assert_eq!(LAYOUT_PLANS.len(), 12);
+    assert_eq!(LAYOUT_PLANS.len(), 13);
     for &(name, expected) in LAYOUT_PLANS {
         let length = name.len() as u64;
         let refused = compile_plan(length - 1, name.as_bytes());
@@ -4960,8 +5041,13 @@ VStack {
                 },
                 broke: Some(true),
             }, None);
+            assert_eq!(cache.find(30.0, 30.0).is_some(), w > 10.0);
         }
         assert_eq!(cache.extra.len(), 4);
+        for w in [25.0, 20.0, 15.0, 10.0] {
+            assert_eq!(hit(cache.find(w, w)), Some((w, 34.0, true, Some(true))));
+        }
+        assert_eq!(hit(cache.find_ideal()), want);
     }
 }
 
@@ -5056,6 +5142,8 @@ mod slanted_views;
 #[cfg(test)]
 mod drawn_press_tests;
 #[cfg(test)]
+mod text_drag_tests;
+#[cfg(test)]
 mod waves_and_shakes;
 
 #[cfg(test)]
@@ -5063,6 +5151,12 @@ mod scene_keys_tests;
 
 #[cfg(test)]
 mod first_list_change;
+#[cfg(test)]
+mod appearance_tests;
+#[cfg(test)]
+mod child_swap_tests;
+#[cfg(test)]
+mod code_cells_tests;
 #[cfg(test)]
 mod pointer_tests;
 #[cfg(test)]

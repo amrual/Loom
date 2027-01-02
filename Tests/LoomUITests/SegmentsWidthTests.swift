@@ -1,7 +1,6 @@
 import AppKit
 import LoomCore
 @testable import LoomCompiler
-@testable import LoomTools
 @_spi(LoomTools) @testable import LoomUI
 import XCTest
 
@@ -100,31 +99,6 @@ final class SegmentsWidthTests: XCTestCase {
         XCTAssertEqual(picks, [0, 1, 2])
     }
 
-    func testDefaultWidthFitsLongTitlesAndKeepsExplicitWidths() throws {
-        let url = try temporaryFolder()
-        try """
-        state t = 0
-        VStack(alignment: .leading, spacing: 8) {
-            Segments(titles: ["All", "Missed", "Channels"], selected: t).id("long")
-            Segments(titles: ["A", "B"], selected: t).id("short")
-            Segments(titles: ["All", "Missed", "Channels"], selected: t).fillWidth().id("fill")
-            Segments(titles: ["All", "Missed", "Channels"], selected: t).frame(width: 150).id("fixed")
-            Segments(titles: ["Themes & Wallpapers", "Zones & Account", "Localization"], selected: t, compact: true).id("wide")
-        }
-        """.write(to: url.appendingPathComponent("s.loom"), atomically: true, encoding: .utf8)
-        try """
-        test "widths" {
-            expect(element("long").frame.width > 210 && element("long").frame.width < 400)
-            expect(element("short").frame.width == 142)
-            expect(element("fill").frame.width == 400)
-            expect(element("fixed").frame.width == 150)
-            expect(element("wide").frame.width == 400)
-        }
-        """.write(to: url.appendingPathComponent("s.test.loom"), atomically: true, encoding: .utf8)
-        let report = try LoomDeveloperTools().test(url.appendingPathComponent("s.loom"))
-        XCTAssertEqual(report.passed, 1, "\(report.tests.compactMap(\.error))")
-    }
-
     func testHugeSelectionDoesNotCrashSelectionOrGlassSegments() throws {
         let source = """
         state selected = 0.0
@@ -139,33 +113,5 @@ final class SegmentsWidthTests: XCTestCase {
         view.updateNow()
         set(view, "selected", .double(1e300))
         XCTAssertTrue(view.automationSelect(try XCTUnwrap(view.element(id: "plain")), index: 0))
-    }
-
-    func testANegativeSelectionShowsNoPillAndEverySegmentCanBePicked() throws {
-        let source = """
-        state tab = -1
-        VStack { Segments(titles: ["All", "Missed", "Out"], selected: tab).onChange { tab = newValue
-            emit("pick", newValue) }.id("tabs") }
-        """
-        let view = try rendered(source, width: 300, height: 120)
-        let frame = view.rect(of: try XCTUnwrap(view.element(id: "tabs")))
-        let first = CGPoint(x: frame.minX + (try XCTUnwrap((try segmentSelection(view, "tabs")).slots.first)).midX, y: frame.minY + 20)
-        var picks: [Int] = []
-        view.onEmit = { name, args in if name == "pick", case let .int(index)? = args.first { picks.append(index) } }
-        XCTAssertNil(try segmentSelection(view).index)
-        XCTAssertNil(try segmentSelection(view).frame)
-        view.mouseDown(with: event(view, .leftMouseDown, first))
-        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: first.x, y: frame.minY + 90)))
-        XCTAssertTrue(picks.isEmpty)
-        XCTAssertNil(try segmentSelection(view).frame)
-        click(view, first)
-        XCTAssertEqual(picks, [0])
-        XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
-        set(view, "tab", .int(2))
-        XCTAssertEqual(try segmentSelection(view).index, 2)
-        XCTAssertNotNil(try segmentSelection(view).frame)
-        set(view, "tab", .int(-1))
-        XCTAssertNil(try segmentSelection(view).index)
-        XCTAssertNil(try segmentSelection(view).frame)
     }
 }

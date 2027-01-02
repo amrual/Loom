@@ -1231,6 +1231,26 @@ VStack(spacing: 8) {
 }
 
 #[test]
+fn drive_normalizes_decimal_digits_in_the_binding_and_the_typed_text() {
+    let replies = drive(
+        "decimal-code",
+        r#"state code = "１"
+CodeField(count: 5, code: $code).onTap { if code == "12345" { emit("done") } }
+"#,
+        r#"{}
+{"action":"type","target":"@0","value":"²٢③۳"}
+{"action":"type","target":"@0","value":"४5"}
+"#,
+    )
+    .unwrap();
+    assert!(replies[1].field("events").as_list().unwrap().is_empty());
+    assert_eq!(
+        replies[2].field("events").as_list().unwrap(),
+        &[Value::string("done")]
+    );
+}
+
+#[test]
 fn drive_rejects_disabled_code_token_and_key_entry_fields() {
     let dir = support::Folder::new();
     let file = dir.join("disabled-inputs.loom");

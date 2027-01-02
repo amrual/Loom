@@ -57,16 +57,20 @@ fn values_needed(text: &str) -> usize {
             Some(conversion) => (rest[..digits].parse::<usize>().ok(), conversion),
             None => (None, rest),
         };
-        if !conversion.starts_with(['@', 'd', 'f']) {
+        let Some(after) = conversion
+            .strip_prefix("lld")
+            .or_else(|| conversion.strip_prefix("ld"))
+            .or_else(|| conversion.strip_prefix(['@', 'd', 'f']))
+        else {
             continue;
-        }
+        };
         if number.is_none() {
             unnumbered += 1;
         }
         positions.insert(number.unwrap_or(index));
         highest = highest.max(number.unwrap_or(unnumbered));
         index += 1;
-        rest = &conversion[1..];
+        rest = after;
     }
     positions.len().min(highest)
 }

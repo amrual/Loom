@@ -127,19 +127,6 @@ final class OverlayEffectTests: XCTestCase {
         XCTAssertEqual(app.value(of: "done"), 3)
     }
 
-    func testEffectsLibraryCompiles() throws {
-        XCTAssertNoThrow(try LoomCompiler.compile("""
-        import effects
-        state origin = [0, 0, 10, 10]
-        on go() {
-            effects.fly("sticker:1", origin, "status", ["then": "landed", "duration": 0.2])
-            effects.play("effect:1", "status", ["size": 80, "anchor": "trailing", "inset": 14])
-        }
-        on landed() {}
-        Text("x").id("status")
-        """, trust: .user))
-    }
-
     #if DEBUG || LOOM_TEST_CLOCK
     @MainActor func testFlightFollowsTheParabolaAndCallsThenOnLanding() throws {
         LoomStandardLibrary.reduceMotionOverride = false

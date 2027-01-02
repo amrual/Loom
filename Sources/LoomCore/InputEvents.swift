@@ -158,34 +158,23 @@ public enum LoomDeveloperInput {
 }
 
 package enum LoomPointerLockBridge {
-    private static func call(_ args: [Value]) -> LoomRustReader? {
+    package static func call(_ args: [Value]) -> LoomRustReader? {
         let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("pointerLock")] + args), compact: true).bytes
         guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
         return LoomRustReader(bytes)
     }
 
-    private static func readLook(_ reader: inout LoomRustReader) -> [Value]? {
-        guard let dx = reader.double(), let dy = reader.double(), let locked = reader.byte() else { return nil }
-        return [.double(dx), .double(dy), .bool(locked != 0)]
+    @discardableResult
+    package static func passPress(_ page: UInt64) -> UInt64? {
+        let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("passesPress"), u64(page)]), compact: true).bytes
+        guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
+        var reader = LoomRustReader(bytes)
+        return reader.integer(8)
     }
 
-    private static func kindCode(_ kind: LoomEventKind) -> Int {
-        switch kind {
-        case .moved: 0
-        case .primaryDown: 1
-        case .secondaryDown: 2
-        case .primaryDragged: 3
-        case .secondaryDragged: 4
-        case .otherDragged: 5
-        case .scroll: 6
-        case .magnify: 7
-        case .rotate: 8
-        case .swipe: 9
-        case .smartMagnify: 10
-        case .keyDown: 11
-        case .keyUp: 12
-        default: 13
-        }
+    package static func readLook(_ reader: inout LoomRustReader) -> [Value]? {
+        guard let dx = reader.double(), let dy = reader.double(), let locked = reader.byte() else { return nil }
+        return [.double(dx), .double(dy), .bool(locked != 0)]
     }
 
     private static func extArgs(_ external: (dx: Double, dy: Double, locked: Bool)?) -> [Value] {
@@ -200,7 +189,7 @@ package enum LoomPointerLockBridge {
         playbackActive: Bool, visible: Bool, containsPoint: Bool
     ) -> Bool {
         var reader = call([
-            .string("canBegin"), .bool(lookHandlers), alreadyLocked.map(Value.bool) ?? .null, .int(kindCode(kind)),
+            .string("canBegin"), .bool(lookHandlers), alreadyLocked.map(Value.bool) ?? .null, .int(kind.rawValue),
             screenHint.map(Value.string) ?? .null, fallbackHint.map(Value.string) ?? .null, .bool(hasDisallowedModifier),
             .bool(sameWindow), .bool(isKeyWindow), .bool(appActive), .bool(hasModal), .bool(playbackActive),
             .bool(visible), .bool(containsPoint)
@@ -208,8 +197,10 @@ package enum LoomPointerLockBridge {
         return reader?.byte() == 1
     }
 
-    package static func begin(page: UInt64, window: UInt64, at p: CGPoint, time: Double, scale: Double, system: Bool, locked: Bool) -> (id: UInt64, look: [Value])? {
-        guard var reader = call([.string("begin"), u64(page), u64(window), .double(Double(p.x)), .double(Double(p.y)), .double(time), .double(scale), .bool(system), .bool(locked)]),
+    package static func begin(page: UInt64, window: UInt64, at p: CGPoint, time: Double, scale: Double, system: Bool, locked: Bool, target: UInt64? = nil) -> (id: UInt64, look: [Value])? {
+        var arguments: [Value] = [.string("begin"), u64(page), u64(window), .double(Double(p.x)), .double(Double(p.y)), .double(time), .double(scale), .bool(system), .bool(locked)]
+        if let target { arguments.append(u64(target)) }
+        guard var reader = call(arguments),
               reader.byte() == 1, let id = reader.integer(8), let look = readLook(&reader) else { return nil }
         return (id, look)
     }
@@ -253,17 +244,17 @@ package enum LoomPointerLockBridge {
     }
 
     package static func shouldReleaseOnMonitor(kind: LoomEventKind, keyCode: UInt16, hasCommand: Bool, hasControl: Bool, sameWindow: Bool) -> Bool {
-        var reader = call([.string("monitor"), .int(kindCode(kind)), .int(Int(keyCode)), .bool(hasCommand), .bool(hasControl), .bool(sameWindow)])
+        var reader = call([.string("monitor"), .int(kind.rawValue), .int(Int(keyCode)), .bool(hasCommand), .bool(hasControl), .bool(sameWindow)])
         return reader?.byte() == 1
     }
 
     package static func shouldReleaseKey(_ name: String, modifiers: UInt32) -> Bool {
-        var reader = call([.string("monitor"), .int(kindCode(.keyDown)), .string(name), .bool(modifiers & 8 != 0), .bool(false), .bool(true)])
+        var reader = call([.string("monitor"), .int(LoomEventKind.keyDown.rawValue), .string(name), .bool(modifiers & 8 != 0), .bool(false), .bool(true)])
         return reader?.byte() == 1
     }
 
     package static func capturedPointerAction(kind: LoomEventKind, hasValidTarget: Bool) -> Int {
-        var reader = call([.string("action"), .int(kindCode(kind)), .bool(hasValidTarget)])
+        var reader = call([.string("action"), .int(kind.rawValue), .bool(hasValidTarget)])
         return Int(reader?.byte() ?? 0)
     }
 
@@ -272,7 +263,7 @@ package enum LoomPointerLockBridge {
         hasSwipeAtPoint: Bool, hasPinchHandlers: Bool, hasMagnifyAtPoint: Bool, hasRotateAtPoint: Bool
     ) -> Int {
         var reader = call([
-            .string("gesture"), .int(kindCode(kind)), .bool(containsPoint), .bool(hasScrollHandlers),
+            .string("gesture"), .int(kind.rawValue), .bool(containsPoint), .bool(hasScrollHandlers),
             .bool(hasScrollAtPoint), .bool(hasSwipeAtPoint), .bool(hasPinchHandlers), .bool(hasMagnifyAtPoint), .bool(hasRotateAtPoint)
         ])
         return Int(reader?.byte() ?? 0)

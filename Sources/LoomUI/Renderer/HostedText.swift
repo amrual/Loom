@@ -158,18 +158,9 @@ public final class HostedText {
 
 final class LabelShaper: LoomTextShaper {
     private let shaper = HostTextShaper()
-    private let backgroundShaper = HostTextShaper()
-    private let backgroundLock = NSLock()
     private let palette: Palette
 
     init(_ palette: Palette) { self.palette = palette }
-
-    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        func shaped(by shaper: HostTextShaper) -> [LoomGlyphCluster] {
-            shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.isItalic, kern: Double(style.kern)))
-        }
-        return Thread.isMainThread ? shaped(by: shaper) : backgroundLock.withLock { shaped(by: backgroundShaper) }
-    }
 
     func readingParts(of text: String) -> [LoomReadingPart] { shaper.readingParts(of: text) }
 

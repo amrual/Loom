@@ -32,7 +32,6 @@ public extension HostServices {
     var codeSigning: PlatformCodeSigning { base.codeSigning }
     func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
     func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
-    func distanceString(meters: Double) -> String { base.distanceString(meters: meters) }
 
     var audio: PlatformAudio { base.audio }
     var speech: PlatformSpeech { base.speech }

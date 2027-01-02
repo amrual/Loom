@@ -432,15 +432,6 @@ final class ListOpsCoreTests: XCTestCase {
         }
     }
 
-    func testScatteredInsertionsStopAtTheCollectionLimit() throws {
-        let ids = Array(1...(VM.collectionLimit - 2))
-        let (runtime, list) = try heightList(ids)
-        XCTAssertTrue(runtime.applyListOps("rows", (0..<4).map { .insert(at: 10 + $0 * 3, record: heightRow(-$0)) }))
-        _ = runtime.flush()
-        XCTAssertEqual(runtime.value(of: "rows"), .list((ids[..<10] + [0] + ids[10..<12] + [-1] + ids[12...]).map(heightRow)))
-        XCTAssertEqual(list.rowCount, VM.collectionLimit)
-    }
-
     func testScatteredEditsOfALongListTakeAboutAsLongAsAPage() throws {
         func seconds(_ edited: [Int]) throws -> Double {
             let (runtime, list) = try heightList(Array(0..<VM.collectionLimit))

@@ -2,10 +2,21 @@ use crate::CompileError;
 use crate::lexer::{Lexer, Token, TokenKind};
 
 struct Page<'a> {
+    source: &'a str,
     previous: &'a str,
-    line: &'a str,
     tokens: Vec<Token>,
     at: usize,
+}
+
+fn byte_at(text: &str, utf16: u64) -> usize {
+    let mut seen = 0;
+    for (index, c) in text.char_indices() {
+        if seen >= utf16 {
+            return index;
+        }
+        seen += c.len_utf16() as u64;
+    }
+    text.len()
 }
 
 impl Page<'_> {
@@ -32,9 +43,9 @@ impl Page<'_> {
     }
 
     fn text(&self, first: usize, last: usize) -> String {
-        let (start, end) = (&self.tokens[first], &self.tokens[last]);
-        let after = end.loc.column as usize - 1 + (end.end - end.loc.offset) as usize;
-        self.line.chars().take(after).skip(start.loc.column as usize - 1).collect()
+        let start = byte_at(self.source, self.tokens[first].loc.offset);
+        let end = byte_at(self.source, self.tokens[last].end).max(start);
+        self.source[start..end].to_owned()
     }
 
     fn assigned(&self, sign: usize) -> Option<String> {
@@ -263,8 +274,9 @@ impl Page<'_> {
         }
         if message == "expected ',' or '}'" {
             let name = self.word(at)?;
-            let gap = self.line.chars().take(self.tokens[at].loc.column as usize - 1).collect::<String>();
-            let gap = if gap.trim().is_empty() { self.previous } else { &gap };
+            let before = &self.source[..byte_at(self.source, self.tokens[at].loc.offset)];
+            let gap = before.rsplit('\n').next().unwrap_or(before);
+            let gap = if gap.trim().is_empty() { self.previous } else { gap };
             let change = if gap.trim_end().ends_with(';') { "instead of ;".into() } else { format!("before {name}") };
             return Some(format!("a type has a comma between its fields: write , {change}"));
         }
@@ -320,9 +332,12 @@ pub(super) fn foreign(source: &str, error: &CompileError) -> Option<String> {
     }
     let tokens = Lexer::new(source, 0, 1).read_tokens(true).ok()?;
     let at = tokens.iter().position(|t| (t.loc.line, t.loc.column) == (error.line, error.column))?;
-    let mut lines = source.lines().skip((error.line as usize).checked_sub(2).unwrap_or_default());
-    let previous = if error.line > 1 { lines.next()? } else { "" };
-    let page = Page { previous, line: lines.next()?, tokens, at };
+    let previous = if error.line > 1 {
+        source.lines().nth((error.line as usize).checked_sub(2).unwrap_or_default())?
+    } else {
+        ""
+    };
+    let page = Page { source, previous, tokens, at };
     let message = error.message.as_str();
     let named = match message {
         "expected identifier" => page.comma().or_else(|| page.first_value()),

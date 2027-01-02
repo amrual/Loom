@@ -25,7 +25,6 @@ extension Screen: LoomScrollSurface {
     }
     func checksWindowPointer(_ e: Element) -> Bool { hostingView?.checksWindowPointer(e) == true }
     func pressedHit(_ e: Element, at p: CGPoint) -> CGPoint? { hostingView.map { $0.pressedHit(e, at: p) } ?? hit(p, { $0 === e })?.local }
-    func passSecondary() { LoomPortableInput.shared.currentEvent.map { hostingView?.nextResponder?.rightMouseDown(with: $0) } }
     func windowPointerHit(_ e: Element, at p: CGPoint) -> CGPoint? {
         hostingView.flatMap { $0.windowPointerHit(e, in: $0.window, at: $0.convert(p, to: nil))?.local }
     }

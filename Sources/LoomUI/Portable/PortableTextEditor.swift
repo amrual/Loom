@@ -34,7 +34,6 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     private var dots: [Shape] = []
     private var isPressed = false
     private let keyWindow = LoomHostObservations()
-    var isSecret = false
     private(set) var waiting: [() -> Void] = []
     private(set) var stopAsking: (() -> Void)?
     var checksAgain = false
@@ -100,7 +99,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
 
     public func performCommand(_ name: String) -> Bool {
         var done = true
-        if commandHandler?(name, { done = performAction(name, sender: nil) }) == true { return done }
+        if !isSecret, commandHandler?(name, { done = performAction(name, sender: nil) }) == true { return done }
         return performAction(name, sender: nil)
     }
 

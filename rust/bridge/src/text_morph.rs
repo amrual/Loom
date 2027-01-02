@@ -1,7 +1,7 @@
 use crate::text_tools::LoomTextWindow;
 use loom_motion::{
     Curve, CurveKind,
-    letter_morph::{Change, Letter, MAX_LETTERS, Morph, Part, Pose, Shown, Track, fills},
+    letter_morph::{Change, Letter, MAX_LETTERS, Morph, Part, Pose, Shown, Track, fills, resting},
 };
 use loom_render::text_slices::{Edit, Line, Place, Raster, Side};
 use loom_text_tools::{Window, pairs, pairs_in};
@@ -28,7 +28,84 @@ pub(crate) struct LoomTextMorphSize {
 pub(crate) struct LoomTextMorphEdit {
     redrawn: LoomTextWindow,
     lines: LoomTextWindow,
+    shift: [f64; 2],
     is_whole: bool,
+    windowed: bool,
+    needs_old: bool,
+    keep: bool,
+    build: bool,
+    fallback: bool,
+    cancel: bool,
+    stream: bool,
+    start: f64,
+    end: f64,
+    edge: f64,
+    delay: f64,
+    duration: f64,
+    leave: f64,
+    show: f64,
+    reveal: [f64; 4],
+    atlas_width: usize,
+    atlas_height: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LoomTextMorphRequest {
+    source: [f64; 4],
+    target: [f64; 4],
+    changed: bool,
+    same_target: bool,
+    slides: bool,
+    plain: bool,
+    empty: bool,
+    uncovered: bool,
+    reduced: bool,
+    attached: bool,
+    morphs: bool,
+    stream: bool,
+    caret: f64,
+    shown: f64,
+    suffix: bool,
+}
+
+impl LoomTextMorphRequest {
+    pub(crate) fn plan(self) -> LoomTextMorphEdit {
+        let clear = self.plain && self.empty && self.uncovered;
+        if !self.changed {
+            return LoomTextMorphEdit { keep: clear && self.same_target, ..Default::default() };
+        }
+        if !self.morphs {
+            use loom_motion::text_stream::{advance, TextStreamPlan, EDGE_WIDTH, FADE_OUT, FADE_IN, REVEAL};
+            if !self.stream || self.reduced || !clear || !self.attached {
+                return LoomTextMorphEdit { cancel: self.reduced, ..Default::default() };
+            }
+            let width = self.target[2];
+            let shown = self.shown.is_finite().then_some(self.shown);
+            let prefix = advance(0., self.caret, width);
+            let plan = TextStreamPlan::new(width, 0., prefix, shown);
+            return LoomTextMorphEdit {
+                stream: true,
+                cancel: true,
+                start: plan.start,
+                end: plan.end,
+                edge: EDGE_WIDTH,
+                delay: plan.wait,
+                duration: plan.duration,
+                leave: if shown.is_none() && self.suffix { FADE_OUT } else { 0. },
+                show: if shown.is_none() { FADE_IN } else { 0. },
+                reveal: REVEAL,
+                ..Default::default()
+            };
+        }
+        let visible = |rect: [f64; 4]| rect[2] > 0. && rect[3] > 0.;
+        LoomTextMorphEdit {
+            build: clear && !self.reduced && self.attached && visible(self.source) && visible(self.target),
+            shift: resting(self.source, self.target, self.slides),
+            fallback: true,
+            ..Default::default()
+        }
+    }
 }
 
 #[repr(C)]
@@ -136,7 +213,9 @@ pub(crate) fn edit(units: &[u16], lines: &[Line], size: LoomTextMorphSize) -> Op
     let [old, new] = sides(units, lines, None, size, [Raster::default(); 2])?;
     let Edit { redrawn, lines, is_whole, .. } = Edit::new(&old, &new, size.keeps_lines);
     let pair = |[old, new]: [Range<usize>; 2]| LoomTextWindow::from(Window { old, new });
-    Some(LoomTextMorphEdit { redrawn: pair(redrawn), lines: pair(lines), is_whole })
+    let windowed = size.keeps_lines && redrawn[0].len().checked_add(redrawn[1].len())? <= MAX_LETTERS * 3;
+    let needs_old = !lines[0].is_empty();
+    Some(LoomTextMorphEdit { redrawn: pair(redrawn), lines: pair(lines), is_whole, windowed, needs_old, ..Default::default() })
 }
 
 pub(crate) fn slices(
@@ -159,8 +238,9 @@ pub(crate) fn slices(
     {
         return None;
     }
-    let [old, new] = sides(units, lines, Some(carets), size, rasters)?;
+    let [old, new] = sides(units, lines, (!carets.is_empty()).then_some(carets), size, rasters)?;
     let edit = Edit::new(&old, &new, size.keeps_lines);
+    if !bands && !edit.is_whole && carets.is_empty() { return None; }
     let found = if bands { edit.bands(&old, &new, shift) } else { edit.slices(&old, &new, shift)? };
     let places = output.get_mut(..found.len())?;
     for (place, slice) in places.iter_mut().zip(&found) {
@@ -191,7 +271,7 @@ impl LoomTextMorphLetter {
 
 pub(crate) fn tracks(
     units: &[u16],
-    letters: &[LoomTextMorphLetter],
+    letters: [&[LoomTextMorphLetter]; 2],
     kept: &[f64],
     change: LoomTextMorphChange,
     output: &mut [LoomTextMorphTrack],
@@ -202,7 +282,7 @@ pub(crate) fn tracks(
     }
     if change.mode == 2 {
         let bands = change.old_letters.checked_add(change.new_letters)?;
-        if !letters.is_empty() || bands.checked_add(kept.len() / 2)? > output.len() {
+        if letters.iter().any(|side| !side.is_empty()) || bands.checked_add(kept.len() / 2)? > output.len() {
             return None;
         }
     }
@@ -225,7 +305,8 @@ pub(crate) fn tracks(
     let morph = if change.mode == 2 {
         Morph::lines(change.old_letters, change.new_letters, &parts, motion)
     } else {
-        let [a, b] = split(letters, change.old_letters, change.new_letters)?;
+        let [a, b] = letters;
+        if a.len() != change.old_letters || b.len() != change.new_letters { return None; }
         let found = if change.mode == 0 {
             pairs(old, new)
         } else {
@@ -303,6 +384,44 @@ pub(crate) struct LoomTextMorphCell {
     contents: [f64; 4],
 }
 
+impl LoomTextMorphCell {
+    fn normalize(&mut self, width: f64, height: f64) {
+        let [x, y, w, h] = self.frame;
+        self.contents = [x / width, y / height, w / width, h / height];
+    }
+}
+
+pub(crate) fn pack(cells: &mut [LoomTextMorphCell], limit: usize) -> Option<LoomTextMorphEdit> {
+    if cells.is_empty() { return Some(LoomTextMorphEdit::default()); }
+    let mut widest = 0.;
+    let mut area = 0.;
+    let limit = limit.min(4096) as f64;
+    for cell in &*cells {
+        let [_, _, width, height] = cell.frame;
+        if !(width > 0. && height > 0. && width <= limit && height <= limit) { return None; }
+        widest = f64::max(widest, width);
+        area += (width + 1.) * (height + 1.);
+    }
+    let side = limit.min(widest + (area.sqrt() * 1.15).floor().max(1.));
+    let (mut x, mut y, mut row, mut width) = (0., 0., 0., 0.);
+    for cell in &mut *cells {
+        let [_, _, w, h] = cell.frame;
+        if x > 0. && x + w > side {
+            x = 0.;
+            y += row + 1.;
+            row = 0.;
+        }
+        if y + h > limit { return None; }
+        cell.frame = [x, y, w, h];
+        width = f64::max(width, x + w);
+        row = f64::max(row, h);
+        x += w + 1.;
+    }
+    let height = y + row;
+    for cell in cells { cell.normalize(width, height); }
+    Some(LoomTextMorphEdit { atlas_width: width as usize, atlas_height: height as usize, ..Default::default() })
+}
+
 /// A background or a highlight of a text that an app laid out.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -331,9 +450,8 @@ pub(crate) struct Texts<'a> {
     pub(crate) carets: &'a [f64],
     pub(crate) size: LoomTextMorphSize,
     pub(crate) rasters: [Raster; 2],
-    /// The letters drawn into the two pictures of letters, the old ones first, and their places.
-    pub(crate) letters: &'a [LoomTextMorphLetter],
-    pub(crate) cells: &'a [LoomTextMorphCell],
+    pub(crate) letters: [&'a [LoomTextMorphLetter]; 2],
+    pub(crate) cells: [&'a [LoomTextMorphCell]; 2],
     pub(crate) fills: &'a [LoomTextMorphFill],
     pub(crate) old_is_hosted: bool,
 }
@@ -365,8 +483,8 @@ pub(crate) fn layers(
     output: &mut [LoomTextMorphLayer],
 ) -> Option<LoomTextMorphPlan> {
     let Texts { units, lines, carets, size, rasters, letters, cells, fills, old_is_hosted } = *texts;
-    let drawn = if change.mode == 2 { Some(0) } else { change.old_letters.checked_add(change.new_letters) };
-    if letters.len() != cells.len() || change.mode > 2 || drawn != Some(letters.len()) || letters.len() > MAX_LETTERS {
+    let counts = if change.mode == 2 { [0, 0] } else { [change.old_letters, change.new_letters] };
+    if change.mode > 2 || letters.map(<[_]>::len) != counts || cells.map(<[_]>::len) != counts || counts[0].checked_add(counts[1])? > MAX_LETTERS {
         return None;
     }
     let empty = LoomTextMorphSlice { place: 0, frame: [0.; 4], contents: [0.; 4], from: [0.; 2] };
@@ -408,8 +526,8 @@ pub(crate) fn layers(
             let slice = side.get(track.index)?;
             (picture, slice.frame, slice.contents)
         } else {
-            let (picture, first) = if track.role < 2 { (OLD_LETTERS, 0) } else { (NEW_LETTERS, change.old_letters) };
-            let cell = cells.get(first + track.index)?;
+            let (picture, side) = if track.role < 2 { (OLD_LETTERS, cells[0]) } else { (NEW_LETTERS, cells[1]) };
+            let cell = side.get(track.index)?;
             (picture, cell.frame, cell.contents)
         };
         let LoomTextMorphTrack { from, to, eases, travel, travel_delay, fade, fade_delay, .. } = *track;
@@ -430,7 +548,7 @@ pub(crate) fn layers(
             if is_new {
                 uncovered.iter().map(|slice| slice.frame).collect()
             } else {
-                line_clips(&letters[..change.old_letters], &cells[..change.old_letters], change.shift)
+                line_clips(letters[0], cells[0], change.shift)
             }
         });
         let [dx, dy] = if is_new { [0.; 2] } else { change.shift };
@@ -520,23 +638,58 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_stream_uses_the_visible_edge_and_retires_the_suffix() {
+        let request = LoomTextMorphRequest {
+            target: [0., 0., 300., 20.], changed: true, plain: true, empty: true, uncovered: true, attached: true,
+            stream: true, caret: 65., suffix: true, shown: f64::NAN, ..Default::default()
+        };
+        let first = request.plan();
+        assert!(first.stream && first.cancel);
+        assert_eq!((first.start, first.leave), (65., 0.12));
+        assert!(first.show > 0. && first.delay > 0.);
+        let next = LoomTextMorphRequest { shown: 25., ..request }.plan();
+        assert_eq!((next.start, next.leave, next.show, next.delay), (25., 0., 0., 0.));
+        let reduced = LoomTextMorphRequest { reduced: true, ..request }.plan();
+        assert!(reduced.cancel && !reduced.stream);
+    }
+
+    #[test]
+    fn interrupted_text_keeps_only_the_same_uncovered_target() {
+        let request = LoomTextMorphRequest {
+            source: [4., 5., 30., 20.], target: [0., 0., 30., 20.], same_target: true,
+            plain: true, empty: true, uncovered: true, attached: true, morphs: true, ..Default::default()
+        };
+        assert!(request.plan().keep);
+        assert!(!LoomTextMorphRequest { same_target: false, ..request }.plan().keep);
+        assert!(!LoomTextMorphRequest { uncovered: false, ..request }.plan().keep);
+        let change = LoomTextMorphRequest { changed: true, ..request };
+        assert!(!change.plan().keep);
+        assert!(change.plan().build);
+        assert_eq!(change.plan().shift, [4., 5.]);
+        for change in [LoomTextMorphRequest { reduced: true, ..change }, LoomTextMorphRequest { attached: false, ..change },
+            LoomTextMorphRequest { source: [0.; 4], ..change }, LoomTextMorphRequest { empty: false, ..change }] {
+            assert!(!change.plan().build && change.plan().fallback);
+        }
+    }
+
+    #[test]
     fn letters_leave_move_and_enter_in_this_order() {
         let units: Vec<u16> = "abcabd".encode_utf16().collect();
         let all = [letters("abc"), letters("abd")].concat();
         let mut output = [TRACK; 9];
-        let timing = tracks(&units, &all, &[], change(0, [3, 3, 3, 3]), &mut output).unwrap();
+        let timing = tracks(&units, [&all[..3], &all[3..]], &[], change(0, [3, 3, 3, 3]), &mut output).unwrap();
         assert_eq!(roles(&output[..timing.count]), [(0, false, 2, true), (2, false, 0, false), (2, false, 1, false), (3, false, 2, true)]);
         assert_eq!([output[1].from.y, output[1].to.y], [4., 0.]);
         assert_eq!(timing.fills, [0.4 * 0.35, 0.4 * 0.3, 0.4 * 0.55]);
         let recolored = LoomTextMorphChange { recolors: true, ..change(0, [3, 3, 3, 3]) };
-        let timing = tracks(&units, &all, &[], recolored, &mut output).unwrap();
+        let timing = tracks(&units, [&all[..3], &all[3..]], &[], recolored, &mut output).unwrap();
         assert_eq!(output[..timing.count].iter().filter(|track| track.role == 1).count(), 2);
     }
 
     #[test]
     fn bands_leave_before_the_kept_lines_and_the_entering_ones() {
         let mut output = [TRACK; 9];
-        let timing = tracks(&[], &[], &[0., 0., 5., 20.], change(2, [0, 0, 1, 2]), &mut output).unwrap();
+        let timing = tracks(&[], [&[], &[]], &[0., 0., 5., 20.], change(2, [0, 0, 1, 2]), &mut output).unwrap();
         assert_eq!(
             roles(&output[..timing.count]),
             [(0, false, 0, true), (2, true, 0, false), (2, true, 1, false), (3, false, 0, true), (3, false, 1, true)]
@@ -551,8 +704,8 @@ mod tests {
         let mut output = [TRACK; 3];
         let update = change(0, [1, 1, 1, 1]);
         let pose = [2., -3., 0.8, 0.4];
-        assert!(tracks(&units, &all, &pose[..2], update, &mut output).is_none());
-        let timing = tracks(&units, &all, &pose, update, &mut output).unwrap();
+        assert!(tracks(&units, [&all[..1], &all[1..]], &pose[..2], update, &mut output).is_none());
+        let timing = tracks(&units, [&all[..1], &all[1..]], &pose, update, &mut output).unwrap();
         assert_eq!(timing.count, 1);
         let from = output[0].from;
         assert_eq!([from.x, from.y, from.scale, from.opacity], [2. + update.shift[0], -3. + update.shift[1], 0.8, 0.4]);
@@ -563,15 +716,15 @@ mod tests {
         let units: Vec<u16> = "abcabd".encode_utf16().collect();
         let all = [letters("abc"), letters("abd")].concat();
         let mut output = [TRACK; 9];
-        assert!(tracks(&units, &all, &[], change(0, [7, 0, 3, 3]), &mut output).is_none());
-        assert!(tracks(&units, &all, &[], change(0, [3, 3, 3, 4]), &mut output).is_none());
-        assert!(tracks(&units, &all, &[], change(0, [3, 3, 3, 3]), &mut output[..3]).is_none());
-        assert!(tracks(&[], &[], &[], change(2, [0, 0, usize::MAX, 1]), &mut output).is_none());
-        assert!(tracks(&[], &[], &[0.], change(2, [0, 0, 0, 0]), &mut output).is_none());
-        assert!(tracks(&[], &[], &[], change(2, [0, 0, 4, 6]), &mut output).is_none());
-        assert!(tracks(&[], &[], &[], change(3, [0; 4]), &mut output).is_none());
+        assert!(tracks(&units, [&all[..3], &all[3..]], &[], change(0, [7, 0, 3, 3]), &mut output).is_none());
+        assert!(tracks(&units, [&all[..3], &all[3..]], &[], change(0, [3, 3, 3, 4]), &mut output).is_none());
+        assert!(tracks(&units, [&all[..3], &all[3..]], &[], change(0, [3, 3, 3, 3]), &mut output[..3]).is_none());
+        assert!(tracks(&[], [&[], &[]], &[], change(2, [0, 0, usize::MAX, 1]), &mut output).is_none());
+        assert!(tracks(&[], [&[], &[]], &[0.], change(2, [0, 0, 0, 0]), &mut output).is_none());
+        assert!(tracks(&[], [&[], &[]], &[], change(2, [0, 0, 4, 6]), &mut output).is_none());
+        assert!(tracks(&[], [&[], &[]], &[], change(3, [0; 4]), &mut output).is_none());
         let window = LoomTextWindow::from(Window { old: 2..5, new: 0..1 });
-        assert!(tracks(&units, &all, &[], LoomTextMorphChange { window, ..change(1, [3, 3, 3, 3]) }, &mut output).is_none());
+        assert!(tracks(&units, [&all[..3], &all[3..]], &[], LoomTextMorphChange { window, ..change(1, [3, 3, 3, 3]) }, &mut output).is_none());
         let size = LoomTextMorphSize { old_units: 3, new_units: 3, old_lines: 1, new_lines: 1, keeps_lines: true };
         let line = |end| Line { end, ..Line::default() };
         assert!(edit(&units, &[line(3), line(3)], size).is_some());
@@ -581,6 +734,35 @@ mod tests {
         let size = LoomTextMorphSize { old_units: 1, new_units: 1, old_lines: 1, new_lines: 1, keeps_lines: true };
         let mut output = [LoomTextMorphSlice { place: 0, frame: [0.; 4], contents: [0.; 4], from: [0.; 2] }; 2];
         assert!(slices(&[b'a' as u16, b'b' as u16], &[line, line], &[0., 1., 0., 1.], size, [Raster::default(); 2], [0.; 2], true, &mut output).is_none());
+    }
+
+    #[test]
+    fn packed_glyphs_stay_inside_and_apart() {
+        let empty = pack(&mut [], 4096).unwrap();
+        assert_eq!([empty.atlas_width, empty.atlas_height], [0, 0]);
+        let sizes = (0..60).map(|i| [(5 + i * 7 % 23) as f64, (6 + i * 5 % 17) as f64]);
+        let mut cells: Vec<_> = sizes.clone().map(|[w, h]| LoomTextMorphCell {
+            frame: [0., 0., w, h], contents: [0.; 4],
+        }).collect();
+        let plan = pack(&mut cells, 4096).unwrap();
+        for (index, [w, h]) in sizes.enumerate() {
+            let [x, y, width, height] = cells[index].frame;
+            assert_eq!([width, height], [w, h]);
+            assert!(x >= 0. && y >= 0.);
+            assert!(x + w <= plan.atlas_width as f64 && y + h <= plan.atlas_height as f64);
+            for other in &cells[index + 1..] {
+                let [left, top, wide, high] = other.frame;
+                assert!(left >= x + w + 1. || left + wide + 1. <= x || top >= y + h + 1. || top + high + 1. <= y);
+            }
+        }
+        assert!(pack(&mut cells, 20).is_none());
+    }
+
+    #[test]
+    fn atlas_cell_has_the_size_of_the_frame_in_pixels() {
+        let mut cell = LoomTextMorphCell { frame: [12., 12., 12., 12.], contents: [0.; 4] };
+        cell.normalize(48., 24.);
+        assert_eq!(cell.contents, [0.25, 0.5, 0.25, 0.5]);
     }
 
     fn cells(letters: &[LoomTextMorphLetter]) -> Vec<LoomTextMorphCell> {
@@ -613,7 +795,7 @@ mod tests {
         let size = LoomTextMorphSize { old_units: 3, new_units: 3, old_lines: 1, new_lines: 1, keeps_lines: true };
         let texts = Texts {
             units: &units, lines: &[], carets: &[], size, rasters: [Raster::default(); 2],
-            letters: &all, cells: &cells, fills: &fills, old_is_hosted: true,
+            letters: [&all[..3], &all[3..]], cells: [&cells[..3], &cells[3..]], fills: &fills, old_is_hosted: true,
         };
         let mut output = [BLANK; 9];
         let plan = layers(&texts, change(0, [3, 3, 3, 3]), &mut output).unwrap();
@@ -628,7 +810,7 @@ mod tests {
         assert_eq!([plan.moved, plan.removed, plan.inserted, plan.lines], [2, 1, 1, 1]);
         assert!(plan.blurs.iter().all(|&blur| blur > 0.) && plan.total >= plan.blurs[0]);
         assert!(layers(&texts, change(0, [3, 3, 3, 3]), &mut output[..5]).is_none());
-        let short = Texts { cells: &cells[1..], ..texts };
+        let short = Texts { cells: [&cells[1..3], &cells[3..]], ..texts };
         assert!(layers(&short, change(0, [3, 3, 3, 3]), &mut output).is_none());
     }
 
@@ -640,7 +822,7 @@ mod tests {
         let raster = Raster { width: 100, height: 40, scale: 1., outset: [0.; 2] };
         let texts = Texts {
             units: &units, lines: &lines, carets: &[0.; 14], size, rasters: [raster; 2],
-            letters: &[], cells: &[], fills: &[], old_is_hosted: false,
+            letters: [&[], &[]], cells: [&[], &[]], fills: &[], old_is_hosted: false,
         };
         let mut output = [BLANK; 9];
         let plan = layers(&texts, change(2, [5, 5, 0, 0]), &mut output).unwrap();
@@ -712,15 +894,14 @@ mod tests {
                 (first, second, mode) = (Vec::new(), Vec::new(), 2);
             }
         }
-        let all = [first.clone(), second.clone()].concat();
         let rasters = [a.1.len(), b.1.len()].map(|count| Raster { width: wide * 7, height: count * 14, scale: 1., outset: [0.; 2] });
         let texts = Texts {
             units: &units, lines: &lines, carets: &carets, size, rasters,
-            letters: &all, cells: &cells(&all), fills: &[], old_is_hosted: false,
+            letters: [&first, &second], cells: [&cells(&first), &cells(&second)], fills: &[], old_is_hosted: false,
         };
         let window = if mode == 1 { found.redrawn } else { LoomTextWindow::default() };
         let motion = LoomTextMorphChange { window, shift: [0., 0.], duration: 0., is_curved: false, ..change(mode, [size.old_units, size.new_units, first.len(), second.len()]) };
-        let mut output = vec![BLANK; all.len() * 2 + size.new_lines * 2 + MAX_LETTERS + 320];
+        let mut output = vec![BLANK; (first.len() + second.len()) * 2 + size.new_lines * 2 + MAX_LETTERS + 320];
         let plan = layers(&texts, motion, &mut output).unwrap();
         (plan, plan.count)
     }

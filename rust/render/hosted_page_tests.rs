@@ -23,10 +23,14 @@ mod lists;
 mod looks;
 #[path = "hosted_motion_tests.rs"]
 mod motion;
+#[path = "hosted_particle_tests.rs"]
+mod particles;
 #[path = "hosted_pointer_tests.rs"]
 mod pointer;
 #[path = "hosted_row_tests.rs"]
 mod rows;
+#[path = "hosted_shader_tests.rs"]
+mod shaders;
 #[path = "hosted_still_tests.rs"]
 mod stills;
 #[path = "hosted_text_tests.rs"]

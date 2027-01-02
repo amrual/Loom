@@ -13,7 +13,7 @@ final class BehindWindowBackdropTests: LoomUITestCase {
         window.contentView = view
         windows.append(window)
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "m")?.renderObject as? LoomLayer)
+        let layer = try XCTUnwrap(view.mountedLayer("m"))
         return try XCTUnwrap(layer.surface?.material)
     }
 

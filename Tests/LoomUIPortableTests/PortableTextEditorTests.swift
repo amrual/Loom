@@ -126,6 +126,16 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "")
     }
 
+    func testSecureHostedEditorWithholdsSelectionAndAccessibilityText() {
+        view.accessibility.isSecure = true
+        LoomTypesetEditor.copiesText = { _ in XCTFail(); return false }
+        editor.paste("example")
+        editor.select(NSRange(location: 0, length: 7))
+        XCTAssertTrue(editor.performCommand("copy:") && editor.performCommand("cut:"))
+        XCTAssertTrue(editor.selectedText.isEmpty && editor.accessibility.value.isEmpty && editor.accessibility.selectedText.isEmpty)
+        XCTAssertEqual(editor.selection.length, 7)
+    }
+
     func testCopyCutPasteAndUndo() {
         var copied: [String] = []
         LoomTypesetEditor.copiesText = { copied.append($0); return true }

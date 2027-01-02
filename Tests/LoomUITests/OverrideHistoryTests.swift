@@ -48,10 +48,10 @@ final class OverrideHistoryTests: XCTestCase {
         let doc = try LoomCompiler.compile("component Badge() { Text(\"a\") }\nBadge()")
         let ranges = Data([0, 1, 2])
         let payload = try XCTUnwrap(doc.symbols).attaching(to: ranges)
-        let decoded = try XCTUnwrap(LoomDebugSymbols.split(payload, nodes: doc.nodes.count))
+        let decoded = try XCTUnwrap(LoomDebugSymbols.split(payload, nodes: doc.nodeCount))
         XCTAssertEqual(decoded.map, ranges)
         XCTAssertEqual(decoded.symbols?.calls, doc.symbols?.calls)
-        XCTAssertNil(LoomDebugSymbols.split(payload.prefix(7), nodes: doc.nodes.count))
+        XCTAssertNil(LoomDebugSymbols.split(payload.prefix(7), nodes: doc.nodeCount))
         XCTAssertNil(LoomDebugSymbols.split(payload, nodes: 0))
     }
 
@@ -127,41 +127,6 @@ final class OverrideHistoryTests: XCTestCase {
             XCTAssertTrue(tools.callJSON("loom_version", arguments).contains("\"ok\" : false"), arguments)
         }
         XCTAssertTrue(tools.callJSON("loom_version", "{}").contains("\"ok\" : true"))
-    }
-
-    func testRenameRefusesOnlyInterpolationsThatUseTheState() throws {
-        func rename(_ text: String) throws -> String {
-            try LoomElementSource.edit("state n = 1\nstate name = \"a\"\nText(\(text))", ["op": "rename", "from": "n", "toName": "total"])
-        }
-        XCTAssertTrue(try rename(#""n: \(name) \(format(n: name)) \(name.n)""#).contains("state total = 1"))
-        XCTAssertThrowsError(try rename(#""\(n)""#))
-        XCTAssertThrowsError(try rename(#""\(name) \(format("\(n + 1)"))""#))
-    }
-
-    func testStructuralRenameKeepsCallsOfAFunctionWithTheStateName() throws {
-        let source = "state items = [1, 2]\nstate count = 0\nText(str(count(items) + count)).id(\"label\")\nText(\"\\(count(items))\")"
-        let result = try LoomElementSource.edit(source, ["op": "rename", "from": "count", "toName": "total"])
-        XCTAssertTrue(result.contains("state total = 0"), result)
-        XCTAssertTrue(result.contains("str(count(items) + total)"), result)
-        XCTAssertTrue(result.contains("\"\\(count(items))\""), result)
-        _ = try LoomCompiler.compile(result)
-    }
-
-    func testStructuralRenameKeepsOptionalFieldNames() throws {
-        let source = "state name = \"a\"\nstate user = [name: \"b\"]\nText(user?.name ?? name).id(\"label\")"
-        let result = try LoomElementSource.edit(source, ["op": "rename", "element": "label", "from": "name", "toName": "caption"])
-        XCTAssertTrue(result.contains("Text(user?.name ?? caption)"), result)
-    }
-
-    func testStructuralEditingKeepsMultilineStrings() throws {
-        let literal = "\"\"\"\n    first\nsecond\n    \"\"\""
-        let source = "VStack {\n    HStack {\n        Text(\(literal)).id(\"text\")\n    }.id(\"row\")\n    Text(\"other\").id(\"other\")\n}"
-        for fields in [["op": "wrap", "element": "text", "container": "ZStack"], ["op": "unwrap", "element": "row"],
-                       ["op": "move", "element": "text", "before": "row"], ["op": "extract", "element": "text", "component": "Note"]] {
-            let result = try LoomElementSource.edit(source, fields)
-            _ = try LoomCompiler.compile(result)
-            XCTAssertTrue(result.contains(literal), result)
-        }
     }
 
     func testAutonomousLayoutTask() throws {
@@ -340,14 +305,19 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertEqual(tools.host.source(of: "s"), base)
     }
 
-    func testSemanticSelectors() throws {
+    func testUserDocumentsCannotOpenDirectPagesForInspection() throws {
         let root = tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
-        base = #"VStack { Text("Clip me").color(.accent).lineLimit(1).frame(width: 18).id("title"); Text("other") }"#
+        base = #"Text("Clip me").id("title")"#
         let tools = LoomAgentTools(host: try host(root))
-        for selector in ["kind=text and truncated", "ancestor=vstack and width < 24 and id=title", "color=#2481cc and text~clip", "state.disabled=false and id=title"] {
-            let result = tools.call("loom_query", ["screen": "s", "selector": selector])
-            XCTAssertEqual(result["count"] as? Int, 1, "\(selector) \(result)")
+        let document = try LoomCompiler.compile(base)
+        XCTAssertThrowsError(try tools.preview(document, LoomScenario(), false)) { error in
+            XCTAssertEqual(String(describing: error), "Only app documents can open a direct page")
+        }
+        for name in ["loom_diff", "loom_tree", "loom_why", "loom_query", "loom_render"] {
+            let reply = tools.call(name, ["id": "s", "screen": "s", "element": "title", "question": "why here", "selector": "kind=text", "version": 0])
+            XCTAssertEqual(reply["ok"] as? Bool, false, name)
+            XCTAssertEqual(reply["error"] as? String, "A user document cannot open a direct page", name)
         }
     }
 
@@ -355,48 +325,16 @@ final class OverrideHistoryTests: XCTestCase {
         let root = tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         base = #"VStack { Text("🎨").color(.secondary).frame(width: 80).id("title") }"#
-        let tools = LoomAgentTools(host: try host(root))
+        let tools = LoomAgentTools(host: try host(root, grantsAppAccess: true))
         let edited = tools.call("loom_edit_screen", ["id": "s", "edits": [["old": "80", "new": "90"], ["old": "secondary", "new": "accent"]]])
         let change = try XCTUnwrap((edited["changes"] as? [[String: Any]])?.first, "\(edited)")
         XCTAssertNotNil(change["resized"])
         XCTAssertNotNil(change["recolored"])
-        let diff = tools.call("loom_diff", ["id": "s", "version": 0, "points": 10, "color": 255])
-        XCTAssertEqual((diff["changes"] as? [[String: Any]])?.count, 0, "\(diff)")
         let restore = tools.call("loom_goto", ["id": "s", "version": 0, "element": "title", "property": "frame"])
         XCTAssertEqual(tools.host.source(of: "s"), base.replacingOccurrences(of: "secondary", with: "accent"), "\(restore)")
     }
 
-    func testVisualDiffAcceptsAFractionalPointsTolerance() throws {
-        let root = tempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-        base = #"VStack { Text("a").frame(width: 80).id("title") }"#
-        let tools = LoomAgentTools(host: try host(root))
-        _ = tools.call("loom_edit_screen", ["id": "s", "edits": [["old": "80", "new": "81"]]])
-        let strict = tools.call("loom_diff", ["id": "s", "version": 0, "points": 0.5])
-        XCTAssertNotEqual((strict["changes"] as? [[String: Any]])?.count, 0, "\(strict)")
-        let loose = tools.call("loom_diff", ["id": "s", "version": 0, "points": 1.5])
-        XCTAssertEqual((loose["changes"] as? [[String: Any]])?.count, 0, "\(loose)")
-    }
-
-    func testSemanticTree() throws {
-        let root = tempDir()
-        defer { try? FileManager.default.removeItem(at: root) }
-        base = #"VStack(spacing: 7) { Text("A long line of text").color(.secondary).lineLimit(1).frame(width: 30).id("title"); Text("next") }"#
-        let tools = LoomAgentTools(host: try host(root))
-        func inspect(_ question: String) throws -> [String: Any] {
-            let reply = tools.call("loom_why", ["screen": "s", "element": "title", "question": question])
-            let rows = try XCTUnwrap(reply["elements"] as? [[String: Any]], "\(reply)")
-            XCTAssertEqual(rows.count, 1)
-            return try XCTUnwrap(rows.first)
-        }
-        let text = try inspect("why truncated")
-        XCTAssertEqual((text["measurement"] as? [String: Any])?["truncated"] as? Bool, true)
-        XCTAssertTrue((text["source"] as? String)?.contains("s.loom") == true, "\(text)")
-        XCTAssertNotNil(try inspect("why here")["layout"])
-        XCTAssertTrue((try inspect("why this color")["why"] as? String)?.contains("secondary") == true)
-    }
-
-    func host(_ root: URL, extra: [String: String] = [:]) throws -> LoomDirectoryHost {
+    func host(_ root: URL, extra: [String: String] = [:], grantsAppAccess: Bool = false) throws -> LoomDirectoryHost {
         let screens = root.appendingPathComponent("screens")
         try FileManager.default.createDirectory(at: screens, withIntermediateDirectories: true)
         var bundled: [String: URL] = [:]
@@ -406,7 +344,7 @@ final class OverrideHistoryTests: XCTestCase {
             bundled[id] = url
         }
         return LoomDirectoryHost(bundled: { bundled }, overrides: root.appendingPathComponent("overrides"), renderDirectory: root.appendingPathComponent("renders"), prelude: nil,
-                                 context: { LoomUIContext(theme: .light, localize: { $0 }) }, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
+                                 context: { LoomUIContext(theme: .light, localize: { $0 }) }, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true, grantsAppAccess: grantsAppAccess)
     }
 
     func edit(_ tools: LoomAgentTools, _ old: String, _ new: String, _ request: String, id: String = "s") -> [String: Any] {

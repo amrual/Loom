@@ -13,11 +13,6 @@ extension Screen {
         return underPointer.lazy.filter(isNested).compactMap(\.tooltip).first ?? nested.values.lazy.compactMap(\.tooltip).first
     }
 
-    func dismissTooltips() {
-        tooltips.dismiss()
-        underPointer.forEach { $0.dismissTooltips() }
-    }
-
     func hideTooltips() {
         tooltips.dismiss()
         for child in nested.values { child.hideTooltips() }
@@ -47,7 +42,7 @@ extension Screen {
         exitChildren(at: p) { screen in screen !== child && !holders.contains { $0 === screen } }
         if changed { hover(nil, leavingAt: p) }
         (hoveredChild, hoveredHolders, childPointer) = (child, holders, p)
-        if let front, holders.contains(where: { $0 === front }) { front.stopInput(at: front.local(p), whileScrolling: holdsWheel(front, at: p)) }
+        if let front, holders.contains(where: { $0 === front }) { front.stopInput(at: front.local(p)) }
     }
 
     func hoverAround(_ p: CGPoint, cause: LoomHoverHandler.Cause? = .move) {
@@ -56,7 +51,6 @@ extension Screen {
 
     func lookAgain(at p: CGPoint?) {
         stirred = false
-        if let p, usesWheelFrames, nested.isEmpty, hoveredChild == nil { return followCursor(p, scrolling: true) }
         let child = p.flatMap { self.child($0) }, holders = child.map(self.holders) ?? []
         if child !== hoveredChild || !holders.elementsEqual(hoveredHolders, by: ===) {
             let previous = underPointer
@@ -100,35 +94,26 @@ extension Screen {
         forget(left)
         for child in left {
             if let point, let host = child.hostElement, LoomLazyAnchor.isAttached(host, in: runtime) {
-                child.exit(at: child.local(point), whileScrolling: holdsWheel(child, at: point))
+                child.exit(at: child.local(point))
             } else {
                 child.exit()
             }
         }
     }
 
-    public func exit(at point: CGPoint? = nil, whileScrolling: Bool = false) {
-        stopInput(at: point, whileScrolling: whileScrolling)
+    public func exit(at point: CGPoint? = nil) {
+        stopInput(at: point)
         hover(nil, leavingAt: point)
     }
 
-    private func stopInput(at point: CGPoint?, whileScrolling: Bool) {
+    private func stopInput(at point: CGPoint?) {
         exitChildren(at: point)
-        if !whileScrolling {
-            endScrollRoute(.cancelled)
-            scrollRouter.reset()
-            endRustWheel(16)
-            painter.swipes.lift()
-        }
+        painter.swipes.lift()
         painter.leftPress = painter.pressed
     }
 
     func hoverAfterScroll(_ p: CGPoint) {
         if top.scrollingByTouch { return }
-        if usesWheelFrames, nested.isEmpty, hoveredChild == nil {
-            if parent?.hoveredHolders.contains(where: { $0 === self }) == true { parent?.movesUnderPointer = true }
-            return followCursor(p, scrolling: true)
-        }
         parent?.movesUnderPointer = true
         stirred = false
         if frameRoot?.drawing != true { drawnPlaces.2 = nil }
@@ -144,10 +129,6 @@ extension Screen {
             exitChildren(at: p)
             hover(p)
         }
-    }
-
-    func pressSecondary(at p: CGPoint) {
-        if !usesSecondary(at: p) { passSecondary() }
     }
 
     public func opensMenu(at p: CGPoint) -> Bool? {
@@ -204,14 +185,6 @@ extension Screen {
         guard !showsMenu else { return .init() }
         if let child = child(p) { return child.fingerTarget(at: child.local(p), isInScroll: isInScroll || scrollsContent(at: p)) }
         return LoomHostFingerTarget(page: runtime.handle?.id ?? 0, x: p.x, y: p.y, in_scroll: isInScroll)
-    }
-
-    public func liftHeldRow() {
-        if let pressedChild { return pressedChild.liftHeldRow() }
-        guard rustHoldsRow, !isLiftingRow else { return }
-        let p = gestures.pressedPoint
-        hostedPointer([[.int(12), .double(p.x), .double(p.y), .bool(true), .bool(true)]], at: p, modifiers: 0)
-        if isLiftingRow { clearRowPress() }
     }
 }
 

@@ -149,6 +149,62 @@ fn tab_visits_the_selected_page_of_a_pager_also_through_a_repeating_group() {
 }
 
 #[test]
+fn tab_skips_opted_out_fields_which_an_explicit_focus_still_takes() {
+    use loom_runtime::controls::typing::{Found, InputTarget, Typed};
+    let mut screen = show(
+        r#"state hidden = false
+        state include = false
+        VStack {
+            TextField("First").id("first")
+            VStack { TextField("Middle").id("middle").focusable(false) }.hidden(hidden)
+            VStack { TextField("Last").id("last") }.focusable(include)
+        }"#,
+    );
+    let focus = |screen: &mut Screen, id| screen.typed(Typed::Find(InputTarget::Name(id), Found::Caret));
+    let on = |screen: &mut Screen, id| {
+        let named = screen.named(id) as usize;
+        let identity = screen.page.session().instances()[named].identity;
+        screen.page.focused_identity() == Some(identity)
+    };
+    focus(&mut screen, "last");
+    assert!(on(&mut screen, "last"));
+    for (forward, expected) in [(false, "first"), (true, "first")] {
+        screen.traverse(forward);
+        assert!(on(&mut screen, expected), "{forward} {expected}");
+    }
+    screen.set("include", Input::Bool(true));
+    screen.frame_at(1.);
+    for (forward, expected) in [(true, "last"), (false, "first")] {
+        screen.traverse(forward);
+        assert!(on(&mut screen, expected), "{forward} {expected}");
+    }
+    focus(&mut screen, "middle");
+    screen.frame_at(2.);
+    assert!(on(&mut screen, "middle"));
+}
+
+#[test]
+fn the_keys_leave_a_field_of_an_alternative_that_is_no_longer_shown() {
+    use loom_runtime::controls::typing::{Found, InputTarget, Typed};
+    let mut screen = Screen::open(
+        r#"ViewThatFits {
+            VStack { TextField("Wide").id("wide") }.frame(minWidth: 500)
+            TextField("Narrow").id("narrow")
+        }"#,
+        surface(300., 100.),
+    );
+    let focus = |screen: &mut Screen, id| screen.typed(Typed::Find(InputTarget::Name(id), Found::Caret));
+    focus(&mut screen, "wide");
+    assert!(!screen.edits());
+    focus(&mut screen, "narrow");
+    assert!(screen.edits());
+    screen.widen(600.);
+    assert!(!screen.edits());
+    focus(&mut screen, "wide");
+    assert!(screen.edits());
+}
+
+#[test]
 fn a_focused_field_is_named_by_itself_or_the_nearest_view_around_it() {
     let mut screen = show(
         r#"

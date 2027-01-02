@@ -221,10 +221,6 @@ public final class LoomDemoCatalog {
         try JSONDecoder().decode(type, from: LoomToolRequest.run("demo", fields))
     }
 
-    static func isSafe(_ path: String) -> Bool {
-        (try? request(Bool.self, ["path": path])) == true
-    }
-
     private static func manifest(_ data: Data) throws -> Any {
         guard !data.isEmpty, data.count <= maximumManifestSize else { throw LoomToolError("the demo manifest is over \(maximumManifestSize) bytes") }
         if parsesInServices { return try LoomAssetClient.shared.value(data, operation: .json).foundationObject }

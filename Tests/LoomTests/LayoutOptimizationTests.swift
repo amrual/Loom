@@ -117,21 +117,6 @@ final class LayoutOptimizationTests: XCTestCase {
         assertFrame(nested.root.frame, CGRect(x: 0, y: 0, width: 60, height: 20), at: "placement re-entry nested text")
     }
 
-    func testPlacementAppliesNegativeMarginsAndClampsSize() throws {
-        let engine = LoomHostLayout(measurer: Measurer())
-        let frame = CGRect(x: 3, y: 4, width: 12, height: 8)
-        let cases: [(name: String, margin: String, expected: CGRect)] = [
-            ("negative leading margin", "leading: -5", CGRect(x: -2, y: 4, width: 17, height: 8)),
-            ("negative top margin", "top: -6", CGRect(x: 3, y: -2, width: 12, height: 14)),
-            ("margin larger than frame", "top: 9, leading: 13", CGRect(x: 16, y: 13, width: 0, height: 0))
-        ]
-        for test in cases {
-            let runtime = try loomRuntime("Text(\"margin\").margin(\(test.margin))")
-            engine.place(runtime, runtime.root, frame)
-            XCTAssertEqual(runtime.root.frame, test.expected, test.name)
-        }
-    }
-
     func testTextPlacementKeepsInfiniteWidthAndAppliesMarginBeforePadding() throws {
         let runtime = try loomRuntime("""
         Text("wide").padding(h: 2.25, v: 1).margin(top: 1.5, leading: 3.25, bottom: 2.5, trailing: 4.75)

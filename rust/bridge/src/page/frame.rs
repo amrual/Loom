@@ -1,4 +1,4 @@
-use loom_motion::{Curve, CurveKind};
+use loom_motion::Curve;
 use loom_runtime::{
     access::{Role, allowed, code_cells, offered_actions, segments, text_links, time_fields, tokens},
     page::AccessAction,
@@ -76,36 +76,12 @@ impl Writer {
         self.count(count)
     }
 
-    pub(super) fn number(&mut self, name: &str, n: f64) -> Option<()> {
-        self.string(name)?;
-        self.byte(4)?;
-        self.floats(&[n])
-    }
-
-    pub(super) fn curve(&mut self, name: &str, curve: Curve) -> Option<()> {
-        let (timing, points) = match curve.kind {
-            CurveKind::Preset(preset) => (preset.name(), None),
-            CurveKind::Bezier(points) => ("bezier", Some(points)),
-            CurveKind::Spring { mass, stiffness, damping, spring_duration } => ("spring", Some([mass, stiffness, damping, spring_duration])),
-        };
-        let delay = Some(curve.delay).filter(|delay| *delay != 0.);
-        self.string(name)?;
-        self.fields(2 + usize::from(delay.is_some()) + usize::from(points.is_some()))?;
-        self.number("duration", curve.duration)?;
-        if let Some(delay) = delay {
-            self.number("delay", delay)?;
-        }
-        self.string("timing")?;
-        self.byte(5)?;
-        self.string(timing)?;
-        if let Some(points) = points {
-            self.string("points")?;
-            self.byte(6)?;
-            self.count(4)?;
-            for n in points {
-                self.byte(4)?;
-                self.floats(&[n])?;
-            }
+    pub(super) fn curve(&mut self, curve: Curve) -> Option<()> {
+        let parsed = crate::clock::ParsedCurve::curve((curve.duration, Some(curve)));
+        self.byte(parsed.kind as u8)?;
+        self.floats(&[curve.duration, curve.delay])?;
+        if parsed.kind >= 6 {
+            self.floats(&parsed.points)?;
         }
         Some(())
     }
@@ -141,14 +117,45 @@ impl Writer {
             Value::Record(id) => self.record(values, id, depth, &[]),
             Value::Spans(id) => {
                 let spans = values.spans(id).ok()?;
-                self.byte(8)?;
-                self.string(values.string(spans.text).ok()?)?;
-                self.byte(spans.plain as u8)?;
+                let source = values.string(spans.text).ok()?;
+                if spans.runs.is_empty() {
+                    self.byte(5)?;
+                    return self.string(source);
+                }
+                if depth >= 64 {
+                    return None;
+                }
+                self.byte(6)?;
                 self.count(spans.runs.len())?;
+                let mut units = None;
+                let mut ranges = loom_runtime::span_storage::utf8_run_ranges(source, spans.runs);
                 for run in spans.runs {
-                    self.u32(run.location)?;
-                    self.u32(run.length)?;
-                    self.value(values, run.attributes, depth + 1)?;
+                    let (keys, items) = match run.attributes {
+                        Value::Null => (&[][..], &[][..]),
+                        Value::Record(id) => values.record(id).ok()?,
+                        _ => return None,
+                    };
+                    let record = self.0.len();
+                    self.fields(keys.len() + 1)?;
+                    self.string("text")?;
+                    self.byte(5)?;
+                    if units.is_none() && let Some(Ok(Some((start, end)))) = ranges.next() {
+                        self.string(source.get(start..end)?)?;
+                    } else {
+                        let units = units.get_or_insert_with(|| source.encode_utf16().collect::<Vec<_>>());
+                        let start = run.location as usize;
+                        let end = start.checked_add(run.length as usize)?;
+                        self.string(&String::from_utf16_lossy(units.get(start..end)?))?;
+                    }
+                    for (&key, &item) in keys.iter().zip(items) {
+                        let name = values.string(key).ok()?;
+                        if name == "text" {
+                            self.0[record + 1..record + 5].copy_from_slice(&u32::try_from(keys.len()).ok()?.to_le_bytes());
+                            continue;
+                        }
+                        self.string(name)?;
+                        self.value(values, item, depth + 2)?;
+                    }
                 }
                 Some(())
             }
@@ -362,6 +369,7 @@ pub(super) fn effect_list(w: &mut Writer, session: &loom_runtime::session::Sessi
     };
     let mut count = session.effects().len();
     let mut notified_scope = false;
+    let mut wall = None;
     for effect in session.effects() {
         if is_taken(effect) {
             count -= 1;
@@ -441,10 +449,16 @@ pub(super) fn effect_list(w: &mut Writer, session: &loom_runtime::session::Sessi
                 generation,
                 ..
             } => {
-                w.byte(4)?;
+                let source = name(*function)?;
+                let tag = if hosted && source == "time.now" {
+                    wall.get_or_insert_with(|| session.wall_observation()).map_or(4, |running| 10 + u8::from(running))
+                } else {
+                    4
+                };
+                w.byte(tag)?;
                 w.u32(slot.0)?;
                 w.u64(*generation)?;
-                w.string(name(*function)?)?;
+                if tag == 4 { w.string(source)?; }
                 w.args(values, args)?;
             }
         }

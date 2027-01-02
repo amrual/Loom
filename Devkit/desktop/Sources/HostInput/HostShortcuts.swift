@@ -1,6 +1,5 @@
 #if os(Linux) || os(Windows)
 import CLoomHost
-import Dispatch
 import PlatformServices
 
 package final class HostShortcuts: DesktopShortcutMonitor {
@@ -15,8 +14,7 @@ package final class HostShortcuts: DesktopShortcutMonitor {
             loom_shortcuts_stop(id)
         }
         return loom_shortcuts_observe(id) { id, kind, code, flags in
-            DispatchQueue.main.async { HostShortcuts.receivers.send(id, HostShortcuts.event(kind, code, flags)) }
-            loom_host_signal()
+            HostMainQueue.async { HostShortcuts.receivers.send(id, HostShortcuts.event(kind, code, flags)) }
         } ? observation : nil
     }
 

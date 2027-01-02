@@ -83,6 +83,47 @@ pub fn decide(selector: &str, editable: bool, length: usize, selected: bool) -> 
     };
     Decision { permission, checking }
 }
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Command {
+    #[default]
+    Host,
+    Consume,
+    Move,
+    SelectAll,
+    Copy,
+    Cut,
+    Delete,
+    Erase,
+    Paste,
+    PasteRich,
+    Undo,
+    Redo,
+    Newline,
+    Tab,
+}
+
+pub fn command(selector: &str, secure: bool, rich: bool) -> Command {
+    use super::editing::{Motion, Unit};
+    use Command::*;
+    match selector {
+        "copy:" | "cut:" | "startSpeaking:" | "lookUpInDictionary:" if secure => Consume,
+        "selectAll:" => SelectAll,
+        "copy:" => Copy,
+        "cut:" => Cut,
+        "delete:" => Delete,
+        "paste:" if rich && !secure => PasteRich,
+        "paste:" | "pasteAsPlainText:" => Paste,
+        "undo:" => Undo,
+        "redo:" => Redo,
+        "insertNewline:" | "insertLineBreak:" | "insertParagraphSeparator:" | "insertNewlineIgnoringFieldEditor:" => Newline,
+        "insertTab:" | "insertTabIgnoringFieldEditor:" => Tab,
+        name if Unit::erased_by(name).is_some() => Erase,
+        name if Motion::selector(name).is_some() => Move,
+        _ => Host,
+    }
+}
+
 pub const MAX_GUESSES: usize = 8;
 pub fn guesses<T>(items: &[T]) -> &[T] {
     &items[..items.len().min(MAX_GUESSES)]
@@ -134,6 +175,18 @@ pub fn adjusted(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn secure_editor_consumes_export_commands_and_only_imports_plain_text() {
+        for name in ["copy:", "cut:", "lookUpInDictionary:", "startSpeaking:"] {
+            assert_eq!(command(name, true, false), Command::Consume);
+            assert_ne!(command(name, false, false), Command::Consume);
+        }
+        assert_eq!(command("paste:", true, true), Command::Paste);
+        assert_eq!(command("paste:", false, true), Command::PasteRich);
+        assert_eq!(command("pasteAsPlainText:", false, true), Command::Paste);
+        assert_eq!(command("delete:", true, false), Command::Delete);
+    }
+
     #[test]
     fn command_matrix() {
         for (name, edit, len, speak, allowed) in [

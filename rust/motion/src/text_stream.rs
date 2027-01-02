@@ -1,11 +1,12 @@
 use crate::{Curve, CurveKind};
 
 pub const EDGE_WIDTH: f64 = 26.;
+pub const REVEAL: [f64; 4] = [0.3, 0.1, 0.4, 1.];
 pub const LONGEST: f64 = WAIT + 0.5;
 pub const STEPS: usize = 12;
 const WAIT: f64 = 0.13;
-const FADE_OUT: f64 = 0.12;
-const FADE_IN: f64 = 0.06;
+pub const FADE_OUT: f64 = 0.12;
+pub const FADE_IN: f64 = 0.06;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStreamPlan {
@@ -45,7 +46,7 @@ impl TextStreamPlan {
     }
 
     pub fn visible_prefix(&self, elapsed: f64) -> f64 {
-        let curve = Curve::new(CurveKind::Bezier([0.3, 0.1, 0.4, 1.]), self.duration, self.wait);
+        let curve = Curve::new(CurveKind::Bezier(REVEAL), self.duration, self.wait);
         self.start + (self.end - self.start) * curve.progress(elapsed)
     }
 

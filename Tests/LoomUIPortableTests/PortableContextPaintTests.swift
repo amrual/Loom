@@ -249,14 +249,12 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testTextIsPlacedAndClippedAndKept() {
-        LoomTextShapers.current = PlainShaper()
         let backend = Backend()
         LoomPictureBackends.current = backend
         defer {
-            LoomTextShapers.reset()
             LoomPictureBackends.current = nil
         }
-        let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
+        let label = LoomCoreTextBackend.Label("abc", font: .tenPointLetters, color: .black)
         let tiles = LoomContextPaintTiles()
         tiles.plan = .text(LoomContextText(label, at: CGPoint(x: 2, y: 3)))
         let picture = shot(tiles)
@@ -276,15 +274,13 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testUprightTextKeepsEveryPixelOfItsPicture() {
-        LoomTextShapers.current = PlainShaper()
         let backend = Backend()
         LoomPictureBackends.current = backend
         defer {
-            LoomTextShapers.reset()
             LoomPictureBackends.current = nil
         }
         backend.ink = { x, y in [UInt8(x * 3 % 200), UInt8(y * 5 % 200), UInt8((x + y) % 200), 200] }
-        let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
+        let label = LoomCoreTextBackend.Label("abc", font: .tenPointLetters, color: .black)
         for scale in [CGFloat(1), 1.5, 2] {
             for place in [CGPoint(x: 2, y: 3), CGPoint(x: 5.3, y: 7.7), CGPoint(x: -12.4, y: -4.1), CGPoint(x: 22.6, y: 33.2)] {
                 let text = Paint.text(LoomContextText(label, at: place)), picture = shot(text, scale: scale)
@@ -304,14 +300,12 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testLaidOutTextIsAskedOnlyForTheDirtyPart() throws {
-        LoomTextShapers.current = PlainShaper()
         let backend = Backend(), tiles = LoomContextPaintTiles()
         LoomPictureBackends.current = backend
         defer {
-            LoomTextShapers.reset()
             LoomPictureBackends.current = nil
         }
-        let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
+        let label = LoomCoreTextBackend.Label("abc", font: .tenPointLetters, color: .black)
         let layout = try XCTUnwrap(label.layout(width: .greatestFiniteMagnitude))
         for scale in [1.5, 1] as [CGFloat] {
             tiles.plan = .text(LoomContextText(layout, pictures: [], at: CGPoint(x: 2, y: 3)))
@@ -326,7 +320,7 @@ final class PortableContextPaintTests: XCTestCase {
         let backend = Backend()
         LoomPictureBackends.current = backend
         defer { LoomPictureBackends.current = nil }
-        let ink = LoomContextInk(document: try LoomCompiler.compile("Rect().frame(width: 12, height: 8)"))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile("Rect().frame(width: 12, height: 8)"))
         ink.prepare(state: [:], size: CGSize(width: 12, height: 8), theme: .light, images: [:], labels: [:])
         let tiles = LoomContextPaintTiles()
         tiles.plan = .transformed(LoomTransform(translationX: 3, y: 4), [.prepared(ink)])
@@ -344,7 +338,7 @@ final class PortableContextPaintTests: XCTestCase {
         LoomPictureBackends.current = backend
         defer { LoomPictureBackends.current = nil }
         let caret = "ZStack(alignment: .topLeading) { if shown { Rect().frame(width: 2, height: 8).offset(x: 9, y: 5) } }.fillWidth().fillHeight()"
-        let ink = LoomContextInk(document: try LoomCompiler.compile("state shown = false\n\(caret)"))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile("state shown = false\n\(caret)"))
         tiles.plan = .prepared(ink)
         for regions in [[], [CGRect(x: 8, y: 4, width: 4, height: 10)]] {
             ink.prepare(state: ["shown": .bool(!regions.isEmpty)], size: Self.side, theme: .light)
@@ -352,13 +346,13 @@ final class PortableContextPaintTests: XCTestCase {
             _ = shot(tiles)
             XCTAssertEqual(backend.regions, regions)
         }
-        let turned = LoomContextInk(document: try LoomCompiler.compile("Rect().frame(width: 20, height: 4).rotation(45)"))
+        let turned = LoomPictureDrawing.Page(document: try LoomCompiler.compile("Rect().frame(width: 20, height: 4).rotation(45)"))
         turned.prepare(state: [:], size: CGSize(width: 20, height: 4), theme: .light)
         XCTAssertEqual(turned.drawnFrame, .infinite)
     }
 
     func testInkPreparationKeepsImageFallbackAndState() throws {
-        let ink = LoomContextInk(document: try LoomCompiler.compile("state side = 4\nHStack { Rect().frame(width: side, height: 8).id(\"anchor\") }"))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile("state side = 4\nHStack { Rect().frame(width: side, height: 8).id(\"anchor\") }"))
         let first = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 255], width: 1, height: 1, bytesPerRow: 4, space: LoomRasterSpace.sRGB))
         let second = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 255, 0, 0, 0, 255], width: 2, height: 1, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         var theme = LoomTheme.light

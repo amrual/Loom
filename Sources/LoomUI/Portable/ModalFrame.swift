@@ -69,15 +69,9 @@ final class ModalFrame {
         box.frame = boxFrame
     }
 
-    func set(_ values: [String: Value], animation: (duration: Double, curve: LoomCurve?)? = nil) {
-        var changed = false
-        for (key, value) in values where self.value(key) != value {
-            page.runtime.set(key, value)
-            changed = true
-        }
-        guard changed else { return }
+    func set(_ name: String, _ value: Value) {
+        guard let slot = page.runtime.document.slot(named: name), page.runtime.set(slot: slot, value) else { return }
         Self.joinRunLoopCommit()
-        if let animation { page.runtime.animateNextFlush(animation.duration, curve: animation.curve) }
         page.updateNow()
     }
 

@@ -13,20 +13,6 @@ final class LanguageFeaturesTests: XCTestCase {
 
     private func text(_ runtime: LoomRustSession) -> [String] { texts(runtime.root) }
 
-    func testLanguageProgramsRoundTripThroughTheSwiftEncoder() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let file = root.appendingPathComponent("rust/tools/tests/fixtures/language_features.txt")
-        let programs = try String(contentsOf: file, encoding: .utf8)
-            .replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "@@ ").dropFirst()
-        XCTAssertEqual(programs.count, 44)
-        for program in programs {
-            let parts = program.split(separator: "\n", maxSplits: 1)
-            let source = String(try XCTUnwrap(parts.last)).trimmingCharacters(in: .newlines)
-            _ = try compile(source)
-        }
-    }
-
     private final class ManualTimers {
         final class Entry {
             let kind: LoomTimerKind

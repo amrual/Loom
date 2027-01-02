@@ -47,7 +47,7 @@ private struct ElementInspectionWalk {
 
     mutating func visit(_ e: Element, depth: Int, path: String) -> Bool {
         if !query.details && e.style.hidden { return true }
-        guard add(e, depth: depth, path: path, ancestors: sequence(first: e, next: \.parent).dropFirst()) else { return false }
+        guard add(e, depth: depth, path: path) else { return false }
         let level = e.kind.isTransparent ? depth : depth + 1
         for (index, child) in e.children.enumerated() where e.hostsChosenAlternative(child) {
             let childPath = query.details || query.element != nil ? path + ".\(index)" : ""
@@ -56,7 +56,7 @@ private struct ElementInspectionWalk {
         return true
     }
 
-    mutating func add(_ e: Element, depth: Int, path: String, ancestors: some Sequence<Element>) -> Bool {
+    mutating func add(_ e: Element, depth: Int, path: String) -> Bool {
         guard !isFull else { return false }
         if let root, !path.hasPrefix(root.prefix) { return false }
         if root == nil, let filter = query.element {
@@ -67,7 +67,7 @@ private struct ElementInspectionWalk {
         let frame = inspector.drawnFrameInRoot(e)
         var item = summary(e, depth: depth - (root?.depth ?? 0), frame: frame)
         if query.details {
-            inspector.inspect(e, ancestors: ancestors, frame: frame, path: path, question: query.question, redactor: redactor, item: &item)
+            inspector.inspect(e, frame: frame, path: path, question: query.question, redactor: redactor, item: &item)
             if let text = item["text"] as? String { item["text"] = String(text.prefix(256)) }
             guard let data = try? JSONSerialization.data(withJSONObject: item) else { return false }
             remaining -= data.count + 1
@@ -112,14 +112,7 @@ extension LoomElementInspector {
 
     package func projectedTree(_ query: ElementInspectionQuery, visit: (Bool, (Element, Int, String) -> Bool) -> Void) -> [[String: Any]] {
         var walk = ElementInspectionWalk(inspector: self, query: query, redactor: runtime.redactor(), remaining: query.budget)
-        var branch: [(prefix: String, element: Element)] = []
-        visit(query.details) { element, depth, path in
-            if query.details {
-                while let last = branch.last, !path.hasPrefix(last.prefix) { branch.removeLast() }
-                branch.append((path + ".", element))
-            }
-            return walk.add(element, depth: depth, path: path, ancestors: branch.dropLast().reversed().lazy.map(\.element))
-        }
+        visit(query.details) { walk.add($0, depth: $1, path: $2) }
         if query.analysis && query.limit == ElementInspectionQuery.everything.limit {
             ElementInspectionLimits.markTruncated(&walk.rows, limit: query.limit)
         }

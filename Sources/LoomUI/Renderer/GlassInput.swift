@@ -24,21 +24,10 @@ extension Screen {
         }
     }
 
-    func dragPress(_ e: Element, to p: CGPoint) {
-        painter.leftPress = pressedHit(e, at: p) == nil ? e : nil
-        if case .outside = LoomGlassTouchPlan.answer(to: e), !holdsSwitch { dragOutsideGlass(to: p) }
-        glassPull?.drag(to: p)
-    }
-
     private func endGlassPull(animated: Bool) {
         guard let pull = glassPull else { return }
         glassPull = nil
         pull.end(animated: animated)
-    }
-
-    func releaseGlass() {
-        releaseOutsideGlass()
-        endGlassPull(animated: true)
     }
 
     func cancelGlass() {

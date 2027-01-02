@@ -61,6 +61,7 @@ pub struct Surface {
     pub reduces_motion: bool,
     pub reduces_transparency: bool,
     pub flat_glass: bool,
+    pub hosts_glass: bool,
     pub raises_thumbs: bool,
     pub overflows_viewport: bool,
     pub inactive: bool,
@@ -657,7 +658,9 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Box<Self>, OpenError> {
         catch_unwind(AssertUnwindSafe(|| {
-            let document = crate::document::cached(bytes, trust, config.only_rules, environment.root_without).map_err(OpenError::Decode)?;
+            use crate::document::Part;
+            let part = if config.only_rules { Part::Rules } else if environment.still { Part::Still } else { Part::Whole };
+            let document = crate::document::cached(bytes, trust, part, environment.root_without).map_err(OpenError::Decode)?;
             let session = if trust == Trust::App {
                 Session::create(
                     document,
@@ -1191,8 +1194,9 @@ impl<'doc> Page<'doc> {
         &self.session
     }
 
-    pub fn follow_frame_ticks(&mut self, follows: bool) {
+    pub fn follow_frame_ticks(&mut self, follows: bool, layer_emitters: bool) {
         self.session.follow_frame_ticks(follows);
+        self.layout.layer_emitters = layer_emitters;
     }
 
     pub fn frame_tick(&mut self) {
@@ -1593,6 +1597,13 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 
+    pub fn release_row(&mut self, name: &str) {
+        if self.layout.holds_rows()
+            && let Some(scroll) = self.scroll_instance(Some(name)).and_then(|instance| self.layout.element(instance as usize)) {
+            self.layout.release_row(scroll);
+        }
+    }
+
     pub fn host_load_more(&mut self) -> Result<Vec<String>> {
         self.layout.track_more_requests(&self.session)?;
         Ok(self.layout.take_more_requests())
@@ -1662,7 +1673,16 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn running_glide(&self) -> Option<crate::identity::InstanceId> {
-        self.interaction.as_ref()?.controls.running_glide()
+        self.native.as_ref().and_then(|scroll| scroll.running_glide())
+            .or_else(|| self.interaction.as_ref()?.controls.running_glide())
+    }
+
+    pub fn held_scroll(&self) -> Option<crate::identity::InstanceId> {
+        let controls = &self.interaction.as_ref()?.controls;
+        if !controls.fingers_scroll(self.surface.now) {
+            return None;
+        }
+        controls.glide_owner().or_else(|| Some(self.session.instances().get(controls.wheel_owner? as usize)?.identity))
     }
 
     pub fn flies_past(&self, instance: Option<u32>, now: f64) -> bool {
@@ -1718,7 +1738,7 @@ impl<'doc> Page<'doc> {
             self.layout.catch_keyed(scroll);
         } else {
             self.navigation.cancel(id);
-            self.layout.cancel_scroll(scroll);
+            self.layout.stop_and_release(scroll);
             if let Some(interaction) = &mut self.interaction { interaction.controls.stop_fling(id); }
         }
         Some(())
@@ -1804,11 +1824,18 @@ impl<'doc> Page<'doc> {
         };
         let answer = self.navigation.request(order, row);
         if !answer.ignore
-            && !answer.join
             && let Some(scroll) = self.layout.live(InstanceId(order.owner))
         {
-            self.layout.cancel_scroll(scroll);
-            if let Some(interaction) = &mut self.interaction { interaction.controls.stop_fling(InstanceId(order.owner)); }
+            self.layout.release_row(scroll);
+            if !answer.join {
+                self.layout.cancel_scroll(scroll);
+                if let Some(interaction) = &mut self.interaction {
+                    interaction.controls.stop_fling(InstanceId(order.owner));
+                    if interaction.controls.glide_owner() == Some(InstanceId(order.owner)) {
+                        interaction.controls.stop_glide();
+                    }
+                }
+            }
         }
         answer
     }
@@ -2048,7 +2075,6 @@ impl<'doc> Page<'doc> {
             || interaction.controls.non_edge_steps_move(self.surface.now)
             || interaction.edit_menus.moves()
             || self.session.scene_moving()
-            || scene.is_some_and(|s| s.host_physics_moving())
             || wake.is_some_and(|delay| delay <= 0.);
         Some((offset, limit, plan, self.surface.now, !other_immediate))
     }
@@ -2075,11 +2101,11 @@ impl<'doc> Page<'doc> {
                 .as_ref()
                 .is_some_and(|i| i.controls.steps_move(self.surface.now) || i.edit_menus.moves())
             || self.session.scene_moving()
-            || scene.is_some_and(|s| s.host_physics_moving())
             || wake.is_some_and(|delay| delay <= 0.);
         let due = [
             if self.host_timers { None } else { self.session.next_deadline() },
             self.session.next_frame(self.surface.now),
+            scene.and_then(|s| s.shader_due),
             scene.and_then(|s| {
                 if self.surface.host_row_tracks && self.layout.plays_row_tracks() && !self.layout.has_entrances() && !s.exits.is_leaving() {
                     wake.map(|delay| crate::display::next_frame(self.surface.now, delay))
@@ -2750,20 +2776,24 @@ impl<'doc> Page<'doc> {
         {
             return Err(Error::InvalidReference);
         }
-        if self.layout.has_keyed_flight() {
+        if self.layout.has_keyed_flight() || self.navigation.is_moving() {
             for input in inputs {
                 use crate::controls::batch::Input;
+                use crate::controls::wheel::Phase;
                 if let Input::Wheel {
                     point,
                     dx,
                     dy,
-                    momentum: crate::controls::wheel::Phase::None,
+                    phase, momentum: Phase::None,
                     ..
                 } = input.event
-                    && dy.abs() > dx.abs()
+                    && (dy.abs() > dx.abs() || dx == 0. && dy == 0. && matches!(phase, Phase::MayBegin | Phase::Began))
                     && let Some(instance) = self.wheel_hit(Some(point), false, false, None)?
                     && let Some(e) = self.layout.element(instance as usize)
                 {
+                    if matches!(phase, Phase::MayBegin | Phase::Began) {
+                        self.navigation.cancel(self.layout.identity(e));
+                    }
                     self.layout.catch_keyed(e);
                 }
                 if let Input::Press { point } | Input::ClickPress { point, .. } = input.event {
@@ -4784,6 +4814,16 @@ impl<'doc> Page<'doc> {
             .and_then(|state| state.view.selectable_for_identity(id)))
     }
 
+    pub fn text_is_covered(&mut self, point: Point, instance: u32) -> Result<bool> {
+        self.sync_controls()?;
+        let scene = self.interaction.as_mut().and_then(|state| state.view.scene()).ok_or(Error::PageFault)?;
+        let hit = crate::controls::hit::HitWalk::default().first(&scene.tree, scene.root, point, |hit| {
+            let target = &scene.targets[hit.instance as usize];
+            hit.instance == instance || target.takes_text && !target.is_text
+        });
+        Ok(hit.is_some_and(|hit| hit.instance != instance))
+    }
+
     pub fn selectable_text_at(
         &mut self,
         point: Point,
@@ -5237,6 +5277,7 @@ impl<'doc> Page<'doc> {
             surface.now,
             |instance| view.drawn_frame(instance),
         );
+        state.drops.remember(self.revision, point, contents);
         Ok(())
     }
 
@@ -5245,13 +5286,11 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<()> {
-        if !self
-            .interaction
-            .as_ref()
-            .is_some_and(|state| state.drops.is_due(surface.now))
-        {
-            return Ok(());
+        let Some(state) = &mut self.interaction else { return Ok(()) };
+        if let Some((point, contents)) = state.drops.take_moved(self.revision) {
+            return self.safely(|page| page.drag_over_live(point, &contents, surface, host));
         }
+        if !state.drops.is_due(surface.now) { return Ok(()) }
         self.safely(|page| {
             let Some(pending) = page
                 .interaction
@@ -5702,7 +5741,7 @@ impl<'doc> Page<'doc> {
     pub fn paste_target(&self) -> Result<Option<(&str, bool)>> {
         let Some(at) = self.focus() else { return Ok(None) };
         let node = self.session.instances().get(at as usize).ok_or(Error::InvalidReference)?;
-        if !matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField)) {
+        if !matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField)) {
             return Ok(None);
         }
         let Some(id) = crate::controls::focus::field_id(&self.session, at)? else { return Ok(None) };
@@ -6363,6 +6402,9 @@ impl<'doc> Page<'doc> {
                     };
                     changed |= self.layout.point_at_in_scene(point, self.display.drawing());
                 }
+                if let Some(list) = interaction.controls.wheel_list.and_then(|at| self.layout.element(at as usize)) {
+                    self.layout.release_row(list);
+                }
                 let mut redraws = tabbed.is_some();
                 let mut chosen = Vec::new();
                 let mut picked_values: Vec<(u32, String)> = Vec::new();
@@ -6455,7 +6497,7 @@ impl<'doc> Page<'doc> {
                             .element(instance as usize)
                             .ok_or(Error::InvalidReference)?;
                         self.navigation.cancel(self.layout.identity(e));
-                        self.layout.cancel_scroll(e);
+                        self.layout.stop_and_release(e);
                         self.slides.stop(self.layout.identity(e));
                         changed = true;
                     }

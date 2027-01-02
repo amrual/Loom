@@ -41,14 +41,6 @@ public struct LoomTransform3D: Equatable, Sendable {
                   m41: 0, m42: 0, m43: 0, m44: 1)
     }
 
-    public func interpolated(to b: LoomTransform3D, by k: CGFloat) -> LoomTransform3D {
-        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * k }
-        return LoomTransform3D(m11: mix(m11, b.m11), m12: mix(m12, b.m12), m13: mix(m13, b.m13), m14: mix(m14, b.m14),
-                               m21: mix(m21, b.m21), m22: mix(m22, b.m22), m23: mix(m23, b.m23), m24: mix(m24, b.m24),
-                               m31: mix(m31, b.m31), m32: mix(m32, b.m32), m33: mix(m33, b.m33), m34: mix(m34, b.m34),
-                               m41: mix(m41, b.m41), m42: mix(m42, b.m42), m43: mix(m43, b.m43), m44: mix(m44, b.m44))
-    }
-
     public func concatenating(_ b: LoomTransform3D) -> LoomTransform3D {
         func dot(_ a1: CGFloat, _ a2: CGFloat, _ a3: CGFloat, _ a4: CGFloat, _ b1: CGFloat, _ b2: CGFloat, _ b3: CGFloat, _ b4: CGFloat) -> CGFloat { a1 * b1 + a2 * b2 + a3 * b3 + a4 * b4 }
         return LoomTransform3D(

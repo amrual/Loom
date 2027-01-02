@@ -11,7 +11,7 @@ final class NativeControlRetireTests: XCTestCase {
         var onSubmit: ((String) -> Void)?
         var view: NSView { field }
         var responder: NSResponder? { field }
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
         func frame(for rect: CGRect) -> CGRect { rect }
         func shake() {}
         deinit { ReentrantInput.onDeinit?() }

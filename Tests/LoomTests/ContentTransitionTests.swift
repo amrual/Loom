@@ -41,29 +41,4 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertNil(text("pushNumeric", reduced: true))
         XCTAssertNil(text("stream", reduced: true))
     }
-
-    func testAPictureOfTheSourceFadesOverAnOldOneOnlyForOtherContent() {
-        func change(_ crossfade: Double?, shown: Bool = true, same: Bool = false, name: Bool = false, waiting: Double = 0) -> LoomSourceImageChange {
-            LoomSourceImageChange(crossfade: crossfade, hasPicture: shown, sameContent: same || name, sameName: name, waitingFade: waiting)
-        }
-        let rows: [(change: LoomSourceImageChange, fade: Double, clears: Bool)] = [
-            (change(0.4), 0.4, false), (change(nil), 0, true), (change(0), 0, true), (change(0.4, shown: false), 0, true),
-            (change(0.4, same: true), 0, false), (change(nil, same: true), 0, false), (change(0.4, same: true, waiting: 0.7), 0.4, false),
-            (change(0.4, name: true), 0, false), (change(0.4, name: true, waiting: 0.7), 0.7, false), (change(nil, name: true, waiting: 0.7), 0, false)
-        ]
-        for (index, row) in rows.enumerated() {
-            XCTAssertEqual(row.change.fade, row.fade, "row \(index)")
-            XCTAssertEqual(row.change.clearsWhilePending, row.clears, "row \(index)")
-        }
-        var looks = 0
-        func shown() -> Bool {
-            looks += 1
-            return true
-        }
-        _ = LoomSourceImageChange(crossfade: nil, hasPicture: shown(), sameContent: false, sameName: false)
-        _ = LoomSourceImageChange(crossfade: 0.4, hasPicture: shown(), sameContent: true, sameName: false)
-        XCTAssertEqual(looks, 0)
-        _ = LoomSourceImageChange(crossfade: 0.4, hasPicture: shown(), sameContent: false, sameName: false)
-        XCTAssertEqual(looks, 1)
-    }
 }

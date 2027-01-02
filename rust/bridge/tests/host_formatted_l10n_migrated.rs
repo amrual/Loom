@@ -244,3 +244,63 @@ fn the_engine_fills_long_integers_and_keeps_plain_percent_signs() {
         assert_eq!(fill(template, &values).as_deref(), Some(expected));
     }
 }
+
+#[test]
+fn host_translation_of_rule_arguments_and_plural_fallback() {
+    let bytes = compile_doc(
+        r#"state output = nil
+on one(n) { output = l10n("votes", n ?? 0) }
+on many(n) { output = l10nPlural("item", n) }
+Spacer()"#,
+    );
+    let env = Environment::default()
+        .with_translation_lookup(|key| Some(if key == "item_other" { "%d items" } else { "View Votes ()" }.to_owned()))
+        .with_translation_formatting(|values, key, args| {
+            (values.integer(*args.first()?) == Some(87)).then(|| format!("{key} 87"))
+        });
+    let mut page =
+        Session::open_with_environment(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App, &[], &[], env)
+            .unwrap();
+    for (handler, n, expected) in [("one", 87, "votes 87"), ("many", 87, "item_other 87"), ("many", 3, "3 items")] {
+        page.step(&[Event::Handler(handler, &[Input::Int(n)])]).unwrap();
+        let loom_runtime::model::Value::String(result) = page.state()[0] else { panic!("missing output") };
+        assert_eq!(page.values().string(result).unwrap(), expected);
+    }
+}
+
+#[test]
+fn host_translation_refresh_reaches_a_recycled_row() {
+    let bytes = compile_doc(
+        r#"state items = []
+ScrollView {
+    List {
+        for it in items key it.id { HStack { Text(it.title); Text(l10n("share")) } }
+    }
+}"#,
+    );
+    let titles: Vec<_> = (0..8).map(|i| format!("t{i}")).collect();
+    let records: Vec<_> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, title)| [("id", Input::Int(i as i64)), ("title", Input::Text(title))])
+        .collect();
+    let items: Vec<_> = records.iter().map(|fields| Input::Record(fields)).collect();
+    let mut page = Session::open_with_host(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(SlotId(0), Input::List(&items))],
+        &[],
+    )
+    .unwrap();
+    let language =
+        |lang: &'static str| Environment::default().with_translation_lookup(move |key| Some(format!("{key}-{lang}")));
+    page.refresh_environment(language("en")).unwrap();
+    let list = page.instances().iter().find(|i| page.lazy_rows(i.identity).is_some()).unwrap();
+    let (list, node) = (list.identity, list.node.0);
+    page.step(&[Event::Rows(list, 0..2)]).unwrap();
+    assert_eq!(texts(&page), ["t0", "share-en", "t1", "share-en"]);
+    page.step(&[Event::Rows(list, 1..2)]).unwrap();
+    page.refresh_environment(language("de")).unwrap();
+    page.project_changes(&[loom_runtime::session::HostRows::sparse(node, vec![1, 4]).unwrap()]).unwrap();
+    assert_eq!(texts(&page), ["t1", "share-de", "t4", "share-de"]);
+}

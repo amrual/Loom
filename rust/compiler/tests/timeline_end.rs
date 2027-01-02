@@ -150,6 +150,22 @@ fn a_timeline_that_runs_only_at_times_asks_for_the_same_condition() {
 }
 
 #[test]
+fn a_short_circuit_in_the_other_branch_keeps_the_earlier_timeline_end() {
+    let found = warnings(
+        "state on = false\nstate fallback = nil\nVStack {\n    Text(\"Saved\")\n        .keyframes(opacity: on ? [1, 0] : (fallback ?? [1, 1]), duration: 0.2)\n}",
+        None,
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, 5);
+    assert!(found[0].1.contains(".opacity(condition ? 0 : 1)"), "{found:?}");
+    let safe = warnings(
+        "state on = false\nstate fallback = nil\nVStack {\n    Text(\"Saved\")\n        .keyframes(opacity: on ? [1, 1] : (fallback ?? [1, 1]), duration: 0.2)\n}",
+        None,
+    );
+    assert!(safe.is_empty(), "{safe:?}");
+}
+
+#[test]
 fn a_component_call_warns_at_the_modifier_of_the_document_and_the_prelude_stays_quiet() {
     let prelude = "component Badge(t) { Text(t).padding(4) }\ncomponent Ghost(t) { Text(t).keyframes(opacity: [1, 0], duration: 0.2) }\ncomponent Hidden(t, alpha = 1) { Text(t).opacity(alpha) }";
     let badge = "VStack {\n    Badge(t: \"a\")\n        .keyframes(opacity: [1, 0], duration: 0.2)\n}";

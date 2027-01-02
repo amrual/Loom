@@ -99,7 +99,7 @@ struct Pager {
 }
 
 impl Pager {
-    fn open() -> Self {
+    fn open(source: &str, width: f64) -> Self {
         let options = Options {
             trust: loom_compiler::Trust::App,
             prelude: None,
@@ -109,7 +109,7 @@ impl Pager {
             lints: false,
             pixels: false,
         };
-        let bytes = loom_compiler::compile(SOURCE, &options).unwrap().document.encoded().unwrap();
+        let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
         let mut host = Measurer::default();
         let page = Page::prepare_hosted(
             &bytes,
@@ -130,7 +130,7 @@ impl Pager {
         )
         .unwrap();
         let mut pager = Self { page, host };
-        pager.place();
+        pager.place(width);
         pager
     }
 
@@ -138,9 +138,9 @@ impl Pager {
         self.page.with_session(|s| s.step(&[Event::Set(SlotId(slot), value)])).unwrap();
     }
 
-    fn place(&mut self) {
+    fn place(&mut self, width: f64) {
         let surface = Surface {
-            viewport: Size { width: 120., height: 200. },
+            viewport: Size { width, height: 200. },
             grid: Grid { factor: 1., backing: 2. },
             ..Surface::default()
         };
@@ -174,12 +174,12 @@ impl Pager {
 
 #[test]
 fn a_hidden_page_waits_to_measure_until_selected() {
-    let mut pager = Pager::open();
+    let mut pager = Pager::open(SOURCE, 120.);
     let second = pager.scroll(1);
     let calls = pager.host.calls;
     for i in 0..20 {
         pager.set(2, Input::Text(&format!("{LONG} {i}")));
-        pager.place();
+        pager.place(120.);
     }
     assert_eq!(pager.host.calls, calls);
     assert_eq!(pager.scroll(1), second);
@@ -187,7 +187,7 @@ fn a_hidden_page_waits_to_measure_until_selected() {
     assert!(!pager.tree().n(second).has(bit::MEASURED));
 
     pager.set(0, Input::Int(1));
-    pager.place();
+    pager.place(120.);
     assert_eq!(pager.scroll(1), second);
     let tree = pager.tree();
     let grown = tree.content(second).height;
@@ -201,19 +201,48 @@ fn a_hidden_page_waits_to_measure_until_selected() {
     assert_eq!(frames[1].y, frames[0].y + frames[0].height);
 
     pager.set(2, Input::Text("short"));
-    pager.place();
+    pager.place(120.);
     assert_eq!(pager.scroll(1), second);
     assert!(pager.tree().content(second).height < grown);
 }
 
 #[test]
 fn selecting_another_page_also_lays_out_the_changed_leaving_page() {
-    let mut pager = Pager::open();
+    let mut pager = Pager::open(SOURCE, 120.);
     let first = pager.scroll(0);
     let before = pager.tree().content(first).height;
     pager.set(1, Input::Text(LONG));
     pager.set(0, Input::Int(1));
-    pager.place();
+    pager.place(120.);
     assert_eq!(pager.scroll(0), first);
     assert!(pager.tree().content(first).height > before);
+}
+
+#[test]
+fn a_page_loads_more_only_while_selected() {
+    let mut pager = Pager::open(r#"
+        state page = 0
+        state rows = 40
+        Pager(selection: page) {
+            Text("First")
+            ScrollView {
+                VStack(spacing: 0) { for i in range(rows) key i { Rect().frame(height: 40) } }
+            }.loadMore(id: "items", threshold: 60, token: rows)
+        }
+    "#, 240.);
+    let mut requests = |page, rows| {
+        pager.page.with_session(|s| s.step(&[
+            Event::Set(SlotId(0), Input::Int(page)),
+            Event::Set(SlotId(1), Input::Int(rows)),
+        ])).unwrap();
+        pager.place(240.);
+        pager.page.keep_page(0, -1).unwrap();
+        pager.page.host_load_more().unwrap()
+    };
+    assert!(requests(0, 40).is_empty());
+    assert!(requests(1, 40).is_empty());
+    assert_eq!(requests(1, 2), ["items"]);
+    assert!(requests(0, 2).is_empty());
+    assert!(requests(0, 3).is_empty());
+    assert_eq!(requests(1, 3), ["items"]);
 }

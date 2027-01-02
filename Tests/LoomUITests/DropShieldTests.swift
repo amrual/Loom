@@ -10,7 +10,7 @@ private final class DroppableField: LoomNativeControl {
         field.registerForDraggedTypes([.fileURL, .string])
         return field
     }()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 final class ShieldDraggingInfo: NSObject, NSDraggingInfo {

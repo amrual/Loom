@@ -2870,6 +2870,13 @@ extern "C" fn draw_page(_: f32, _: f32, scale: f32, time: f64) {
     assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back, c"".into(), 0., 0., 0, 0, 0).success);
 }
 
+extern "C" fn draw_only_page(_: f32, _: f32, scale: f32, _: f64) {
+    STAGED.set(STAGED.get() + 1);
+    let Some((page, _)) = SPINS.get() else { return };
+    loom_host_page_begin();
+    assert!(loom_host_page_place(page, 120., 90., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
+}
+
 fn scroll_page(page: u64, scale: f64, time: f64, distance: i64) {
     let list = |count: u32| [vec![6], count.to_le_bytes().to_vec()].concat();
     let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
@@ -4404,6 +4411,35 @@ fn a_spinner_of_a_rust_page_turns_and_the_page_is_built_once() {
 }
 
 #[test]
+fn a_frame_the_host_asked_for_is_not_taken_by_a_rust_pace() {
+    let _guard = exclusive();
+    let options = loom_compiler::Options {
+        trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+        resolver: None, source_id: None, lints: false, pixels: false,
+    };
+    let document = loom_compiler::compile(r##"Rect().fill("#ff0000").frame(width: 200, height: 100)"##, &options).unwrap().document.encoded().unwrap();
+    let config = super::tests::page_config(2., 0, &[]);
+    let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+    assert_eq!(page.state, 0);
+    SPINS.set(Some((page.id, PAGE)));
+    let mut stand = PageStand(Stand::of(draw_only_page, 2.));
+    let mut drawn = stand.0.painted().0;
+    let asks: [(&str, fn(), u32); 3] = [
+        ("redraw", || loom_host_redraw(), 1),
+        ("wake", || loom_host_wake(0.), 1),
+        ("pace alone", || {}, 0),
+    ];
+    for (step, (name, ask, host)) in (1..).zip(asks) {
+        ask();
+        super::pace_window(1. / 60., false);
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        stand.0.pass(moment(step * 2));
+        assert_eq!(stand.0.painted().0 - drawn, host, "{name}");
+        drawn = stand.0.painted().0;
+    }
+}
+
+#[test]
 fn a_spinner_resumes_over_the_current_page_after_an_update() {
     let _guard = exclusive();
     let mut stand = PageStand::new(PAGE, 2.);
@@ -5079,7 +5115,7 @@ impl HandImage {
                 let left = (y * 24 + 11) * 4;
                 pixels[left..left + 8].fill(255);
             }
-            let made = media::loom_image_derive(pixels.as_slice().into(), 24);
+            let made = media::loom_image_derive(pixels.as_slice().into(), 24, None);
             media::named_pictures::HostPicture { id: made.id, ticket: made.ticket, width: 24., height: 24., ..Default::default() }
         }
         media::named_pictures::loom_host_page_image_source(Some(image::<BYTE>));
@@ -6412,6 +6448,18 @@ const WAVES: [&str; 6] = [
 ];
 
 #[test]
+fn a_voice_blob_stands_still_only_when_the_document_reduces_motion() {
+    let _guard = exclusive();
+    let document = "VoiceBlob(level: 0.5, animated: true).frame(width: 100, height: 100).opacity(env.reduceMotion ? 1 : 0.9)";
+    let page = Page { document, open: open_words, ..PAGE };
+    let still = Page { open: |d, s, flags| open_words(d, s, flags | 4), ..page };
+    for (page, reduced) in [(page, false), (still, true)] {
+        let [first, second] = [11., 12.].map(|time| page_without_turns(page, 1., time));
+        assert_eq!(first == second, reduced);
+    }
+}
+
+#[test]
 fn the_waves_of_a_voice_move_without_the_page_and_match_full_frames() {
     let _guard = exclusive();
     let steps = [2, 3, 8, 14, 20, 60, 61, 62, 200];
@@ -6737,6 +6785,149 @@ fn a_packed_row_status_outline_fades_and_plays_without_restaging_the_page() {
     assert!(animated);
     assert_eq!(STAGED.get(), stages);
     never_key(SPINS.get().unwrap().0, false);
+}
+
+#[test]
+fn a_tinted_packed_row_status_plays_without_restaging_the_page() {
+    use media::frame_pictures::{loom_frames_deliver, loom_frames_opened, loom_frames_take_ask};
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    fn open_row_tint(document: &str, scale: f64, flags: u8) -> u64 {
+        extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+            if matches!(kind, 0 | 1 | 6 | 10 | 27) {
+                let reply = [b"LPI1\x06\x02\0\0\0".to_vec(), [40_i64, 16].map(|side| [vec![3], side.to_le_bytes().to_vec()].concat()).concat()].concat();
+                loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
+            }
+        }
+        let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
+        let num = |value: f64| [vec![4], value.to_le_bytes().to_vec()].concat();
+        let list = |items: &[Vec<u8>]| [vec![6], (items.len() as u32).to_le_bytes().to_vec(), items.concat()].concat();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let bytes = loom_compiler::compile(document, &options).unwrap().document.encoded().unwrap();
+        let surface = list(&[int(200), int(100), num(10.), num(scale), int(1), int(i64::from(flags) | 4096 | (1 << 28)), vec![0], int(1)]);
+        let config = [b"LPI1".to_vec(), list(&[surface, list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]])].concat();
+        let page = loom_bridge::loom_page_open_hosted(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len(), 1, Some(measure)).answer;
+        assert_eq!((page.state, page.reason), (0, 0));
+        page.id
+    }
+    let docs: [(&str, bool, &'static str); 2] = [
+        ("rowtintyes", true, r##"ScrollView {
+            List(spacing: 0) {
+                for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] key i {
+                    HStack(spacing: 4) {
+                        if i == 0 {
+                            Media("frames:rowtintyes:loop").tint("#ff0000").frame(width: 16, height: 16)
+                        }
+                        Rect().fill("#223344").frame(width: 16, height: 16)
+                        Rect().fill("#334455").frame(width: 16, height: 16)
+                        Text("row").font(size: 11)
+                        Spacer()
+                    }.frame(height: 24).fillWidth().background("#112233")
+                }.rowHeight(24)
+            }
+        }.scrollIndicators(false).fillWidth().fillHeight()"##),
+        ("rowtintno", false, r##"ScrollView {
+            List(spacing: 0) {
+                for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] key i {
+                    HStack(spacing: 4) {
+                        if i == 0 {
+                            Media("frames:rowtintno:loop").tint("#ff0000").frame(width: 16, height: 16)
+                        }
+                        Rect().fill("#223344").frame(width: 16, height: 16)
+                        Rect().fill("#334455").frame(width: 16, height: 16)
+                        Text("row").font(size: 11)
+                        Spacer()
+                    }.frame(height: 24).fillWidth().background("#112233")
+                }.rowHeight(24)
+            }
+        }.scrollIndicators(false).fillWidth().fillHeight()"##),
+    ];
+    for (name, tintable, document) in docs {
+        let mut stand = PageStand::new(Page { document, open: open_row_tint, ..PAGE }, 1.);
+        never_key(SPINS.get().unwrap().0, true);
+        stand.0.repaint();
+        let (len, parts) = SHOWN.with_borrow(|s| {
+            let scene = &s.as_ref().unwrap().scene;
+            (scene.len(), scene.played_parts())
+        });
+        assert_eq!((len, parts), (12, 1), "tintable={tintable}");
+        let stages = STAGED.get();
+        let mut key = [0u8; 32];
+        let mut next_ask = || loop {
+            let ask = loom_frames_take_ask(key.as_mut_slice().into());
+            if !matches!(ask.kind, 3 | 5) { return ask; }
+        };
+        let open_ask = next_ask();
+        assert_eq!(open_ask.kind, 1);
+        let outline_ask = next_ask();
+        assert_eq!(outline_ask.kind, 4);
+        let silhouette = [255u8; 16 * 16 * 4];
+        assert!(loom_frames_deliver(outline_ask, 64, silhouette.as_slice().into()));
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        emoji_tick(&mut stand, 1);
+        assert_eq!(STAGED.get(), stages, "outline restaged tintable={tintable}");
+        loom_frames_opened(name.as_bytes().into(), 16, 16, 4, 10, tintable);
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        emoji_tick(&mut stand, 2);
+        while {
+            let ask = loom_frames_take_ask(key.as_mut_slice().into());
+            if ask.kind == 2 {
+                let mut bytes = Vec::with_capacity(ask.count as usize * 16 * 16 * 4);
+                for index in 0..ask.count {
+                    let pixel = if (ask.first + index) % 2 == 0 { [0u8, 128, 0, 128] } else { [255u8, 0, 0, 255] };
+                    for _ in 0..256 { bytes.extend_from_slice(&pixel); }
+                }
+                assert!(loom_frames_deliver(ask, 64, bytes.as_slice().into()));
+                true
+            } else { false }
+        } {}
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        let mut saw_red = false;
+        let mut saw_dark_red = false;
+        let mut saw_green = false;
+        let mut saw_blue = false;
+        let mut samples = Vec::new();
+        for step in 22..=45 {
+            emoji_tick(&mut stand, step);
+            let px = stand.0.pixels();
+            let offset = (12 * 120 + 8) * 4;
+            let pixel = [px[offset], px[offset + 1], px[offset + 2], px[offset + 3]];
+            samples.push(pixel);
+            let [b, g, r, _] = pixel;
+            saw_red |= r > 220 && g < 30 && b < 30;
+            saw_dark_red |= (100..200).contains(&r) && g < 40 && b < 50;
+            saw_green |= g > 100 && r < 40 && b < 60;
+            saw_blue |= b > 200 && r < 30 && g < 30;
+        }
+        assert_eq!(STAGED.get(), stages, "delivery/playback restaged tintable={tintable}");
+        if tintable {
+            assert!(saw_red && saw_dark_red && !saw_green && !saw_blue, "expected animated red tint only, got {:?}", &samples[..samples.len().min(6)]);
+        } else {
+            assert!(!saw_red && saw_green && saw_blue, "expected untinted green/blue frames, got {:?}", &samples[..samples.len().min(6)]);
+        }
+        stand.0.repaint();
+        let after_repaint = STAGED.get();
+        let parts_after = SHOWN.with_borrow(|s| s.as_ref().unwrap().scene.played_parts());
+        assert_eq!(parts_after, 1, "put_loop missed staged tinted image tintable={tintable}");
+        let mut changed = false;
+        let base_px = stand.0.pixels();
+        for step in 46..=62 {
+            emoji_tick(&mut stand, step);
+            let px = stand.0.pixels();
+            if px != base_px { changed = true; }
+            let offset = (12 * 120 + 8) * 4;
+            let [b, g, r, _] = [px[offset], px[offset + 1], px[offset + 2], px[offset + 3]];
+            if tintable {
+                assert!(r > 100 && g < 40 && b < 50, "post-repaint frame lost red tint: b={b},g={g},r={r}");
+            }
+        }
+        assert!(changed, "post-repaint animation did not advance tintable={tintable}");
+        assert_eq!(STAGED.get(), after_repaint, "post-repaint restaged tintable={tintable}");
+        never_key(SPINS.get().unwrap().0, false);
+    }
 }
 
 #[test]

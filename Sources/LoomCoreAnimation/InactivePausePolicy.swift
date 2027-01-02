@@ -5,10 +5,6 @@ public enum LoomInactivePausePolicy {
         repeatCount == .infinity || repeatDuration == .infinity || repeatCount >= 1_000
     }
 
-    public static func isStalledAnimation(repeatsForever: Bool, isRemovedOnCompletion: Bool, key: String) -> Bool {
-        !repeatsForever && (isRemovedOnCompletion || key.hasPrefix("appear") || key.hasPrefix("retire"))
-    }
-
     public static func restoredSpeed(_ stored: Float?) -> Float {
         let speed = stored ?? 1
         return speed == 0 ? 1 : speed

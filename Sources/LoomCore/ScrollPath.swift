@@ -12,8 +12,6 @@ public struct LoomScrollPath: Equatable {
         }
     }
 
-    public struct Track: Equatable { public let times: [TimeInterval], moves: [CGPoint], scales: [CGFloat]?, opacities: [CGFloat]? }
-
     public let offset: CGFloat, isMirrored: Bool, fades: Bool
     private let samples: [Double]
 
@@ -44,25 +42,12 @@ public struct LoomScrollPath: Equatable {
 
     public func corner(of size: CGSize) -> CGPoint { CGPoint(x: isMirrored ? size.width : 0, y: 0) }
 
-    public func track(times: [TimeInterval], offsets: [CGFloat], origin: CGFloat) -> Track? {
-        ride(times, offsets, from: origin, crossings: max(0, times.count - 1) * (samples.count / 5))
-    }
-
-    public func rest(at offset: CGFloat) -> Track? {
-        return ride([0, 1], [offset, offset])
-    }
-
     public func change(at offset: CGFloat) -> Change? {
-        rest(at: offset).map { Change(move: $0.moves[0], scale: $0.scales?[0] ?? 1, opacity: $0.opacities?[0]) }
-    }
-
-    private func ride(_ times: [Double], _ offsets: [CGFloat], from origin: CGFloat = 0, crossings: Int = 0) -> Track? {
-        guard times.count == offsets.count else { return nil }
-        var frames = [LoomPathFrame](repeating: .init(), count: times.count + crossings)
-        let run = loom_path_run(samples, samples.count, offset, times, offsets.map { Double($0) }, times.count, origin, &frames, frames.count)
+        let position = Double(offset)
+        var frames = [LoomPathFrame](repeating: .init(), count: 2)
+        let run = loom_path_run(samples, samples.count, self.offset, [0, 1], [position, position], 2, 0, &frames, 2)
         guard run.count > 0 else { return nil }
-        let kept = frames.prefix(run.count)
-        return Track(times: kept.map(\.time), moves: kept.map { CGPoint(x: $0.x, y: $0.y) },
-                     scales: run.scales ? kept.map { CGFloat($0.scale) } : nil, opacities: run.fades ? kept.map { CGFloat($0.opacity) } : nil)
+        let frame = frames[0]
+        return Change(move: CGPoint(x: frame.x, y: frame.y), scale: CGFloat(frame.scale), opacity: run.fades ? CGFloat(frame.opacity) : nil)
     }
 }

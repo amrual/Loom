@@ -132,6 +132,7 @@ mod tests {
         let card = load(&["card.loom"]).unwrap();
         assert_eq!((card.title.as_str(), card.size), ("card", [420., 700.]));
         assert_eq!(card.scenario.state["name"], Value::string("Ann"));
+        assert_eq!(load(&["card.loom", "--scenario", "default"]).unwrap().scenario.state, card.scenario.state);
         assert_eq!(card.setup.env.strings["Greeting"], "Hello");
         assert_eq!(load(&["card.loom", "--fixture"]).unwrap().size, [120., 80.]);
         assert_eq!(load(&["alone.loom", "--fixture"]).unwrap().size, [400., 700.]);

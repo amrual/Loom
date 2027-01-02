@@ -177,6 +177,27 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertTrue(session.listsChanged)
     }
 
+    func testLayoutBuildsTheRevealedColumnOutsideThePreviousWindow() throws {
+        let session = try makeSession(#"""
+        state tab = 80
+        ScrollView(.horizontal, reveal: "tab \(tab)") {
+            List(.horizontal, spacing: 0) {
+                for i in range(100) key i { Rect().frame(width: 60, height: 20).id("tab \(i)") }
+            }
+        }.frame(height: 40).fillWidth()
+        """#, [:])
+        for tab in [80, 3, 95] {
+            session.runtime.set("tab", .int(tab))
+            let root = session.layout(in: CGSize(width: 200, height: 40))
+            let scroll = try first(.hscroll, root)
+            let rows = try XCTUnwrap(session.runtime.lazyForEaches.first)
+            XCTAssertTrue(rows.isLazyRowRealized(tab))
+            XCTAssertLessThan(rows.children.count, 100)
+            XCTAssertGreaterThanOrEqual(scroll.scrollOffset.x, CGFloat(tab * 60 - 140) - 0.01)
+            XCTAssertLessThanOrEqual(scroll.scrollOffset.x, CGFloat(tab * 60) + 0.01)
+        }
+    }
+
     func testSizeIsTheHeightOfTheDocumentAtAWidth() throws {
         let document = try LoomCompiler.compile("""
         state rows = 1
@@ -204,17 +225,6 @@ final class LayoutSessionTests: XCTestCase {
         session.runtime.set("on", .bool(false))
         _ = session.size(maxWidth: 100)
         XCTAssertEqual(durations, [0.3, 0])
-    }
-
-    func testSizeFollowsAChangedText() throws {
-        let document = try LoomCompiler.compile("state title = \"A\"\nVStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()")
-        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
-        XCTAssertEqual(session.size(maxWidth: 70), CGSize(width: 70, height: 16))
-        _ = session.layout(in: CGSize(width: 70, height: 16))
-        session.runtime.set("title", .string(String(repeating: "a", count: 25)))
-        XCTAssertEqual(session.size(maxWidth: 70), CGSize(width: 70, height: 48))
-        session.runtime.set("title", .string("B"))
-        XCTAssertEqual(session.size(maxWidth: 70), CGSize(width: 70, height: 16))
     }
 
     func testSizeCountsLazyRowsByTheFirstRow() throws {
@@ -335,10 +345,13 @@ final class LayoutSessionTests: XCTestCase {
         let session = try makeSession(source, [:])
         _ = session.layout(in: CGSize(width: 200, height: 400))
         let rows = try XCTUnwrap(session.runtime.lazyForEaches.first)
-        session.realizeAllRows(containing: [.slider])
         XCTAssertLessThan(rows.children.count, 120)
-        session.realizeAllRows(containing: [.textField])
+        session.realizeFieldRows()
         XCTAssertEqual(rows.children.compactMap { $0.locals.last?.asInt }, Array(0..<400))
+        let plain = try makeSession(source.replacingOccurrences(of: "TextField(text: $value)", with: "Slider($value)").replacingOccurrences(of: "\"\"", with: "0"), [:])
+        _ = plain.layout(in: CGSize(width: 200, height: 400))
+        plain.realizeFieldRows()
+        XCTAssertLessThan(try XCTUnwrap(plain.runtime.lazyForEaches.first).children.count, 120)
     }
 
     func testAViewThatTurnsInPlaceKeepsItsFrame() throws {

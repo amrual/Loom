@@ -16,19 +16,23 @@ impl Program for Copies {
     fn call(&mut self, _: &Page, _: Call, _: &str, _: &[Input<'_>]) {}
 }
 
-fn selecting(source: &str, mut step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<String> {
+fn selecting(source: &str, step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<String> {
+    selecting_in(&[], [400., 100.], source, step)
+}
+
+fn selecting_in(strings: &'static [(&'static str, &'static str)], size: [f32; 2], source: &str, mut step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<String> {
     let _guard = exclusive();
     let libraries = Libraries::standard();
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
     let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
     let document = Document {
         bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, background: None, glass: None,
-        state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(), pictures: Rc::new(|_| None),
+        state: &[], functions: &[], environment: Environment::new(strings, &[]).unwrap(), pictures: Rc::new(|_| None),
         models: Vec::new(), sounds: None, fonts: None, menu: None, is_fixture: false, checks_words: false,
     };
     let heard = Heard::default();
     let told = heard.clone();
-    picture(document, [400., 100.], 1., Copies(heard.clone()), |index, page| step(index, page, &told)).unwrap();
+    picture(document, size, 1., Copies(heard.clone()), |index, page| step(index, page, &told)).unwrap();
     heard.take()
 }
 
@@ -162,4 +166,30 @@ fn an_open_copy_menu_takes_the_keys_and_copies_with_them() {
         true
     });
     assert_eq!(heard, ["copied world"]);
+}
+
+#[test]
+fn the_copy_menus_are_in_the_language_of_the_app() {
+    let link = r#"ZStack(alignment: .topLeading) { Text("[terms](https://example.com/terms)").markdown().selectable().onLink { emit("link", url) } }.frame(width: 900, height: 300, alignment: .topLeading)"#;
+    let text = r#"ZStack(alignment: .topLeading) { Text("word").selectable() }.frame(width: 900, height: 300, alignment: .topLeading)"#;
+    for (source, is_link, title, copied) in [(link, true, "Копировать ссылку", "copied https://example.com/terms"), (text, false, "Копировать", "copied word")] {
+        let mut shown = Vec::new();
+        let heard = selecting_in(&super::field_menu::RUSSIAN, [900., 300.], source, |index, page, _| {
+            match index {
+                0 if is_link => page.click([10., 8.], true),
+                0 => twice(page, [10., 8.]),
+                1 if is_link => {}
+                1 => page.click([10., 8.], true),
+                2 => {
+                    shown.push(rows(page));
+                    shown.push(read_aloud(page).into_iter().map(|row| row.texts[0].clone()).collect());
+                    pick(page, title);
+                }
+                _ => return false,
+            }
+            true
+        });
+        assert_eq!(shown, [vec![title.to_owned()], vec![title.to_owned()]]);
+        assert_eq!(heard, [copied]);
+    }
 }

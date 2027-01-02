@@ -80,6 +80,23 @@ fn spans_symbols_and_counters_take_only_their_own_modifiers() {
     assert!(compile(snapshot).meta.get("shaderTextureLayers").is_some());
 }
 
+#[test]
+fn a_colour_that_never_changes_is_written_as_one_text() {
+    for (source, key, shown) in [
+        ("Text(\"a\").color(.accent, opacity: 0.12)", PropKey::Foreground, "accent@0.12".into()),
+        ("Rect().background(light: \"#fff\", dark: \"#1c1c1e\")", PropKey::Background, "#ffffffff|#1c1c1eff".into()),
+        ("Rect().fill(color(dark: .white, light: .black, opacity: 0.5))", PropKey::Background, "black@0.5|white@0.5".into()),
+        ("Rect().fill(hsl(210, 60, 45))", PropKey::Background, "#2e73b8ff".into()),
+        ("Rect().border(.red, 2, opacity: 0.3)", PropKey::BorderColor, "red@0.3".into()),
+        ("Rect().border(.red, 2, opacity: 0.3)", PropKey::BorderWidth, Value::Int(2)),
+    ] {
+        assert_eq!(constant(source, key), [shown], "{source}");
+    }
+    let chosen = compile("state on = true\nText(\"a\").color(on ? .accent : .muted, opacity: 0.4)");
+    assert!(matches!(chosen.nodes[0].prop(PropKey::Foreground), Some(PropValue::Expr(_))));
+    check(&[("Text(\"a\").color(.accent, light: \"#fff\")", false), ("Text(\"a\").color(color(.accent, tint: 0.3))", false)]);
+}
+
 const RED: &str = "shader solid \"\"\"
 LOOM_FILL(solid) {
     return loom_color(u.args[0]);

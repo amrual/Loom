@@ -117,8 +117,13 @@ impl Pair {
             let layer = u64::from_le_bytes(take(&mut data));
             let distance = f64::from_le_bytes(take(&mut data));
             let hop = (distance != 0.).then(|| (distance, f64::from_le_bytes(take(&mut data))));
+            if hop.is_some() {
+                assert_eq!(std::array::from_fn(|_| f64::from_le_bytes(take(&mut data))), [0.5, 1. + 0.4 / 3., 1., 1.]);
+            }
+            assert_eq!(take::<1>(&mut data), [0]);
+            let begin = f64::from_le_bytes(take(&mut data));
             let release = (0..u32::from_le_bytes(take(&mut data))).map(|_| {
-                (f64::from_le_bytes(take(&mut data)), f64::from_le_bytes(take(&mut data)))
+                (f64::from_le_bytes(take(&mut data)) + begin / 0.2, f64::from_le_bytes(take(&mut data)))
             }).collect();
             assert_eq!(u32::from_le_bytes(take(&mut data)), 0);
             if layer == id { return (hop, release) }
@@ -291,6 +296,8 @@ fn an_uninterrupted_native_glide_is_installed_just_once() {
     let mut motion = &updated[29..];
     assert_eq!(u32::from_le_bytes(take(&mut motion)), 1);
     take::<8>(&mut motion);
+    assert_eq!(f64::from_le_bytes(take(&mut motion)), 0.);
+    assert_eq!(take::<1>(&mut motion), [0]);
     assert_eq!(f64::from_le_bytes(take(&mut motion)), 0.);
     assert_eq!(u32::from_le_bytes(take(&mut motion)), 0);
     assert_eq!(u32::from_le_bytes(take(&mut motion)), 2);
@@ -888,6 +895,28 @@ fn header_tracks_a_drag_of_the_source_scroll_thumb() {
         source.send(1, end, &[list(&end.map(num)), vec![1]]);
         pair.follow(false, 0.);
         assert_eq!(pair.wake("frameWake"), None);
+    }
+}
+
+#[test]
+fn a_date_sliding_out_from_under_the_pointer_reports_leaving() {
+    for native in [false, true] {
+        let mut pair = Pair::new(r#"
+            state over = false
+            ZStack(alignment: .topLeading) {
+                Rect().frame(height: 20).fillWidth().onHover { over = hovering }.rowPin(from: 1, until: nil, line: 8).id("pin")
+            }.fillWidth().fillHeight()
+        "#, native);
+        pair.flags = (1 << 24) | (1 << 25);
+        pair.at(0.);
+        let hover = list(&[int(2), num(50.), num(60.), vec![0], vec![1]]);
+        ask(pair.overlay, &[text("pointer"), hover, num(50.), num(60.), int(0), num(pair.now), vec![2], int(3), int(0)]).unwrap();
+        assert_eq!(pair.log(), vec![2]);
+        pair.at(2.);
+        assert_eq!(pair.log(), vec![2]);
+        pair.at(18.);
+        assert_eq!(pair.y("pin"), 32.);
+        assert_eq!(pair.log(), vec![1], "native={native}");
     }
 }
 

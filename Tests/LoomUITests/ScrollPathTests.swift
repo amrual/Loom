@@ -54,7 +54,7 @@ final class ScrollPathTests: OneWindowTestCase {
         let host = LoomLayerHost(document: try LoomCompiler.compile(Self.fixture("row-pin-hosted-track")), trust: .app)
         let slot = LoomLayerHostSlot(plane: .content, name: "drops")
         slot.host = host
-        let (view, scroll, _) = try page(path, extra: "Media(\"drops\").fillWidth().fillHeight()", layers: { $0.style.image == "drops" ? slot : nil })
+        let (view, scroll, _) = try page(path, extra: "Media(\"drops\").fillWidth().fillHeight()", layers: { $0.image == "drops" ? slot : nil })
         _ = view.addScrollObserver { element in
             host.set("y", .double(Double(element.scrollOffset.y)))
             host.updateNow()
@@ -78,7 +78,7 @@ final class ScrollPathTests: OneWindowTestCase {
         let slots = ["drops": LoomLayerHostSlot(plane: .content, name: "drops"), "front": LoomLayerHostSlot(plane: .foreground, name: "front")]
         for slot in slots.values { slot.host = host }
         let (view, scroll, _) = try page(path, extra: "Media(\"drops\").fillWidth().fillHeight()\nMedia(\"front\").fillWidth().fillHeight().offset(y: 0 - follows)",
-                                         layers: { slots[$0.style.image] })
+                                         layers: { slots[$0.image] })
         _ = view.addScrollObserver { element in
             view.runtime.set("follows", .double(Double(element.scrollOffset.y)))
             host.update(force: true)
@@ -109,7 +109,7 @@ final class ScrollPathTests: OneWindowTestCase {
         let host = LoomLayerHost(document: try LoomCompiler.compile(Self.fixture("row-pin-hosted-rest")), trust: .app)
         let slot = LoomLayerHostSlot(plane: .content, name: "drops")
         slot.host = host
-        let (view, scroll, _) = try page(path, extra: "Media(\"drops\").fillWidth().fillHeight()", layers: { $0.style.image == "drops" ? slot : nil })
+        let (view, scroll, _) = try page(path, extra: "Media(\"drops\").fillWidth().fillHeight()", layers: { $0.image == "drops" ? slot : nil })
         host.updateNow()
         view.scroll(scroll, by: 100)
         view.updateNow()
@@ -118,19 +118,11 @@ final class ScrollPathTests: OneWindowTestCase {
         XCTAssertEqual((move.values as? [NSValue])?.last?.pointValue, CGPoint(x: 0, y: -50))
     }
 
-    func testATrackKeepsNoTimesOfAViewAtRest() throws {
-        let path = try XCTUnwrap(LoomScrollPath(.record(["offset": .int(0), "at": .list([.int(0), .int(2)]), "y": .list([.int(0), .int(2)])])))
-        let track = try XCTUnwrap(path.track(times: [0, 1, 2, 3, 4, 5], offsets: [0, 1, 2, 3, 4, 5], origin: 0))
-        XCTAssertEqual(track.times, [0, 1, 2, 5])
-        XCTAssertEqual(track.moves.map(\.y), [0, 1, 2, 2])
-    }
-
     func testAPathThatDoesNotFitItsStopsMovesNothing() throws {
         XCTAssertNil(LoomScrollPath(.record(["offset": .int(0), "at": .list([.int(0), .int(0)])])))
         XCTAssertNil(LoomScrollPath(.record(["offset": .int(0), "at": .list([.int(0), .int(9)]), "y": .list([.int(1)])])))
         let path = try XCTUnwrap(LoomScrollPath(.record(["offset": .int(5), "at": .list([.int(0), .int(10)]), "y": .list([.int(20), .int(10)])])))
         XCTAssertEqual([-5, 0, 4, 10, 50].map { path.change(at: $0)?.move.y }, [5, 5, 1, -5, -5])
-        XCTAssertNil(path.track(times: [0, 1], offsets: [0, 0], origin: 5))
         XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\").scrollPath(at: [0])"))
     }
 }

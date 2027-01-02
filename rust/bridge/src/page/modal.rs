@@ -54,7 +54,7 @@ fn with_plan(page: &Page<'_>, plan: Value, fields: &[(&str, Input<'_>)]) -> Opti
 fn state(
     stack: &Stack,
     window: u64,
-    parent: u64,
+    parent: Option<u64>,
     write: impl FnOnce(&[(&str, Input<'_>)]) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
     let (covered, front) = stack.navigation(window);
@@ -64,15 +64,35 @@ fn state(
     let listener = |event| stack.listeners(window, event).0.map(|s| identity(s.id));
     let escape = listener("escape");
     let keys = listener("any");
-    let enter = listener("enter");
-    let fallback = stack.listeners(window, "enter").1.map(identity);
+    let (enter, fallback) = stack.listeners(window, "enter");
+    let enter = enter.map(|s| identity(s.id));
+    let fallback = fallback.map(identity);
     let closing: Vec<_> = stack.closing_press(window).map(identity).collect();
     let finish: Vec<_> = closing.iter().map(|id| List(id)).collect();
-    let focus = stack.focused(window).map(identity);
     let blur = stack.blur(window).map(identity);
-    let cover = stack.cover(window, parent).map(identity);
     let covers: Vec<_> = stack.covers(window).map(identity).collect();
     let covers: Vec<_> = covers.iter().map(|id| List(id)).collect();
+    let blockers: Vec<_> = stack.active(window).rev()
+        .filter(|s| s.parent == 0 && s.bindings.blocks)
+        .map(|s| Int(s.id.owner as i64))
+        .collect();
+    let fields = [
+        ("blockers", List(&blockers)),
+        ("covered", Bool(covered)),
+        ("navigationException", optional(&front)),
+        ("escape", optional(&escape)),
+        ("keys", optional(&keys)),
+        ("enter", optional(&enter)),
+        ("guard", optional(&fallback)),
+        ("finish", List(&finish)),
+        ("top", optional(&top)),
+        ("placedTop", optional(&placed)),
+        ("blur", optional(&blur)),
+        ("covers", List(&covers)),
+    ];
+    let Some(parent) = parent else { return write(&fields) };
+    let focus = stack.focused(window).map(identity);
+    let cover = stack.cover(window, parent).map(identity);
     let visible = if parent == 0 { stack.accessible(window) } else { None };
     let active: Vec<_> = stack.active(window).map(|s| identity(s.id)).collect();
     let active: Vec<_> = active.iter().map(|id| List(id)).collect();
@@ -85,24 +105,13 @@ fn state(
     let spoken: Vec<_> = visible.iter().flatten().map(layer).collect();
     let layers: Vec<_> = layers.iter().map(|l| List(l)).collect();
     let spoken: Vec<_> = spoken.iter().map(|l| List(l)).collect();
-    write(&[
+    write(&[&fields[..], &[
         ("active", List(&active)),
-        ("covered", Bool(covered)),
-        ("navigationException", optional(&front)),
-        ("escape", optional(&escape)),
-        ("keys", optional(&keys)),
-        ("enter", optional(&enter)),
-        ("guard", optional(&fallback)),
-        ("finish", List(&finish)),
-        ("top", optional(&top)),
-        ("placedTop", optional(&placed)),
         ("focus", optional(&focus)),
-        ("blur", optional(&blur)),
         ("cover", optional(&cover)),
-        ("covers", List(&covers)),
         ("layers", List(&layers)),
         ("accessible", if visible.is_some() { List(&spoken) } else { Null }),
-    ])
+    ]].concat())
 }
 
 fn fact<'a>(facts: Input<'a>, name: &str) -> Option<Input<'a>> {
@@ -213,7 +222,7 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
             let (action, consume) = input(page, stack.sheet(id)?, "any")?;
             let any = [("action", Text(&action)), ("consume", Bool(consume))];
             let layout = plan(page, "modalRoot", root)?;
-            return state(stack, id.window, 0, |window| {
+            return state(stack, id.window, None, |window| {
                 let fields = [
                     ("window", Record(window)),
                     ("blocks", Bool(bindings.blocks)),
@@ -288,7 +297,7 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
                 let layout = plan(page, "modalRoot", &[bounds, inset, Bool(options.full), bounds])?;
                 change = stack.ready(id, options.standalone, pending, focus);
                 let dimmed = change.dimmed.map(identity);
-                return state(stack, id.window, 0, |window| {
+                return state(stack, id.window, None, |window| {
                     with_plan(page, layout, &[
                         ("window", Record(window)),
                         ("insertBefore", change.insert_before.map_or(Null, |k| Int(k as i64))),
@@ -299,23 +308,36 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
                 });
             }
         }
-        [Text("started"), id, Bool(success), Bool(callback)] => {
-            change = stack.started(target(id)?, success, callback);
+        [Text("started"), id, Bool(success), Bool(callback), ref region @ ..] => {
+            let live = match region {
+                [] => false,
+                [Bool(live)] => *live,
+                _ => return None,
+            };
+            change = stack.started(target(id)?, success, callback, live);
         }
         [Text("appeared"), id, Bool(covers), Bool(hidden)] => stack.appeared(target(id)?, covers, hidden),
-        [Text("close"), id, Bool(key), common @ Bool(_), reduced @ Bool(_)] => {
+        [Text("close"), id, Bool(key), ref settings @ ..] => {
             let id = target(id)?;
+            let (animated, common, reduced) = match settings {
+                [Bool(common), Bool(reduced)] => (true, *common, *reduced),
+                [animated, morphs, Bool(reduced)] => {
+                    let animated = !matches!(animated, Bool(false));
+                    (animated, animated && !matches!(morphs, Bool(false)), *reduced)
+                }
+                _ => return None,
+            };
             if let Some(sheet) = stack.sheet_mut(id).filter(|s| s.phase != Phase::Closing) {
                 let options = &mut sheet.presentation;
                 let plain = options.below || sheet.bindings.pointer;
                 let args = [
-                    common, Bool(options.animated), reduced, Bool(options.full), Bool(plain),
+                    Bool(common), Bool(options.animated), Bool(reduced), Bool(options.full), Bool(plain),
                     options.layer.map_or(Null, Input::Double), Bool(options.button), Bool(options.region),
                 ];
                 let result = plan(page, "modalLanding", &args)?;
                 let stored = page.session().values().lookup(result, "stored").ok()? == Value::Bool(true);
                 options.landing = stored;
-                landing_plan = Some(result);
+                landing_plan = Some((result, animated, options.region_lands));
                 change = stack.close(id, key, stored);
                 changed = Some(id.window);
             }
@@ -378,7 +400,7 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
         [Text("floating"), window, parent, view, Bool(shown)] => {
             stack.floating(integer(window)?, integer(parent)?, integer(view)?, shown)
         }
-        [Text("state"), window, parent] => return state(stack, integer(window)?, integer(parent)?, reply),
+        [Text("state"), window, parent] => return state(stack, integer(window)?, Some(integer(parent)?), reply),
         [Text("held"), source] => return reply(&[("count", Int(stack.held(integer(source)?) as i64))]),
         [Text("key"), window, Text(event), Bool(composing)] => {
             let window = integer(window)?;
@@ -429,11 +451,16 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
         ("regionHold", change.region_hold.map_or(Null, Bool)),
     ];
     if let Some(window) = changed {
-        return state(stack, window, 0, |answer| {
-            let fields = [&fields[..], &[("window", Record(answer))]].concat();
-            match landing_plan {
-                Some(plan) => with_plan(page, plan, &fields),
-                None => reply(&fields),
+        return state(stack, window, None, |answer| {
+            if let Some((plan, animated, region_lands)) = landing_plan {
+                let closing = [
+                    ("window", Record(answer)),
+                    ("animated", Bool(animated)),
+                    ("regionLands", Bool(region_lands)),
+                ];
+                with_plan(page, plan, &[&fields[..], &closing].concat())
+            } else {
+                reply(&[&fields[..], &[("window", Record(answer))]].concat())
             }
         });
     }

@@ -7,8 +7,6 @@ typedef struct {
     double moved, held;
     bool hoverKnown, hoverInside;
 } LoomMenuContext;
-typedef struct { double width, height; bool scrolls; } LoomMenuDimensions;
-LoomMenuDimensions loom_menu_size(double width, double height, double minWidth, double maxHeight, double screenWidth, double screenHeight, const double *_Nonnull limits, size_t count);
 typedef struct { LoomControlRect frame; double width, gray, alpha, radius; } LoomMenuEdge;
 typedef struct { LoomControlRect shape, backdrop, effect, host, content, hits; LoomMenuEdge rim, hairline; double ground; } LoomMenuPanelLayout;
 LoomMenuPanelLayout loom_menu_layout(LoomControlRect bounds, LoomControlRect body, LoomControlRect collapsed, double radius, bool glass, bool hosts, bool dark);
@@ -18,8 +16,8 @@ typedef struct {
     intptr_t event;
     bool numbered, bottom, stays, inside, full, rtl, outer;
 } LoomMenuPlace;
-typedef struct { LoomControlRect frame, panel, strip; double x, y, panelX, panelY, cursorX, cursorY; } LoomMenuPlaced;
-LoomMenuPlaced loom_menu_place(LoomMenuPlace place);
+typedef struct { LoomControlRect frame, panel, strip; double x, y, panelX, panelY, cursorX, cursorY, width, height; bool scrolls; } LoomMenuPlaced;
+LoomMenuPlaced loom_menu_place(LoomMenuPlace place, double minWidth, double maxHeight, double screenWidth, double screenHeight, bool overlay, const double *_Nullable limits, size_t count);
 
 typedef struct { LoomControlRect shape; double width, height, x, y, anchorX, anchorY, scale, radius, seconds; bool flipped, glass, strip; } LoomMenuGrowth;
 typedef struct { double fraction, x, y, scale, opacity, radius, outer; LoomControlRect rect; double fadeStart, fadeEnd; } LoomMenuFrame;
@@ -33,14 +31,15 @@ enum { LoomMenuAnswerPass, LoomMenuAnswerOpen, LoomMenuAnswerRest, LoomMenuAnswe
 typedef struct { uint64_t page; double x, y, screenX, screenY; LoomControlRect submenu; bool handles, rested; } LoomMenuPointerEvent;
 typedef struct { intptr_t parent; bool submenus, from; double x, y; bool keyboard; } LoomMenuOpening;
 typedef struct { bool handles, leaves, inside; } LoomMenuExit;
-typedef struct { double time; uint32_t modifiers; uint16_t code; bool rtl, repeated, shortcut, down; } LoomMenuStroke;
+typedef struct { double time; uint32_t modifiers; uint16_t code; bool rtl, repeated, priority, down; } LoomMenuStroke;
 typedef struct { uint64_t request; intptr_t under; bool nonempty, sameSource, hasSource; } LoomMenuArrival;
 typedef struct { bool empty, canLoad, keyboard; } LoomMenuChild;
 typedef struct { uint32_t code; LoomMenuContext context; bool interacted; } LoomMenuSeen;
-typedef struct { intptr_t kind; size_t level; intptr_t row; bool reveals, mouse; LoomMenuOpening opening; LoomMenuPointerEvent pointer; LoomMenuExit exit; LoomMenuStroke stroke; LoomMenuArrival arrival; LoomMenuChild child; LoomMenuSeen seen; } LoomMenuEvent;
+typedef struct { bool sameButton, drag, up; } LoomMenuOutside;
+typedef struct { intptr_t kind; size_t level; intptr_t row; bool reveals, mouse, covered; LoomMenuOutside outside; LoomMenuOpening opening; LoomMenuPointerEvent pointer; LoomMenuExit exit; LoomMenuStroke stroke; LoomMenuArrival arrival; LoomMenuChild child; LoomMenuSeen seen; } LoomMenuEvent;
 // What becomes of an event of the window system.
 enum { LoomMenuRoutePass, LoomMenuRouteSwallow, LoomMenuRouteKey, LoomMenuRouteOutsideDrag, LoomMenuRouteClose, LoomMenuRouteCloseAsync, LoomMenuRouteCloseUnanimated, LoomMenuRouteCheckHover, LoomMenuRoutePick };
 // What happened to an open menu; a kind reads only its own fields.
-enum { LoomMenuEventRows, LoomMenuEventSelect, LoomMenuEventPointer, LoomMenuEventExited, LoomMenuEventDue, LoomMenuEventActivate, LoomMenuEventShortcut, LoomMenuEventKey, LoomMenuEventChild, LoomMenuEventLoaded, LoomMenuEventRoute, LoomMenuEventState };
+enum { LoomMenuEventRows, LoomMenuEventSelect, LoomMenuEventPointer, LoomMenuEventExited, LoomMenuEventDue, LoomMenuEventActivate, LoomMenuEventShortcut, LoomMenuEventKey, LoomMenuEventChild, LoomMenuEventLoaded, LoomMenuEventRoute, LoomMenuEventState, LoomMenuEventHit, LoomMenuEventPress, LoomMenuEventDrag, LoomMenuEventOutside };
 LoomMenuStep loom_menu_stack(uint64_t stack, LoomMenuEvent event, const LoomMenuRowText *_Nullable rows, size_t count, const LoomMenuPointerSpot *_Nullable spots, size_t looked, const uint8_t *_Nullable text, size_t size, size_t *_Nullable path, size_t room);
 #endif

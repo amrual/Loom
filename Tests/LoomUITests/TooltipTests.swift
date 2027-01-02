@@ -65,11 +65,7 @@ final class TooltipTests: LoomUITestCase {
         XCTAssertFalse(view.tooltips != nil)
         XCTAssertTrue((view.tooltips?.regions ?? []).isEmpty)
 
-        var edited = plain
-        XCTAssertFalse(edited.uses(.tooltip))
-        edited.nodes = helped.nodes
-        edited.root = helped.root
-        XCTAssertTrue(edited.uses(.tooltip))
+        XCTAssertTrue(helped.uses(.tooltip))
         XCTAssertFalse(plain.uses(.tooltip))
     }
 

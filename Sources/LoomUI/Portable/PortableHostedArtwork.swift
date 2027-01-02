@@ -18,11 +18,11 @@ open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider {
         (nativeContent, self.playsMedia, playbackVisibleAncestorID) = (layer, playsMedia, visibleAncestor)
     }
 
-    open func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) {}
+    open func arrange(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, theme: LoomTheme) {}
     open func hostChanged() {}
     open func playbackChanged() {}
 
-    public func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
+    public func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
         colorSpace = space
         arrange(element, size: size, scale: scale, theme: theme)
     }

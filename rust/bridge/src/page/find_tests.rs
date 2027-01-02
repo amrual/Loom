@@ -293,6 +293,26 @@ fn letters_are_found_in_every_order_of_their_clusters() {
 }
 
 #[test]
+fn painted_letters_are_read_once_while_their_place_stays() {
+    let mut seen = finder::Seen { request: Vec::new(), answer: None, clip: WHOLE, room: 9, reading: None, found: Vec::new() };
+    let units = "one two".encode_utf16().collect::<Vec<_>>();
+    let glyph = |at: usize| Glyph { units: at..at + 1, frame: Frame { x: at as f64, y: 0., width: 1., height: 9. }, line: 0 };
+    let mut count = 0;
+    let mut read = |clip, room: usize| {
+        let letters = || {
+            count += 1;
+            let cost = room.min(7);
+            Some(Reading { pieces: pieces(&units, (0..cost).map(glyph).collect()), cost, omitted: if cost < 7 { LIMIT } else { 0 }, is_open: false })
+        };
+        seen.read(clip, room, "two", letters).unwrap();
+        (count, seen.found.iter().flatten().map(|(range, _)| range.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!([read(WHOLE, 9), read(WHOLE, 7)], [(1, vec![4..7]), (1, vec![4..7])]);
+    let cut = Frame { x: 1., ..WHOLE };
+    assert_eq!([9, 6, 6, 7].map(|room| read(cut, room)), [(2, vec![4..7]), (3, Vec::new()), (3, Vec::new()), (4, vec![4..7])]);
+}
+
+#[test]
 fn letters_without_ink_and_pictures_are_not_read() {
     let read = |glyphs: Vec<[f64; 7]>, room| {
         let numbers = glyphs.into_iter().flatten().enumerate().map(|(i, n)| if [0, 1, 6].contains(&(i % 7)) { Int(n as i64) } else { Double(n) });
@@ -808,6 +828,28 @@ fn matches_ignore_case_and_do_not_overlap() {
 }
 
 #[test]
+fn article_search_counts_case_variants_in_unmounted_rows() {
+    let source = r#"
+ScrollView { List(spacing: 0) { for i in range(0, 40) key i {
+    Text("ϑ θ ϖ π ſ ᾀ ı ẞ").frame(height: 32)
+} } }
+"#;
+    let opened = bridge::open_hosted(Some(&test_document(source)), 2, Some(&host::tests::opening()), host::Asker::new(1, host::tests::native));
+    let page = TestPage(opened.id);
+    for (query, count) in [("i", 0), ("ss", 40), ("θ", 80), ("ϑ", 80), ("Π", 80), ("s", 40), ("ἈΙ", 40), ("θ", 80)] {
+        page.ask("findText", &[word(query), List(Vec::new()), Bool(false)]).unwrap();
+        loop {
+            let mut answer = page.ask("findNext", &[Int(4)]).unwrap();
+            let status = answer.bytes(1)[0];
+            if status != 0 {
+                assert_eq!((status, answer.count()), (1, count), "{query}");
+                break;
+            }
+        }
+    }
+}
+
+#[test]
 fn literal_matches_keep_utf16_offsets_and_do_not_join_texts() {
     let (one, two) = ("A😀café .*[x] 😀", "CAFÉ");
     let page = TestPage::new(&format!(r#"VStack(alignment: .leading) {{
@@ -1070,7 +1112,7 @@ impl TestPageRef {
 #[test]
 fn a_secret_or_a_covered_text_gives_neither_a_match_nor_a_count() {
     let page = TestPage::new(r#"ScrollView { List { for i in range(0, 100) key i {
-        VStack { Text("||needle||").markdown("rich") Text(spans: [["text": "needle", "spoiler": true]]) Text("needle").foreground("\#00000000") Text("needle \(i)") }
+        VStack { Text("||needle||").markdown("rich") Text(spans: [["text": "needle", "spoiler": true]]) Text("needle").foreground("\#00000000") Text("needle \(i)").foreground("\#000000ff") }
     } } }"#);
     let (id, _) = page.open("needle", Null).unwrap();
     assert_eq!(page.finish(id).0.found, 100);
@@ -1283,6 +1325,33 @@ extern "C" fn finds(host: u64, kind: u32, request: u64, length: usize) {
 }
 
 #[test]
+fn changing_a_short_article_restarts_the_hosts_completed_search() {
+    let source = r#"
+state items = [1]
+ScrollView { List(spacing: 0) { for i in items key i {
+    Text("row \(i) Needle").frame(height: 32)
+} } }
+"#;
+    let opened = bridge::open_hosted(Some(&test_document(source)), 2, Some(&host::tests::opening()), host::Asker::new(1, finds));
+    let page = TestPage(opened.id);
+    let next = || {
+        let mut reply = page.ask("findNext", &[Int(4)]).unwrap();
+        (reply.bytes(1)[0], reply.count())
+    };
+    page.ask("findText", &[word("needle"), List(Vec::new()), Bool(false)]).unwrap();
+    assert_eq!(next(), (1, 1));
+    for count in [3, 1, 2] {
+        page.set(0, List((1..=count).map(Int).collect()));
+        assert_eq!(next().0, 0);
+        let mut result = next();
+        while result.0 == 0 { result = next(); }
+        assert_eq!(result, (1, count as usize));
+        page.set(0, List((1..=count).map(Int).collect()));
+        assert_eq!(next(), result);
+    }
+}
+
+#[test]
 fn the_page_finds_reveals_and_marks_a_text_itself() {
     let opened = bridge::open_hosted(Some(&test_document(ROWS)), 2, Some(&host::tests::opening()), host::Asker::new(1, finds));
     let page = TestPage(opened.id);
@@ -1325,6 +1394,29 @@ fn the_page_finds_reveals_and_marks_a_text_itself() {
     page.ask("findText", &[Null, Null, Bool(false)]).unwrap();
     assert!(page.live(|live| live.finder.is_none() && live.find.searches.is_empty()));
     assert!(marked().is_empty());
+}
+
+#[test]
+fn the_first_complete_count_includes_visible_one_line_titles() {
+    let source = r#"
+ScrollView { List(spacing: 0) { for i in range(0, 3) key i {
+    Text("row \(i) Needle hidden").lineLimit(1).frame(height: 32)
+} } }
+"#;
+    let opened = bridge::open_hosted(Some(&test_document(source)), 2, Some(&host::tests::opening()), host::Asker::new(1, finds));
+    let page = TestPage(opened.id);
+    for (query, count) in [("hidden", 0), ("needle", 3), ("row", 3), ("hidden", 0)] {
+        page.ask("findText", &[word(query), List(Vec::new()), Bool(false)]).unwrap();
+        let next = || {
+            let mut answer = page.ask("findNext", &[Int(4)]).unwrap();
+            (answer.bytes(1)[0], answer.count())
+        };
+        let mut first = next();
+        while first.0 == 0 { first = next(); }
+        assert_eq!(first, (1, count), "{query}");
+        page.live(|live| live.show_found());
+        assert_eq!(next(), first);
+    }
 }
 
 #[test]

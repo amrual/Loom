@@ -61,29 +61,10 @@ public final class LoomFlightRecord {
     public func isFlight(_ id: String, in window: AnyObject?) -> Bool { launch.id == id && self.window === window }
 }
 
-extension LoomRustReader {
-    package mutating func flightMount(in root: Element) -> Element? {
-        guard count() == Int(root.node), let depth = count() else { return nil }
-        var element = root
-        for _ in 0..<depth {
-            guard let node = count(), let ordinal = count() else { return nil }
-            let children = element.children.lazy.filter { $0.node == node }
-            if ordinal == UInt32.max {
-                guard let key = value(), let child = children.first(where: { $0.key == key }) else { return nil }
-                element = child
-            } else {
-                guard let child = children.dropFirst(ordinal).first else { return nil }
-                element = child
-            }
-        }
-        return element
-    }
-}
-
 extension LoomRustSession {
     package func flightPart(_ operation: String, _ selector: Value, in root: Element?) -> (Element, CGRect)? {
-        guard let root, var reply = handle?.observe([.string(operation), selector, .string("mount")]),
-              let frame = reply.rect(), let part = reply.flightMount(in: root), reply.isAtEnd else { return nil }
+        guard let root, root === self.root, var reply = handle?.observe([.string(operation), selector, .string("mount")]),
+              let frame = reply.rect(), let id = reply.integer(8), reply.isAtEnd, let part = projectedElement(instance: id) else { return nil }
         return (part, frame)
     }
 }
@@ -129,7 +110,7 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
     public func revealed(by record: LoomFlightRecord) -> LoomHostLayer? { record.launch.conceals.flatMap { holdsConcealed($0) ? nil : $0 } }
 
     @discardableResult
-    public mutating func launch(_ launch: LoomFlightLaunch, in window: AnyObject, known: [LoomFlightWeakElement], at time: Double = LoomTraceClock.uptime()) -> LoomFlightRecord {
+    public mutating func launch(_ launch: LoomFlightLaunch, in window: AnyObject, at time: Double = LoomTraceClock.uptime()) -> LoomFlightRecord {
         serial &+= 1
         let record = LoomFlightRecord(serial: serial, launch: launch, at: time, window: window)
         pending.append(record)

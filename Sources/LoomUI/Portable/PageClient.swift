@@ -83,10 +83,14 @@ extension Element: LoomScrollMetrics {}
 final class LoomPageScroll: LoomScrollMetrics {
     let identity: UInt64, scrollOffset: CGPoint, contentSize: CGSize, frame: CGRect, contentInsetTop: CGFloat, contentInsetBottom: CGFloat, contentLead: CGFloat
     let goal: CGFloat?
-    init?(_ page: LoomBridgeObject?, named name: String = "") {
-        guard var reply = page?.observe([.string("scrollView"), name.isEmpty ? .null : .string(name)]), let id = reply.integer(8),
+    let flags: UInt8
+    init?(_ page: LoomBridgeObject?, named name: String = "", report: Value? = nil) {
+        let target: Value = name.isEmpty ? .null : .string(name)
+        guard var reply = page?.observe(report.map { [.string("scrollView"), target, $0] } ?? [.string("scrollView"), target]),
+              let status = report == nil ? 0 : reply.byte(), let id = reply.integer(8),
               let x = reply.double(), let y = reply.double(), let content = reply.size(), let size = reply.size(),
               let top = reply.double(), let bottom = reply.double(), let lead = reply.double() else { return nil }
+        flags = status
         (identity, scrollOffset, contentSize, frame) = (id, CGPoint(x: x, y: y), content, CGRect(origin: .zero, size: size))
         (contentInsetTop, contentInsetBottom, contentLead, goal) = (top, bottom, lead, reply.double().map { CGFloat($0) })
     }
@@ -131,24 +135,6 @@ public extension LoomView {
     var showsRustRows: Bool { presentedPage != nil }
     func attachmentLayers(id: String) -> [LoomPlatformLayer] { attachmentLayer(id: id).map { [$0] } ?? [] }
     fileprivate func part(_ query: String, _ id: String) -> LoomRustReader? { presentedPage?.observe([.string(query), .string(id)]) }
-    internal func readPressHit(_ r: inout LoomRustReader) -> (UInt64, Element)? {
-        guard let identity = r.integer(8), let node = r.count(), r.double() != nil, r.double() != nil, let frame = r.rect(),
-              let element = readTarget(&r, node: node) else { return nil }
-        element.adoptSlot(frame, under: nil)
-        return (identity, element)
-    }
-    func pressHit(at point: CGPoint) -> (identity: AnyHashable, target: Element)? {
-        pressedInstance(at: point).map { ([$0.page, $0.identity], $0.target) }
-    }
-    internal func pressedInstance(at point: CGPoint) -> (page: UInt64, identity: UInt64, target: Element)? {
-        guard let page = presentedPage else { return nil }
-        guard var r = hitQuery("tap", point), let hit = readPressHit(&r), !hit.1.style.disabled else { return nil }
-        return (page.id, hit.0, hit.1)
-    }
-    func pressTarget(at point: CGPoint, includingTaps: Bool = false) -> (style: ElementStyle, layer: LoomPlatformLayer?)? {
-        let target = deepestElement(at: point) { !$0.style.disabled && ($0.style.onPress != nil || includingTaps && $0.style.onTap != nil) }
-        return target.map { ($0.style, attachmentLayer(for: $0)) }
-    }
     func placement(of item: Element) -> LoomPlacement { LoomPlacement(view: self, target: item) }
     func placement(id: String) -> LoomPlacement? { element(id: id).map(placement(of:)) }
     func placements(_ ids: Set<String>) -> [String: LoomPlacement] {
@@ -166,6 +152,7 @@ public extension LoomView {
 #endif
 
 final class LoomRowReference {
+    var parent: Element?
     let handle: [Value]
     init(_ handle: [Value]) { self.handle = handle }
 }
@@ -226,32 +213,14 @@ public struct LoomRenderedRow {
 }
 
 public struct LoomListLayout {
-    #if LOOM_PORTABLE
-    fileprivate let view: LoomView?, list: Element?, pins: LoomPinRows?
-    #else
-    fileprivate let list: Element?, pins: LoomPinRows?
-    #endif
-    public var originY: CGFloat { pins?.origin ?? list?.listPlace?.top ?? 0 }
-    public var rowOffsets: [CGFloat] { pins?.offsets ?? list?.rowOffsets ?? [] }
-    public var rowHeightList: [CGFloat] { pins?.heights ?? list?.rowHeightList ?? [] }
-    public var count: Int? { pins?.offsets.count ?? list?.lazyRows?.count }
-    public func index(of key: Value, hint: Int? = nil) -> Int? {
-        if let pins { return pins.index(of: key) }
-        #if LOOM_PORTABLE
-        return list.flatMap { view?.rowIndex(of: key, in: $0, hint: hint) }
-        #else
-        return nil
-        #endif
-    }
-    public var displayedKeys: [Int: Value] { pins?.displayed ?? [:] }
+    public let originY: CGFloat
+    public let rowOffsets, rowHeightList: [CGFloat]
+    public let displayedKeys: [Int: Value]
+    public var count: Int? { rowOffsets.count }
 }
 
 #if LOOM_PORTABLE
 public extension LoomView {
-    func listLayout(in scroll: any LoomScrollMetrics) -> LoomListLayout? {
-        let list = pageLists.first { $0.listPlace?.scroll === scroll }
-        return list.map { LoomListLayout(view: self, list: $0, pins: nil) }
-    }
     internal var presentedPage: LoomBridgeObject? { (runtime.pageSession ?? layoutEngine.hostedSession)?.handle }
 }
 #endif
@@ -321,6 +290,12 @@ public extension LoomPageView {
     internal var rowSession: LoomRustSession? { runtime }
 
     var pageDocument: Document? { runtime.document }
+    internal func pressedInstance(at point: CGPoint, id: String? = nil) -> Value? {
+        guard let page = presentedPage,
+              var hit = page.observe([.string("tap"), .double(point.x), .double(point.y), id.map(Value.string) ?? .null]),
+              let identity = hit.integer(8), hit.isAtEnd else { return nil }
+        return .list([.int(Int(truncatingIfNeeded: page.id)), .int(Int(truncatingIfNeeded: identity))])
+    }
     internal func hitQuery(_ name: String, _ point: CGPoint) -> LoomRustReader? {
         presentedPage?.observe([.string(name), .double(point.x), .double(point.y)])
     }
@@ -364,16 +339,19 @@ public extension LoomPageView {
     }
 
     func rowLayout(in scope: String) -> LoomListLayout? {
-        #if LOOM_PORTABLE
-        if let view = self as? LoomView { return view.scrollElement(id: scope).flatMap(view.listLayout) }
-        #endif
-        guard let page = runtime.handle, var scroll = page.observe([.string("scrollInstance"), .string(scope)]), let instance = scroll.count(),
-              let rows = LoomPinRows(page.observe([.string("pinRows"), .int(instance), .string("mounted")])) else { return nil }
-        #if LOOM_PORTABLE
-        return LoomListLayout(view: nil, list: nil, pins: rows)
-        #else
-        return LoomListLayout(list: nil, pins: rows)
-        #endif
+        guard var reply = presentedPage?.observe([.string("pinRows"), .string(scope), .string("mounted")]),
+              let origin = reply.double(), let count = reply.count() else { return nil }
+        var offsets: [CGFloat] = [], heights: [CGFloat] = [], displayed: [Int: Value] = [:]
+        for _ in 0..<count {
+            guard let offset = reply.double(), let height = reply.double() else { return nil }
+            offsets.append(offset)
+            heights.append(height)
+        }
+        while !reply.isAtEnd {
+            guard let index = reply.count(), index < count, let key = reply.value() else { return nil }
+            displayed[index] = key
+        }
+        return LoomListLayout(originY: origin, rowOffsets: offsets, rowHeightList: heights, displayedKeys: displayed)
     }
 
     func renderedRows(presentation _: Bool = false) -> [LoomRenderedRow] { rows(nil, []) }

@@ -77,10 +77,7 @@ public final class LoomVariableBlur {
     }
 
     public let layer: CALayer
-    public let radius: CGFloat
     public let maskSource: CALayer?
-    private var maskKey: (any Equatable)?
-    private var mask: CGImage?
 
     public init?(radius: CGFloat, delegate: CALayerDelegate) {
         guard let cls = LoomVariableBlur.backdropClass else { return nil }
@@ -88,7 +85,6 @@ public final class LoomVariableBlur {
         layer.name = LoomVariableBlur.layerName
         layer.anchorPoint = .zero
         layer.delegate = delegate
-        self.radius = radius
         if #available(macOS 26.0, *) {
             let source = CALayer()
             source.name = LoomVariableBlur.maskSourceName
@@ -99,10 +95,10 @@ public final class LoomVariableBlur {
         } else {
             maskSource = nil
         }
-        applyFilter()
+        if maskSource != nil { applyFilter(radius: radius, mask: nil) }
     }
 
-    private func applyFilter() {
+    private func applyFilter(radius: CGFloat, mask: CGImage?) {
         guard let blur = LoomVariableBlur.filter("variableBlur") else { return }
         blur.setValue(radius, forKey: "inputRadius")
         blur.setValue(true, forKey: "inputNormalizeEdges")
@@ -117,14 +113,11 @@ public final class LoomVariableBlur {
         }
     }
 
-    public func updateMask<Key: Equatable>(_ key: Key, makeImage: () -> CGImage?) {
-        guard key != (maskKey as? Key) else { return }
-        maskKey = key
-        mask = makeImage()
+    package func updateMask(_ image: CGImage?, radius: CGFloat) {
         if let maskSource {
-            maskSource.contents = mask
+            maskSource.contents = image
         } else {
-            applyFilter()
+            applyFilter(radius: radius, mask: image)
         }
     }
 }
@@ -132,8 +125,6 @@ public final class LoomVariableBlur {
 public final class LoomBackdropDisplacement {
     public static let mapName = "loom.displacementMap"
     public let layer: CALayer
-    private var amount: CGFloat?
-    private var blur: CGFloat?
 
     public init?(delegate: CALayerDelegate) {
         guard let cls = LoomVariableBlur.backdropClass, LoomBackdropDisplacement.filter(amount: 0) != nil else { return nil }
@@ -150,20 +141,18 @@ public final class LoomBackdropDisplacement {
         return filter
     }
 
-    public func update(on host: CALayer, amount: CGFloat, blur: CGFloat, scale: CGFloat) {
+    package func update(on host: CALayer, amount: CGFloat, blur: CGFloat, scale: CGFloat, changes: UInt8) {
         LoomLayerTransaction.still {
             if layer.superlayer !== host { host.addSublayer(layer) }
             if layer.bounds.size != host.bounds.size { layer.bounds = CGRect(origin: .zero, size: host.bounds.size) }
             if (layer.value(forKey: "scale") as? CGFloat) != scale { layer.setValue(scale, forKey: "scale") }
             if layer.rasterizationScale != scale { layer.rasterizationScale = scale }
-            if self.blur != blur {
-                self.blur = blur
+            if changes & 2 != 0 {
                 let gaussian = blur > 0 ? LoomVariableBlur.filter("gaussianBlur") : nil
                 gaussian?.setValue(blur, forKey: "inputRadius")
                 layer.filters = gaussian.map { [$0] }
             }
-            if self.amount != amount {
-                self.amount = amount
+            if changes & 1 != 0 {
                 host.filters = LoomBackdropDisplacement.filter(amount: amount).map { [$0] }
             }
         }
@@ -185,10 +174,8 @@ public enum LoomVectorLayerTools {
 }
 
 public final class LoomCaptureHintPill {
-    public static var visibleDuration: TimeInterval = LoomCaptureHintPlan.visibleDuration
     public let layer = CALayer()
     private let label = CALayer()
-    private var hideWork: DispatchWorkItem?
     private var rendered: (text: String, scale: CGFloat, color: CGColor)?
 
     public init() {
@@ -209,34 +196,18 @@ public final class LoomCaptureHintPill {
         layer.frame = host.convert(frame, from: reference)
         label.frame = place
         if layer.superlayer !== host { host.addSublayer(layer) }
+        let opacity = layer.presentation()?.opacity ?? 0
+        layer.opacity = 0
+        LoomHostedKeyframes.run(.list([.string("captureHint"), .double(Double(opacity))]), on: layer, key: "fade") { [weak self] in
+            guard let self, self.layer.animation(forKey: "fade") == nil else { return }
+            self.layer.removeFromSuperlayer()
+        }
         LoomLayerTransaction.commit()
-        let fade = CABasicAnimation("opacity", from: layer.presentation()?.opacity ?? 0, to: 1, seconds: 0.15)
-        layer.opacity = 1
-        layer.add(fade, forKey: "fade")
-        hideWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.fadeOut() }
-        hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + LoomCaptureHintPill.visibleDuration, execute: work)
     }
 
     public func hide() {
-        hideWork?.cancel()
-        hideWork = nil
         layer.removeAnimation(forKey: "fade")
         layer.removeFromSuperlayer()
-    }
-
-    private func fadeOut() {
-        hideWork = nil
-        LoomLayerTransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            guard let self, self.hideWork == nil, self.layer.opacity == 0 else { return }
-            self.layer.removeFromSuperlayer()
-        }
-        let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: 0.3)
-        layer.opacity = 0
-        layer.add(fade, forKey: "fade")
-        LoomLayerTransaction.commit()
     }
 
     private func render(_ text: String, size: CGSize, scale: CGFloat, ink: CGColor, draw: (CGContext) -> Void) {

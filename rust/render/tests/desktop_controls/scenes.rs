@@ -1,10 +1,11 @@
 use crate::{
     desktop_input::{Host, Screen, at},
+    hover::move_asks,
     pointer::surface,
 };
 use loom_raster_3d::math::transform;
 use loom_render::scene_pictures::ScenePictures;
-use loom_runtime::session::{Event, Input};
+use loom_runtime::{controls::batch::{Change, Input as Touch}, host::{Kind, NamedBinding}, model::{Frame, Trust}, session::{Event, Input}};
 use loom_scene_3d::Camera;
 
 struct Scene {
@@ -18,10 +19,15 @@ impl Scene {
     }
 
     fn sized(source: &str, width: f64, height: f64) -> Self {
+        let actions = ["g3d.force", "g3d.push", "g3d.navigate", "g3d.cameraShake", "g3d.sculpt"];
+        let bindings = actions.map(|name| NamedBinding {
+            name, kind: Kind::Action, access: Trust::App, min_arguments: 0, max_arguments: 8, replies: &[],
+        });
         let mut scene = Self {
-            screen: Screen::open(source, surface(width, height)),
+            screen: Screen::with_bindings(source, surface(width, height), &bindings),
             pictures: ScenePictures::default(),
         };
+        scene.screen.frame();
         scene.show();
         scene
     }
@@ -1036,26 +1042,37 @@ Scene3D(camera: {camera}, background: "#000000") {{ Panel3D(.texture, width: 2) 
 
 const AHEAD: &str = ".ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])";
 
+const ASIDE: &str = ".perspective(fov: 50, position: [2, 2, 5], target: [0, 0, 0])";
+const PLANE: [f64; 9] = [
+    4.512544691562653, 0.054422251880168915, 0.0026736557483673096,
+    0.696310636587441, 4.71698981244117, 0.0069631063379347324,
+    314.0134599413723, 335.88556209765375, 5.2627240447327495,
+];
+
+fn projected(x: f64, y: f64) -> [f64; 2] {
+    let [a, b, p, c, d, q, tx, ty, r] = PLANE;
+    let w = p * x + q * y + r;
+    [(a * x + c * y + tx) / w, (b * x + d * y + ty) / w]
+}
+
+fn unprojected(x: f64, y: f64) -> [f64; 2] {
+    let [a, b, p, c, d, q, tx, ty, r] = PLANE;
+    let w = (b * q - p * d) * x + (p * c - a * q) * y + (a * d - b * c);
+    [
+        ((d * r - q * ty) * x + (q * tx - c * r) * y + (c * ty - d * tx)) / w,
+        ((p * ty - b * r) * x + (a * r - p * tx) * y + (b * tx - a * ty)) / w,
+    ]
+}
+
 #[test]
 fn a_tap_reaches_a_view_of_a_panel_through_the_perspective() {
-    let [a, b, p] = [4.512544691562653, 0.054422251880168915, 0.0026736557483673096];
-    let [c, d, q] = [0.696310636587441, 4.71698981244117, 0.0069631063379347324];
-    let [tx, ty, r]: [f64; 3] = [314.0134599413723, 335.88556209765375, 5.2627240447327495];
-    let back = |x: f64, y: f64| {
-        let w = (b * q - p * d) * x + (p * c - a * q) * y + (a * d - b * c);
-        [
-            ((d * r - q * ty) * x + (q * tx - c * r) * y + (c * ty - d * tx)) / w,
-            ((p * ty - b * r) * x + (a * r - p * tx) * y + (b * tx - a * ty)) / w,
-        ]
-    };
-    let camera = ".perspective(fov: 50, position: [2, 2, 5], target: [0, 0, 0])";
-    let mut scene = small_scene(camera, PANEL_BUTTON, ".rotation([0, 30, 0]).material(.unlit)");
+    let mut scene = small_scene(ASIDE, PANEL_BUTTON, ".rotation([0, 30, 0]).material(.unlit)");
     let mut taps = 0;
     for row in 0..20 {
         for column in 0..20 {
             let [x, y] = [column, row].map(|i| 5. + 10. * f64::from(i));
             scene.click([x, y]);
-            let [left, top] = back(x, y).map(|n| n - 30.);
+            let [left, top] = unprojected(x, y).map(|n| n - 30.);
             let inside = left >= 0. && top >= 0. && left < 40. && top < 40.;
             let expected = inside.then(|| format!("tap {} {}", left.round(), top.round()));
             let events = scene.screen.take();
@@ -1183,4 +1200,235 @@ fn a_busy_foreground_scene_still_blocks_the_scene_behind_it() {
     scene.click(front);
     scene.hover(front);
     assert_eq!(scene.states(["taps", "seen"]), ["[front][back][front]", "[front][back][front]"]);
+}
+
+#[test]
+fn desktop_fixed_ticks_keep_the_body_when_a_scene_is_inserted_before_it() {
+    let mut scene = Scene::sized(r#"
+        import g3d
+        state extra = false
+        state mass = 0.0
+        state elapsed = 0.0
+        state x = 0.0
+        state y = 0.0
+        state ticks = 0
+        on fixedTick(dt) {
+            let b = g3d.body("pod")
+            g3d.force("pod", [0, 9.81 * b.mass, 0])
+            elapsed = g3d.fixedTime()
+            x = b.position[0]
+            y = b.position[1]
+            ticks += 1
+        }
+        VStack(spacing: 0) {
+            if extra { Scene3D { Mesh(.box) }.frame(width: 96, height: 24) }
+            Scene3D(shadows: false) {
+                Mesh(.sphere).position([0, 1, 0]).body3d(.custom, mass: 2).id("pod")
+            }.frame(width: 96, height: 64).onAppear {
+                mass = g3d.body("pod").mass
+                g3d.push("pod", 3, 0, 0)
+            }
+        }
+    "#, 96., 96.);
+    let number = |scene: &Scene, name| scene.screen.page.session().values().double(scene.screen.value(name)).unwrap();
+    assert!((number(&scene, "mass") - 2.).abs() < 0.001);
+    for step in 1..=20 {
+        if step == 11 {
+            scene.screen.set("extra", Input::Bool(true));
+        }
+        scene.screen.now = f64::from(step) / 60.;
+        scene.show();
+    }
+    assert_eq!(scene.state("ticks"), "20");
+    assert!(number(&scene, "x") > 0.7);
+    for (name, expected) in [("elapsed", 20. / 60.), ("y", 1.)] {
+        assert!((number(&scene, name) - expected).abs() < 0.001, "{name}");
+    }
+}
+
+#[test]
+fn desktop_navigation_brings_the_character_and_follow_camera_to_rest() {
+    let mut scene = Scene::sized(r##"
+        import g3d
+        state path = 0
+        on arrive3d(id) { emit("arrived", id) }
+        VStack(spacing: 0) {
+            Scene3D(camera: .follow("hero", offset: [0, 6, 10], deadZone: [2, 0, 2], shake: 0.4), shadows: false) {
+                Mesh(.plane).size([30, 1, 30]).navmesh().body3d(.static)
+                Mesh(.cylinder).position([0, 1, 0]).body3d(.character).id("hero")
+            }.frame(width: 96, height: 76).onAppear { path = count(g3d.navPath(0, 0, 0, 8, 0, -8) ?? []) }
+            Rect().fill("#ffffff").frame(width: 96, height: 20).onTap { g3d.navigate("hero", 8, 0, -8); g3d.cameraShake(0.6) }
+        }
+    "##, 96., 96.);
+    let play = |scene: &mut Scene, seconds| {
+        let start = scene.screen.now;
+        for step in 1..=60 * 240 {
+            if step > seconds * 60 && !scene.screen.page.session().scene_moving() {
+                break;
+            }
+            scene.screen.now = start + f64::from(step) / 60.;
+            scene.show();
+        }
+        assert!(!scene.screen.page.session().scene_moving());
+        scene.pictures.images()[0].pixels.clone()
+    };
+    assert_eq!(scene.state("path"), "2");
+    let resting = play(&mut scene, 2);
+    scene.click([48., 86.]);
+    assert!(scene.screen.page.session().scene_moving());
+    assert!(play(&mut scene, 8) != resting);
+    assert_eq!(scene.screen.take(), ["arrived hero"]);
+}
+
+#[test]
+fn desktop_terrain_taps_sculpt_the_picked_point_at_double_scale() {
+    let mut scene = Scene::sized(r##"
+        import g3d
+        on tap3d(id, x, y, z) {
+            g3d.sculpt(id, x, z, 2, 1)
+            let hit = g3d.pick(60, 36, true)
+            emit("brush", hit.id, hit.y, g3d.height(1, -1, id))
+        }
+        Scene3D(camera: .ortho(size: 8, position: [0, 10, 0]), shadows: false) {
+            Terrain(size: [8, 8], colors: [[0, "#00ff00"], [1, "#ff0000"]]).id("field")
+        }.frame(width: 96, height: 96)
+    "##, 96., 96.);
+    for raised in [false, true] {
+        if raised {
+            scene.click([60., 36.]);
+            assert_eq!(scene.screen.take(), ["brush field 1 1"]);
+        }
+        let shown = scene.screen.page.snapshot().unwrap();
+        scene.pictures.prepare_frame(&shown, 2., true).unwrap();
+        let image = &scene.pictures.images()[0];
+        let pixel = (72 * image.width + 120) * 4;
+        let [red, green] = [image.pixels[pixel], image.pixels[pixel + 1]];
+        assert!(if raised { red > green } else { green > red });
+    }
+    assert!(!scene.screen.page.session().scene_moving());
+}
+
+fn sides(frame: Frame) -> [f64; 4] {
+    [frame.x, frame.y, frame.width, frame.height]
+}
+
+fn same(shown: Frame, expected: Frame) {
+    assert!(sides(shown).iter().zip(sides(expected)).all(|(a, b)| (a - b).abs() < 1e-6), "{shown:?} {expected:?}");
+}
+
+impl Scene {
+    fn leans(&mut self, x: f64, y: f64) -> Option<[f64; 6]> {
+        let [x, y] = projected(x, y);
+        let changes = self.screen.changes_after(Touch::Hover { point: at(x, y), leave_local: None, content_changed: false });
+        changes.into_iter().find_map(|change| match change {
+            Change::PanelPlacement { transform, .. } => Some(transform),
+            _ => None,
+        })
+    }
+
+    fn focused(&mut self) -> Frame {
+        let id = self.screen.page.focused_identity().unwrap();
+        let at = self.screen.page.host_tab_ring(id).unwrap();
+        assert_eq!(Some(at), self.screen.page.named_instance("focus"));
+        self.screen.page.tab_ring(at, None).unwrap().frame
+    }
+
+    fn spoken(&mut self, id: &str) -> (Frame, bool) {
+        let instance = self.screen.page.named_instance(id).unwrap();
+        let area = Frame { width: 200., height: 200., ..Frame::default() };
+        let rows = self.screen.page.told(&Host, area, &mut Host).unwrap().unwrap();
+        let row = rows.iter().find(|row| row.instance == instance).unwrap();
+        assert!(row.frame.width > 0. && row.frame.height > 0., "{row:?}");
+        (row.frame, row.is_focused)
+    }
+}
+
+#[test]
+fn the_ring_and_the_spoken_frame_stay_while_the_pointer_moves_over_their_panel() {
+    let view = r#"Button("Focus") { }.frame(width: 40, height: 40).id("focus")"#;
+    let mut scene = small_scene(ASIDE, view, ".rotation([0, 30, 0])");
+    let mut placed = scene.leans(50., 50.);
+    scene.screen.traverse(true);
+    let center = scene.screen.place("focus");
+    let (ring, (spoken, is_focused)) = (scene.focused(), scene.spoken("focus"));
+    assert!(is_focused);
+    same(ring, Frame { x: center.x - 3., y: center.y - 3., width: center.width + 6., height: center.height + 6. });
+    same(spoken, center);
+    for (x, y) in [(15., 25.), (85., 75.)] {
+        let leaning = scene.leans(x, y);
+        assert!(leaning.is_some() && leaning != placed, "{leaning:?}");
+        placed = leaning;
+        same(scene.focused(), ring);
+        let (frame, is_focused) = scene.spoken("focus");
+        same(frame, spoken);
+        assert!(is_focused);
+    }
+}
+
+#[test]
+fn a_move_over_a_panel_asks_for_a_frame_only_when_it_changes_its_views() {
+    let views = r##"VStack(spacing: 0) {
+        Rect().fill("#ff0000").hoverColor("#00ff00").frame(width: 100, height: 50)
+        Rect().fill("#0000ff").frame(width: 100, height: 50)
+    }"##;
+    let mut scene = small_scene(AHEAD, views, ".material(.unlit)");
+    move_asks(&mut scene.screen, 100., 125.);
+    scene.show();
+    for (x, y, asks) in [(110., 125., false), (20., 20., false), (100., 75., true), (120., 80., false), (120., 125., true), (120., 130., false)] {
+        assert_eq!(move_asks(&mut scene.screen, x, y), asks, "{x} {y}");
+        if asks {
+            scene.show();
+        }
+    }
+}
+
+#[test]
+fn a_turned_control_away_from_the_middle_of_a_panel_keeps_its_projected_center() {
+    let view = r#"VStack(spacing: 0) {
+        HStack(spacing: 0) {
+            Rect().frame(width: 20, height: 20)
+            Button("Focus") { }.frame(width: 20, height: 20).id("focus")
+        }.frame(width: 40, height: 20).rotation(90).offset(x: 25, y: -18).id("turned")
+    }.frame(width: 100, height: 100).id("container")"#;
+    let mut scene = small_scene(ASIDE, view, ".rotation([0, 30, 0])");
+    scene.screen.traverse(true);
+    let [control, row, container] = ["focus", "turned", "container"].map(|id| scene.screen.area(id));
+    let middle = |frame: Frame| [frame.x + frame.width / 2., frame.y + frame.height / 2.];
+    let ([x, y], [across, down]) = (middle(control), middle(row));
+    let (x, y) = (x - row.width / 2., y - row.height / 2.);
+    let expected = [container.x + across - y + 25., container.y + down + x - 18.];
+    assert!((expected[0] - 50.).abs() + (expected[1] - 50.).abs() > 20., "{expected:?}");
+    let centered = |frame: Frame| {
+        let [x, y] = middle(frame);
+        let shown = unprojected(x, y);
+        assert!((shown[0] - expected[0]).abs() < 1e-4 && (shown[1] - expected[1]).abs() < 1e-4, "{shown:?} {expected:?}");
+    };
+    let first = [scene.focused(), scene.spoken("focus").0];
+    assert!(first[0].width > 0. && first[0].height > 0., "{first:?}");
+    first.into_iter().for_each(centered);
+    for (x, y) in [(15., 25.), (85., 75.)] {
+        assert!(scene.leans(x, y).is_some());
+        assert_eq!([scene.focused(), scene.spoken("focus").0], first);
+    }
+}
+
+#[test]
+fn a_padded_slider_of_a_panel_is_spoken_in_its_drawn_frame_while_the_pointer_moves() {
+    let view = r#"Slider(value: $value, min: 0, max: 1).padding(leading: 12, top: 8).frame(width: 60, height: 40).id("slider")"#;
+    let mut scene = small_scene(ASIDE, view, ".rotation([0, 30, 0])");
+    let whole = scene.screen.area("slider");
+    assert_eq!(sides(whole), [20., 30., 60., 40.]);
+    let [x, y] = [whole.x + 12. + 24., whole.y + 8. + 16.];
+    let mut placed = scene.leans(x, y);
+    let instance = scene.screen.page.named_instance("slider").unwrap();
+    let (first, _) = scene.spoken("slider");
+    same(first, scene.screen.page.drawn_frame(instance).unwrap());
+    let middle = unprojected(first.x + first.width / 2., first.y + first.height / 2.);
+    assert!((middle[0] - x).abs() < 1e-4 && (middle[1] - y).abs() < 1e-4, "{middle:?}");
+    for (x, y) in [(15., 25.), (85., 75.)] {
+        let leaning = scene.leans(x, y);
+        assert!(leaning.is_some() && leaning != placed, "{leaning:?}");
+        placed = leaning;
+        assert_eq!(scene.spoken("slider").0, first);
+    }
 }

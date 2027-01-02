@@ -35,4 +35,15 @@ final class ViewResizeTests: XCTestCase {
             XCTAssertEqual(runtime.value(of: "tall"), .int(tall), meta)
         }
     }
+
+    func testAPageFollowsMetadataGivenAfterItWasCompiled() throws {
+        let source = "state wide = 1\nText(\"\\(wide)\").onTap { wide = 2 }"
+        var changed = try LoomCompiler.compile(source)
+        changed.meta = ["widthState": "wide"]
+        for document in [try LoomCompiler.compile("meta widthState = \"wide\"\n" + source), changed] {
+            let page = LoomLayoutSession(document: document, measurer: ZeroTextMeasurer())
+            _ = page.layout(in: CGSize(width: 320, height: 40))
+            XCTAssertEqual(page.runtime.value(of: "wide"), .int(320))
+        }
+    }
 }

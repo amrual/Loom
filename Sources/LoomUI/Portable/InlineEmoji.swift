@@ -51,6 +51,8 @@ class LoomInlineEmoji {
                 if slots[i].concealed != concealed {
                     slots[i].concealed = concealed
                     slots[i].layer.opacity = concealed ? 0 : 1
+                    if concealed { slots[i].layer.removeAnimation(forKey: "opacity") }
+                    else if item.spoiler { slots[i].layer.animateAlpha(from: 0, to: 1, duration: SpoilerDustPlan.fadeDuration) }
                     if concealed, slots[i].playable {
                         slots[i].playable = false
                         slots[i].media?.setPlayable(false)

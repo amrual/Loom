@@ -23,12 +23,13 @@ final class RendererTests: XCTestCase {
     }
     """
 
-    func makeView() throws -> LoomView {
+    func makeView() throws -> LoomMacPageView {
         return try rendered(source, width: 400, height: 600, encoded: true)
     }
 
-    func assertVisibleRowsComplete(_ view: LoomView, file: StaticString = #filePath, line: UInt = #line) {
-        guard let scroll = view.firstScroll(), let rows = view.rustPage?.visibleRows(in: scroll)?.range else { return XCTFail("no visible rows", file: file, line: line) }
+    func assertVisibleRowsComplete(_ view: LoomMacPageView, file: StaticString = #filePath, line: UInt = #line) {
+        let rows = view.visibleRows().map(\.index)
+        guard !rows.isEmpty else { return XCTFail("no visible rows", file: file, line: line) }
         let selection = view.runtime.value(of: "selected")?.asInt
         for row in rows {
             let ids = ["circle", "initial", "title", "status"] + (selection == row ? ["check"] : [])
@@ -111,20 +112,19 @@ final class RendererTests: XCTestCase {
 
     func testThemeSwitchRepaints() throws {
         let view = try makeView()
-        view.theme = .dark
+        view.replaceTheme(.dark)
         assertVisibleRowsComplete(view)
-        XCTAssertEqual(view.content.backgroundColor, LoomTheme.dark.colors["background"])
+        XCTAssertEqual(view.renderer.root.backgroundColor, LoomTheme.dark.colors["background"])
     }
 
     func testHidingLayerlessLeavesDoesNotDetach() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state hide = false
         VStack {
             Spacer().frame(height: 20).id("spacer").hidden(hide)
             VStack {}.frame(height: 20).id("stack").hidden(hide)
         }
         """, width: 100, height: 100)
-        view.mediaFollowsScroll = true
         view.updateNow()
         let leaves = try ["spacer", "stack"].map { try XCTUnwrap(view.element(id: $0)) }
         for leaf in leaves {
@@ -132,12 +132,13 @@ final class RendererTests: XCTestCase {
             XCTAssertTrue(view.attachmentLayers(id: leaf.style.id).isEmpty)
             XCTAssertTrue(leaf.children.isEmpty)
         }
-        let detaches = view.layerDetaches
+        func mounted(_ root: CALayer) -> [CALayer] { [root] + (root.sublayers ?? []).flatMap(mounted) }
+        let root = try XCTUnwrap(view.layer), attached = mounted(root)
 
         set(view, "hide", .bool(true))
 
         XCTAssertTrue(leaves.allSatisfy { view.element(id: $0.style.id)?.style.hidden == true })
-        XCTAssertEqual(view.layerDetaches, detaches)
+        XCTAssertEqual(mounted(root), attached)
     }
 
     func testTapRunsAction() throws {
@@ -167,7 +168,7 @@ final class PreviewTests: XCTestCase {
             XCTAssertFalse(LoomFile.canOpen(fileName: "\(name).loomb"))
             XCTAssertThrowsError(try LoomFile.load(binary, fileName: "\(name).LOOMB"))
             XCTAssertThrowsError(try LoomFile.load(binary, fileName: "\(name).loom"))
-            let view = LoomView(document: try LoomFile.load(source, fileName: "\(name).loom"), theme: .light, frame: NSRect(x: 0, y: 0, width: 440, height: 720))
+            let view = openPage(document: try LoomFile.load(source, fileName: "\(name).loom"), theme: .light, frame: NSRect(x: 0, y: 0, width: 440, height: 720))
             view.updateNow()
             XCTAssertGreaterThan(view.metrics.liveLayers, 5, name)
         }
@@ -177,7 +178,7 @@ final class PreviewTests: XCTestCase {
 
 final class FocusTests: XCTestCase {
     func testTabCyclesControlsAndSpaceActivates() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state on = false
         state n = 0
         VStack { Button("A") { n += 1 }; Toggle(isOn: $on); Text("x") }
@@ -188,17 +189,29 @@ final class FocusTests: XCTestCase {
             view.keyDown(with: e)
             view.updateNow()
         }
+        func focused() throws -> Int {
+            var reply = try XCTUnwrap(view.session.handle?.observe([.string("keyboardFocus")]))
+            _ = try XCTUnwrap(reply.integer(8))
+            return try XCTUnwrap(reply.count())
+        }
+        let button = try XCTUnwrap(view.elements(where: { $0.kind == .button }).first)
+        let toggle = try XCTUnwrap(view.elements(where: { $0.kind == .toggle }).first)
+        let root = try XCTUnwrap(view.layer)
+        let plain = try picture(of: root, view.bounds)
         key(48)
-        XCTAssertEqual(view.focused?.kind, .button)
+        XCTAssertEqual(try focused(), Int(button.node))
+        XCTAssertNotEqual(try picture(of: root, view.bounds), plain)
         key(49)
         XCTAssertEqual(view.runtime.value(of: "n"), .int(1))
         key(48)
-        XCTAssertEqual(view.focused?.kind, .toggle)
+        XCTAssertEqual(try focused(), Int(toggle.node))
         key(36)
         XCTAssertEqual(view.runtime.value(of: "on"), .bool(true))
         key(48, shift: true)
-        XCTAssertEqual(view.focused?.kind, .button)
-        XCTAssertFalse(view.focusRing.isHidden)
+        XCTAssertEqual(try focused(), Int(button.node))
+        let withRing = try picture(of: root, view.bounds)
+        key(48)
+        XCTAssertNotEqual(try picture(of: root, view.bounds), withRing)
     }
 }
 
@@ -225,7 +238,7 @@ final class ResolverTests: LoomUITestCase {
         try "state on = true\nstate extra = 1\nHStack { Text(\"mine\"); Toggle(value: on) }".write(to: dir.appendingPathComponent("a.loom"), atomically: true, encoding: .utf8)
         let (doc, origin) = try LoomScreenResolver(directory: dir, prelude: nil).resolve(id: "a", bundled: bundled)
         XCTAssertEqual(origin, .override(dir.appendingPathComponent("a.loom")))
-        XCTAssertEqual(doc.nodes[Int(doc.root)].kind, .hstack)
+        XCTAssertTrue(doc.has(.hstack))
     }
 
     func testOverrideBreakingTheContractOrNotCompilingFallsBack() throws {
@@ -254,7 +267,7 @@ final class ResolverTests: LoomUITestCase {
 
 final class StructuralAnimationTests: XCTestCase {
     func testRemovedRowsFadeAndUnbind() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state show = true
         VStack(spacing: 0) { Text("top"); if show { Rect().frame(width: 100, height: 40).fill(.accent); Text("gone") }; Text("bottom") }
         """, width: 300, height: 300)
@@ -269,14 +282,14 @@ final class StructuralAnimationTests: XCTestCase {
         XCTAssertEqual(view.metrics.liveLayers, before)
     }
 
-    private func structuralView(_ source: String) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 300)
+    private func structuralView(_ source: String) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 300)
         view.structuralAnimation = 0.2
         view.updateNow()
         return view
     }
 
-    private func layer(_ view: LoomView, _ id: String) throws -> CALayer {
+    private func layer(_ view: LoomMacPageView, _ id: String) throws -> CALayer {
         try XCTUnwrap(view.attachmentLayers(id: id).first)
     }
 
@@ -390,7 +403,7 @@ final class InsetTests: XCTestCase {
         let view = try rendered("ScrollView { VStack { Text(\"a\") }.id(\"stack\") }", width: 200, height: 200)
         XCTAssertEqual(view.pageRect(id: "stack")?.minY, 0)
         view.setScrollInsets(top: 50, bottom: 10)
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
         let stack = try XCTUnwrap(view.pageRect(id: "stack"))
         XCTAssertEqual(stack.minY, 50)
         XCTAssertEqual(view.firstScroll()!.contentSize.height, stack.maxY + 10)
@@ -432,9 +445,9 @@ final class DrawnTextBoxTests: XCTestCase {
         func bitmap(_ accent: CGColor) throws -> AnyObject {
             var theme = LoomTheme.light
             theme.colors["accent"] = accent
-            let view = LoomView(document: document, theme: theme, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+            let view = openPage(document: document, theme: theme, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
             view.updateNow()
-            let row = try XCTUnwrap(view.element(id: "a")?.renderObject as? LoomLayer)
+            let row = try XCTUnwrap(view.mountedLayer("a"))
             return try XCTUnwrap(row.contents) as AnyObject
         }
         let red = try bitmap(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
@@ -496,7 +509,7 @@ final class DrawnTextBoxTests: XCTestCase {
         """
         let view = try rendered(source, width: 100, height: 100, encoded: true)
         for (id, roundsBottom) in [("number", true), ("record", false)] {
-            let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
+            let layer = try XCTUnwrap(view.mountedLayer(id))
             let path = try XCTUnwrap(layer.shadowPath)
             XCTAssertFalse(path.contains(CGPoint(x: 1, y: 1)), id)
             XCTAssertEqual(path.contains(CGPoint(x: 1, y: 39)), !roundsBottom, id)
@@ -519,8 +532,8 @@ final class DrawnTextBoxTests: XCTestCase {
         }
         """, width: 300, height: 400)
         set(view, "selected", .string("b"))
-        func layer(_ view: LoomView, _ id: String) throws -> CALayer {
-            try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer, id)
+        func layer(_ view: LoomMacPageView, _ id: String) throws -> CALayer {
+            try XCTUnwrap(view.attachmentLayer(id: id), id)
         }
         let plate = try layer(view, "plate-b")
         let host = try XCTUnwrap(plate.superlayer)
@@ -554,18 +567,24 @@ final class ExtremeNumberTests: XCTestCase {
         "axis": "x", "color": "accent", "colors": ["accent", "red"], "curve": "linear", "fill": "accent", "image": "plus", "shape": "circle", "text": "abc", "type": "linear"
     ]
 
-    func testNoNumberInAnyPropertyStopsTheRenderer() {
+    private static func page(_ kind: NodeKind, _ key: PropKey) throws -> Document {
+        let names = ["v", "accent", "abc", "red"].reduce(into: [4] as [UInt8]) { $0 += [UInt8($1.utf8.count)] + Array($1.utf8) }
+        let fixed: [(PropKey, [UInt8])] = [(.width, [3, 160, 1]), (.height, [3, 80]), (.background, [5, 1]), (.text, [5, 2])]
+        var props: [[UInt8]] = fixed.filter { $0.0 != key }.map { [UInt8($0.0.rawValue), 0] + $0.1 }
+        props.append([UInt8(truncatingIfNeeded: key.rawValue), UInt8(key.rawValue >> 8) << 2 | 1, 0])
+        let parts: [[UInt8]] = [Document.magic, [9, 0], names, [0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 2], [kind.rawValue, 0, UInt8(props.count)]]
+        let child: [UInt8] = [1, 1, NodeKind.rect.rawValue, 0, 1, UInt8(PropKey.background.rawValue), 0, 5, 3, 0]
+        return try Document(data: Data((parts + props + [child, [0, 0, 0, 7, 0, 0]]).joined()))
+    }
+
+    func testNoNumberInAnyPropertyStopsTheRenderer() throws {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
         let handled: Set<PropKey> = [.onTap, .onChange, .binding, .condition, .items, .key, .onMenu, .onLink, .onDrag, .onMove, .onLongPress, .onAccessibilityAction, .onReveal, .onSwipe, .onHover, .onRemove, .onScrub, .onDrop, .onDropHover, .onPage]
         let numbers: [Double] = [.nan, .infinity, -1e300, 1e300]
         for key in PropKey.allCases where !handled.contains(key) {
             for kind in [NodeKind.vstack, .text, .rect, .slider] {
-                autoreleasepool {
-                    let fixed: [Prop] = [Prop(.width, .constant(80)), Prop(.height, .constant(40)), Prop(.background, .constant("accent")), Prop(.text, .constant("abc"))]
-                    let node = Node(kind: kind, props: fixed.filter { $0.key != key } + [Prop(key, .expr(0))], children: [1])
-                    let child = Node(kind: .rect, props: [Prop(.background, .constant("red"))])
-                    let document = Document(state: [StateSlot(name: "v", initial: .null)], exprs: [Expr(code: [.slot(0)])], nodes: [node, child])
-                    let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+                try autoreleasepool {
+                    let view = try openPage(document: Self.page(kind, key), frame: NSRect(x: 0, y: 0, width: 200, height: 120))
                     window.contentView = view
                     for number in numbers {
                         let record = Value.record(LoomRecord(Dictionary(uniqueKeysWithValues: Self.fields.map { ($0, Value.double(number)) }).merging(Self.words) { $1 }))

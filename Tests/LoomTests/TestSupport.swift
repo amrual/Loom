@@ -42,26 +42,32 @@ class FixedEnvironment: LoomEnvironment {
     func localized(_ key: String) -> String { key }
 }
 
+private var builtins: [String: LoomValuePlan] = [:]
+
+func builtin(_ name: String, _ arguments: [Value], _ environment: LoomEnvironment?) -> Value {
+    let call = "\(name)(\(arguments.indices.map { "input[\($0)]" }.joined(separator: ", ")))"
+    if builtins[call] == nil {
+        let page = try? LoomCompiler.compile("state input = []\nVStack { let result = \(call); Text(str(result)) }")
+        builtins[call] = page.flatMap { LoomValuePlan(document: $0, input: "input") }
+    }
+    guard let plan = builtins[call] else {
+        XCTFail(call)
+        return .null
+    }
+    return plan.evaluate(.list(arguments), environment: environment)
+}
+
+func encodedPage(_ state: [UInt8] = [0], vectors: [[UInt8]] = []) -> Data {
+    let names: [UInt8] = [6, 0, 1, 1, 97, 1, 1, 0, 0, 1, 0], spacer: [UInt8] = [0, 0, 0, 1, 5, 0, 0, 0, 0, 0, 0, 7, 0]
+    let parts: [[UInt8]] = [Document.magic, names, state, spacer, [UInt8(vectors.count)]]
+    return Data((parts + vectors).joined())
+}
+
 func texts(_ e: Element) -> [String] {
     (e.kind == .text ? [e.style.text] : []) + e.children.flatMap(texts)
 }
 
 func texts(_ runtime: LoomRustSession) -> [String] { texts(runtime.root) }
-
-func open(_ row: String, state: String = "") throws -> (runtime: LoomRustSession, list: Element) {
-    let source = """
-    state items = []
-    \(state)
-    ScrollView {
-        List {
-            for it in items key it.id { \(row) }
-        }
-    }
-    """
-    let items = (0..<8).map { Value.record(["id": .int($0), "title": .string("t\($0)")]) }
-    let runtime = LoomRustSession(document: try LoomCompiler.compile(source), initialState: ["items": .list(items)], trust: .app)
-    return (runtime, try XCTUnwrap(runtime.lazyForEaches.first))
-}
 
 func settle(_ e: Element) {
     e.dirty = []
@@ -86,11 +92,6 @@ func frames(_ e: Element, _ out: inout [CGRect]) {
         out.append(c.frame)
         frames(c, &out)
     }
-}
-
-func testPage(_ source: String, state: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, encoded: Bool = false) throws -> LoomTestPage {
-    let document = try LoomCompiler.compile(source, libraries: libraries)
-    return LoomTestPage(document: encoded ? try Document(data: document.encoded()) : document, initialState: state, libraries: libraries, trust: trust)
 }
 
 func loomRuntime(_ source: String, state: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, encoded: Bool = false) throws -> LoomRustSession {
@@ -133,6 +134,21 @@ extension LoomLabelAsk {
     }
 }
 
+extension LoomClusterText {
+    static func measured(_ text: String, font: LoomFont, advance: (NSRange) -> CGFloat) -> LoomClusterText {
+        let source = text as NSString
+        var runs: [Run] = [], start = 0
+        while start < source.length {
+            let range = source.rangeOfComposedCharacterSequence(at: start)
+            var style = LoomClusterStyle(font: font)
+            if source.character(at: start) != 9 { style.attachment = advance(range) }
+            runs.append(.init(source.substring(with: range), style: style))
+            start = NSMaxRange(range)
+        }
+        return LoomClusterText(runs)
+    }
+}
+
 extension LoomClusterBreaker {
     func wrapped(_ ask: LoomLabelAsk, mark: LoomClusterLine? = nil) throws -> Laid {
         try XCTUnwrap(lay(ask, rows: max(1, length), places: length + 8) { _, _ in mark })
@@ -162,16 +178,5 @@ extension LoomHostLayout {
 
     func place(_ runtime: LoomRustSession, _ element: Element, _ frame: CGRect) {
         probe(runtime, element, frame.size, at: frame.origin)
-    }
-}
-
-extension LoomRustSession {
-    func headers(_ list: Element) throws -> (sticky: [Int]?, fixed: Bool) {
-        let id = try XCTUnwrap(list.scrollInstance)
-        var reply = try XCTUnwrap(handle?.observe([.string("stickyRows"), .int(Int(truncatingIfNeeded: id))]))
-        let fixed = try XCTUnwrap(reply.byte()) != 0
-        let sticky = try XCTUnwrap(reply.counts())
-        XCTAssertTrue(reply.isAtEnd)
-        return (sticky.isEmpty && list.sectionRows?.isEmpty == false ? nil : sticky, fixed)
     }
 }

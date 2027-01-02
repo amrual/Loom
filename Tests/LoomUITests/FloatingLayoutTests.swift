@@ -165,23 +165,23 @@ final class FloatingLayoutTests: XCTestCase {
         XCTAssertTrue(host.element === original)
 
         frame.isMorphing = true
-        frame.set(["shown": .bool(false)])
+        frame.set("shown", .bool(false))
         XCTAssertNil(container())
         XCTAssertTrue(host.superview === page)
         XCTAssertTrue(host.element === original)
-        frame.set(["shown": .bool(true)])
+        frame.set("shown", .bool(true))
         let replacement = try XCTUnwrap(container())
         XCTAssertTrue(host.element === original)
 
         frame.isMorphing = false
-        frame.set(["boxWidth": .int(120)])
+        frame.set("boxWidth", .int(120))
         XCTAssertTrue(host.element === replacement)
         XCTAssertEqual(host.frame.width, 120)
 
-        frame.set(["shown": .bool(false)])
+        frame.set("shown", .bool(false))
         XCTAssertNil(host.superview)
         XCTAssertFalse(page.hasPresentedHost)
-        frame.set(["shown": .bool(true)])
+        frame.set("shown", .bool(true))
         let restored = try XCTUnwrap(container())
         XCTAssertTrue(host.superview === page)
         XCTAssertTrue(host.element === restored)

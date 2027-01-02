@@ -771,6 +771,44 @@ fn hosted_page(source: &str) -> u64 {
 }
 
 #[test]
+fn a_sliced_mask_uses_the_live_bounds_through_a_resize_and_its_reversal() {
+    let document = motion_tests::test_document(r#"state wide = false
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Image("bubble.fill").contentMode("stretch").frame(width: wide ? 203 : 143, height: 57)
+            }.frame(width: wide ? 203 : 143, height: 57)
+                .mask(image: "bubble", slice: "slice 16 21 15 16", assetScale: 2, flipOwner: true)
+                .animation(duration: 1, curve: "linear").id("bubble")
+        }.fillWidth().fillHeight()"#);
+    let page = crate::page::host::tests::hosted_document(&document, 1);
+    let display = open().id;
+    let state = crate::find::<Mutex<Presenter>>(display).unwrap();
+    let width = || {
+        present(display, page, 2., 0, accept).unwrap();
+        let state = state.lock().unwrap();
+        let nodes = &state.previous.nodes;
+        let (_, mask) = nodes.iter().find(|(_, n)| n.style.kind == 18).unwrap();
+        assert_eq!(mask.name, "bubble");
+        assert_eq!(mask.style.flags & 1, 1);
+        assert_eq!(mask.style.args[1], 2.);
+        assert_eq!(mask.style.frame[3], 57.);
+        mask.style.frame[2]
+    };
+    assert_eq!(width(), 143.);
+    motion_tests::change(page, 10., true);
+    assert_eq!(width(), 143.);
+    later(page, 10.5);
+    let mid = width();
+    assert!((mid - 173.).abs() < 0.01, "{mid}");
+    motion_tests::change(page, 10.5, false);
+    assert_eq!(width(), mid);
+    later(page, 12.);
+    assert_eq!(width(), 143.);
+    drop(state);
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
 fn entering_then_leaving_retargets_a_single_retained_subtree() {
     let page = hosted_page(r##"
         state shown = false

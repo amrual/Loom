@@ -18,10 +18,10 @@ final class NativeControlFactoryTests: XCTestCase {
         var themes: [Bool] = []
         var shakes: [Bool] = []
 
-        init(_ element: Element, _ field: LoomHostView, _ changed: @escaping (Value) -> Void) { (self.element, self.field, self.changed) = (element.style.id, field, changed) }
+        init(_ element: LoomMediaSlot, _ field: LoomHostView, _ changed: @escaping (Value) -> Void) { (self.element, self.field, self.changed) = (element.id, field, changed) }
 
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-            texts.append(element.style.text)
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
+            texts.append(element.text)
             themes.append(theme.isDark)
         }
 

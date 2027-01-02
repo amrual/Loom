@@ -6,12 +6,6 @@ public enum LoomVariableBlurMask {
         case top
     }
 
-    public static let captureDensity: CGFloat = 1.5
-
-    public static func maskHeight(for height: CGFloat) -> CGFloat {
-        max(1, min(2048, height))
-    }
-
     public struct GradientStop: Equatable {
         public let location: CGFloat
         public let alpha: CGFloat

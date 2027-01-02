@@ -1,7 +1,5 @@
 import LoomCore
 
-final class LoomMaterialLayer: LoomActionlessCALayer {}
-
 extension LoomGlassTemplates {
     static var available: Bool = {
         #if arch(x86_64)
@@ -34,34 +32,50 @@ extension LoomGlassTemplates {
     }
 }
 
-final class LoomHostedGlassSlot: GlassHostMount<LoomNativeView> {
+final class LoomHostedGlassSlot {
+    private var wrapper: LoomGlassHostView?
+    private(set) weak var layer: CALayer?
     let glass: LoomHostedGlass
-    let poolKey: String
-    var spec: LoomGlassSpec?
-    var backdrop = Value.null
-    var cornerRadius: CGFloat = 0
-    var size: CGSize = .zero
-    var generation = -1
     weak var group: LoomGlassTier?
-    weak var owner: CALayer?
     var placed: CGRect = .null
     var placedLayers: [CALayer] = []
     var refreshPlacement = false
     var pressTransform: CATransform3D?
 
-    init(_ glass: LoomHostedGlass, poolKey: String) {
+    init(_ glass: LoomHostedGlass) {
         self.glass = glass
-        self.poolKey = poolKey
     }
 
     func mount(in host: LoomEffectHost, owner: LoomLayer) -> CALayer? {
         guard let view = host.hostView?.appKitView, let root = view.layer as? LoomRootLayer else { return nil }
-        return mount(surface: glass.view, providesHost: glass.providesHost, wrapper: { LoomGlassHostView(frame: .zero) },
-                     in: view, owner: owner) { root.pinned.insert(ObjectIdentifier($0)) }
+        if layer == nil {
+            if wrapper == nil && !glass.providesHost { wrapper = LoomGlassHostView(frame: .zero) }
+            layer = (wrapper ?? glass.view).prepareGlassLayer()
+        }
+        guard let layer else { return nil }
+        if let wrapper, glass.view.superview !== wrapper { wrapper.addSubview(glass.view) }
+        let host = wrapper ?? glass.view
+        root.pinned.insert(ObjectIdentifier(layer))
+        if host.superview !== view { view.addSubview(host) }
+        if owner.sublayers?.first !== layer { owner.insertSublayer(layer, at: 0) }
+        return layer
+    }
+
+    func resizeWrapper(_ size: CGSize) {
+        wrapper?.frame = CGRect(origin: .zero, size: size)
     }
 
     func unmount(from root: LoomRootLayer?) {
-        unmount { root?.pinned.remove(ObjectIdentifier($0)) }
+        guard let layer else { return }
+        root?.pinned.remove(ObjectIdentifier(layer))
+        (wrapper ?? glass.view).removeFromSuperview()
+        layer.removeFromSuperlayer()
+        if wrapper == nil {
+            layer.mask = nil
+            layer.cornerRadius = 0
+            layer.masksToBounds = false
+        }
+        self.layer = nil
     }
 }
 
@@ -166,7 +180,7 @@ extension LoomMaterialTemplates {
     private static func cloneExact(_ key: LoomMaterialKey) -> CALayer? {
         if key.reduced {
             guard let color = fill(key) else { return nil }
-            let layer = LoomMaterialLayer()
+            let layer = LoomActionlessCALayer()
             layer.backgroundColor = color
             layer.isOpaque = true
             return layer
@@ -186,17 +200,14 @@ public enum LoomMaterialWarmup {
 }
 
 final class LoomMaterial {
-    let root = LoomMaterialLayer()
-    let tint = LoomMaterialLayer()
+    let root = LoomActionlessCALayer()
+    let tint = LoomActionlessCALayer()
     private(set) var key: LoomMaterialKey?
     private(set) var backdrop: CALayer?
     var followsWindow = false
     var activeTint: CGColor?
     var inactiveTint: CGColor?
-    private var size: CGSize = .zero
-    private var radius: CGFloat = -1
-    private var masks: (tint: LoomMaterialLayer, backdrop: LoomMaterialLayer)?
-    private var host: LoomMaterialLayer?
+    private var host: CALayer?
 
     init() {
         root.anchorPoint = .zero
@@ -220,7 +231,7 @@ final class LoomMaterial {
             b.delegate = LoomActionlessDelegate.shared
             b.autoresizingMask = []
             b.anchorPoint = .zero
-            b.frame = CGRect(origin: .zero, size: size)
+            b.frame = root.bounds
             for s in full ? b.sublayers ?? [] : [] {
                 s.delegate = LoomActionlessDelegate.shared
                 s.anchorPoint = .zero
@@ -236,57 +247,50 @@ final class LoomMaterial {
         configure(key: key.with(inactive: inactive), tint: base, inactiveTint: inactiveTint)
     }
 
-    func layout(size: CGSize, radius: CGFloat) {
-        let r = max(0, min(radius, min(size.width, size.height) / 2))
-        guard size != self.size || r != self.radius else { return }
-        self.size = size
-        self.radius = r
-        let rect = CGRect(origin: .zero, size: size)
-        for l in [root, tint, backdrop, host, masks?.tint, masks?.backdrop].compactMap({ $0 }) + (full ? backdrop?.sublayers ?? [] : []) {
-            l.frame = rect
+    func layout(bounds: CGRect, radius: CGFloat, corners: CACornerMask, image: CGImage?) {
+        root.cornerRadius = radius
+        root.maskedCorners = corners
+        if root.bounds != bounds {
+            root.frame = bounds
+            tint.frame = bounds
+            backdrop?.frame = bounds
+            if full { backdrop?.sublayers?.forEach { $0.frame = bounds } }
+            host?.frame = bounds
+            tint.mask?.frame = bounds
+            host?.mask?.frame = bounds
         }
-        root.cornerRadius = r
-    }
-
-    func mask(_ image: CGImage?) {
-        guard let image else {
-            if masks != nil {
-                tint.mask = nil
-                host?.mask = nil
-                masks = nil
-            }
-            if let h = host {
-                if let b = backdrop { root.insertSublayer(b, at: 0) }
-                h.removeFromSuperlayer()
-                host = nil
-            }
+        guard let image else { return clearMask() }
+        if let host {
+            tint.mask?.contents = image
+            host.mask?.contents = image
             return
         }
-        let pair = masks ?? (LoomMaterialLayer(), LoomMaterialLayer())
-        masks = pair
-        let h: LoomMaterialLayer
-        if let existing = host {
-            h = existing
-        } else {
-            h = LoomMaterialLayer()
-            h.anchorPoint = .zero
-            h.frame = CGRect(origin: .zero, size: size)
-            root.insertSublayer(h, below: tint)
-            if let b = backdrop { h.addSublayer(b) }
-            host = h
+        let wrapper = LoomActionlessCALayer()
+        wrapper.anchorPoint = .zero
+        wrapper.frame = bounds
+        root.insertSublayer(wrapper, below: tint)
+        if let backdrop { wrapper.addSublayer(backdrop) }
+        host = wrapper
+        for layer in [tint, wrapper] {
+            let mask = LoomActionlessCALayer()
+            mask.anchorPoint = .zero
+            mask.frame = bounds
+            mask.contentsGravity = .resizeAspect
+            mask.contents = image
+            layer.mask = mask
         }
-        for m in [pair.tint, pair.backdrop] {
-            if m.anchorPoint != .zero { m.anchorPoint = .zero }
-            if m.bounds.size != size { m.frame = CGRect(origin: .zero, size: size) }
-            if m.contentsGravity != .resizeAspect { m.contentsGravity = .resizeAspect }
-            if (m.contents as AnyObject?) !== image { m.contents = image }
-        }
-        if tint.mask !== pair.tint { tint.mask = pair.tint }
-        if h.mask !== pair.backdrop { h.mask = pair.backdrop }
+    }
+
+    private func clearMask() {
+        guard let host else { return }
+        tint.mask = nil
+        if let backdrop { root.insertSublayer(backdrop, at: 0) }
+        host.removeFromSuperlayer()
+        self.host = nil
     }
 
     func reset() {
-        mask(nil)
+        clearMask()
         followsWindow = false
         activeTint = nil
         inactiveTint = nil
@@ -299,19 +303,14 @@ final class LoomMaterial {
 }
 
 extension LoomPageLayers {
-    func applyMaterial(_ l: LoomLayer, _ s: LoomBackdropStyle) {
-        let v = s.backdrop
-        guard let name = LoomSurfaceValues.field(v, "material")?.text, let material = LoomMaterialTemplates.material(name) else {
-            if let m = l.surface?.material {
-                recycleMaterial(m)
-                l.surface?.material = nil
-            }
+    func applyMaterial(_ l: LoomLayer, _ name: String, flags: UInt32, tint: CGColor?, radius: CGFloat, corners: CACornerMask, image: String) {
+        guard let material = LoomMaterialTemplates.material(name) else {
+            if let m = l.surface?.material { recycleMaterial(m) }
+            l.surface?.material = nil
             return
         }
-        let dark = LoomMaterialTemplates.isDark(LoomSurfaceValues.field(v, "appearance")?.text, themeDark: theme.isDark)
-        let follows = LoomSurfaceValues.field(v, "followsWindow")?.isTruthy == true
-        let behind = LoomSurfaceValues.field(v, "blending")?.text == "behindWindow"
-        let key = LoomMaterialKey(material: material, dark: dark, inactive: follows && windowInactive, behindWindow: behind)
+        let follows = flags & 2 != 0
+        let key = LoomMaterialKey(material: material, dark: flags & 1 != 0, inactive: follows && windowInactive, behindWindow: flags & 4 != 0)
         let surface = l.surfaceIfNeeded()
         let m = surface.material ?? materialPool[key]?.popLast() ?? LoomMaterial()
         if surface.material == nil {
@@ -323,26 +322,12 @@ extension LoomPageLayers {
             m.followsWindow = follows
             if follows { followingMaterials.add(m) } else { followingMaterials.remove(m) }
         }
-        let tintValue = LoomSurfaceValues.field(v, "tint") ?? .null
-        let kind = LoomMaterialTint(hasValue: tintValue != .null, behindWindow: behind, material: material)
-        let tint: CGColor
-        if kind == .clear {
-            tint = LoomTheme.rgb(0, 0)
-        } else if let c = materialTint, c.value == tintValue, c.generation == themeGeneration {
-            tint = c.color
-        } else {
-            tint = kind == .standard ? LoomTheme.rgb(0, LoomMaterialRule.standardTintAlpha) : theme.color(ColorRef(tintValue), default: "clear")
-            materialTint = (tintValue, themeGeneration, tint)
-        }
+        let tint = tint ?? LoomTheme.rgb(0, 0)
         m.activeTint = tint
-        m.inactiveTint = follows && kind == .standard ? LoomTheme.rgb(0, 0) : nil
+        m.inactiveTint = follows && flags & 32 != 0 ? LoomTheme.rgb(0, 0) : nil
         m.configure(key: key, tint: tint, inactiveTint: m.inactiveTint)
         m.root.loomCopyCornerCurve(from: l)
-        let edge = LoomMaterialEdge(v)
-        let corners = edge == .template ? LoomCornerRadii.all : l.modelMaskedCorners
-        if m.root.maskedCorners != corners { m.root.maskedCorners = corners }
-        m.layout(size: l.bounds.size, radius: edge == .template ? s.cornerRadius : l.modelCornerRadius)
-        m.mask(edge == .layer ? nil : LoomSurfaceValues.field(s.mask, "image").flatMap { theme.images?($0.text) })
+        m.layout(bounds: CGRect(origin: .zero, size: l.bounds.size), radius: radius, corners: corners, image: image.isEmpty ? nil : theme.images?(image))
     }
 
     func setWindowInactive(_ inactive: Bool) {

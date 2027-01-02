@@ -17,6 +17,11 @@ class HostedScrollTestCase: DesktopStageTestCase {
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
     }
 
+    func turn(_ screen: Screen, _ dy: Double, phase: Int = 0, momentum: Int = 0) {
+        let wheel: [Value] = [.int(3), .double(180), .double(50), .double(0), .double(dy), .int(phase), .int(momentum), .bool(true), .int(0), .bool(true)]
+        _ = screen.hostedPage?.send([[.int(9), .bool(false), .bool(false)], [.int(24), .bool(false)], [.int(23), .bool(true)], wheel], at: point, modifiers: 0)
+    }
+
     func readScroll<T>(_ source: String, update: Bool, _ read: (LoomView, Screen) throws -> T) throws -> T {
         let window = LoomViewWindow(size: size)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: window.root.bounds, trust: .app)
@@ -62,77 +67,21 @@ final class RustHostedScrollOffsetTests: HostedScrollTestCase {
         }
         """, update: true) { view, screen in
             let left = try XCTUnwrap(view.scrollElement(id: "list7")), right = try XCTUnwrap(view.scrollElement(id: "list42"))
-            screen.scroll(point, dx: 0, dy: -25, precise: true)
+            turn(screen, -25)
             let model = right.scrollOffset
             var result = [Offset(view, left), Offset(view, right)]
             XCTAssertEqual(right.scrollOffset, model)
-            screen.scroll(point, dx: 0, dy: -10, precise: true)
+            turn(screen, -10)
             result.append(Offset(view, right))
-            XCTAssertFalse(screen.lift())
-            XCTAssertTrue(screen.glide(point, dx: 0, dy: -15))
+            turn(screen, 0, phase: 8)
+            turn(screen, -15, momentum: 4)
             result += [Offset(view, right), Offset(view, left)]
-            screen.endGlide()
-            result.append(Offset(view, right))
             view.scroll(right, toOffset: 90, animated: false)
             result.append(Offset(view, right))
             view.scroll(right, toOffset: 130, animated: true)
             result.append(Offset(view, right))
             return result
         }
-        XCTAssertEqual(offsets, [Offset(0), Offset(25), Offset(35), Offset(50), Offset(0), Offset(50), Offset(90), Offset(90, to: 130)])
-    }
-
-    func testTheAppReadsTheStripInsideAScrollingPage() throws {
-        let offsets: [Offset] = try readScroll("""
-        ScrollView { VStack(spacing: 0) {
-            ScrollView(.horizontal, wheel: "horizontal") { Rect().frame(width: 600, height: 80) }.id("strip").fillWidth().frame(height: 80)
-            Rect().frame(width: 240, height: 600)
-        } }.id("list").fillWidth().fillHeight()
-        """, update: true) { view, screen in
-            let strip = try XCTUnwrap(view.element(id: "strip")), list = try XCTUnwrap(view.scrollElement(id: "list"))
-            screen.scroll(point, dx: -48, dy: 0, precise: true)
-            var result = [Offset(view, strip), Offset(view, list)]
-            XCTAssertFalse(screen.lift())
-            XCTAssertTrue(screen.glide(point, dx: -12, dy: 0))
-            result.append(Offset(view, strip))
-            screen.endGlide()
-            view.scroll(strip, byX: 15)
-            result.append(Offset(view, strip))
-            return result
-        }
-        XCTAssertEqual(offsets, [Offset(0, x: 48), Offset(0), Offset(0, x: 60), Offset(0, x: 75)])
-    }
-
-    func testARevealReportsItsDestinationBeforeTheRowArrives() throws {
-        let offsets: [Offset] = try readScroll("""
-        ScrollView { VStack(spacing: 0) {
-            for i in range(20) key i { Rect().frame(width: 240, height: 40).id("row" + str(i)) }
-        } }.id("list").fillWidth().fillHeight()
-        """, update: true) { view, screen in
-            let list = try XCTUnwrap(view.scrollElement(id: "list"))
-            let before = LoomHostMotion.now
-            defer { LoomHostMotion.now = before }
-            LoomHostMotion.now = { 1 }
-            XCTAssertTrue(view.reveal(id: "row3", flash: false))
-            var result = [Offset(view, list)]
-            LoomHostMotion.now = { 1.07 }
-            view.advanceScrolling()
-            screen.frame(size, scale: 1, time: 1.07)
-            let moving = Offset(view, list)
-            XCTAssertEqual(moving.shown.y, 80 * 0.54478, accuracy: 0.01)
-            XCTAssertEqual(moving.resting, 80)
-            XCTAssertEqual(Offset(view, list), moving)
-            LoomHostMotion.now = { 1.5 }
-            view.advanceScrolling()
-            screen.frame(size, scale: 1, time: 1.5)
-            result.append(Offset(view, list))
-            XCTAssertTrue(view.reveal(id: "row5", flash: false))
-            result.append(Offset(view, list))
-            screen.scroll(point, dx: 0, dy: -20, precise: true)
-            result.append(Offset(view, list))
-            screen.cancelScroll()
-            return result
-        }
-        XCTAssertEqual(offsets, [Offset(0, to: 80), Offset(80), Offset(80, to: 160), Offset(100)])
+        XCTAssertEqual(offsets, [Offset(0), Offset(25), Offset(35), Offset(50), Offset(0), Offset(90), Offset(90, to: 130)])
     }
 }

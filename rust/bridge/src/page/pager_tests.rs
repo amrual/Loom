@@ -1,13 +1,18 @@
-use super::{queries::query, stage::{Stage, near, within}};
+use super::{queries::query, stage::{Reply, Stage, near, within}};
 use loom_runtime::{layout::tree::Kind, session::Input};
 
 /// The pages one wheel packet turns: the pager that owns the swipe and each pager's new offset.
 type Turn = Option<(u64, Vec<(u64, f64)>)>;
 
 /// Asks what `Screen.scroll` asks for a precise sideways packet.
-fn turn(stage: &Stage, [x, y]: [f64; 2], dx: f64) -> Turn {
+fn turn(stage: &Stage, at: [f64; 2], dx: f64) -> Turn {
+    owned_turn(stage, at, dx, None)
+}
+
+fn owned_turn(stage: &Stage, [x, y]: [f64; 2], dx: f64, owner: Option<u64>) -> Turn {
     let [x, y, dx, dy] = [x, y, dx, 0.].map(Input::Double);
-    let reply = query(stage.id, &[Input::Text("wheelTargets"), x, y, dx, dy, Input::Null, Input::Bool(false), Input::Bool(true)]).unwrap();
+    let (owner, locked) = (owner.map_or(Input::Null, |id| Input::Int(id as i64)), Input::Bool(owner.is_some()));
+    let reply = query(stage.id, &[Input::Text("wheelTargets"), x, y, dx, dy, owner, locked, Input::Bool(true)]).unwrap();
     let word = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().unwrap());
     // Three targets and the tokens byte stand before the pager's part.
     let pager = &reply[25..];
@@ -307,4 +312,173 @@ fn lifting_short_of_a_second_turn_slides_back_from_the_current_offset() {
     near(stage.pictures()["1"].x, -40.);
     stage.draw(2.3, &[]);
     near(stage.pictures()["1"].x, 0.);
+}
+
+fn lift(stage: &Stage) -> Vec<String> {
+    stage.events([0.; 2], &[&[Input::Int(22), Input::Double(0.), Input::Double(0.)]]).1
+}
+
+fn swipe(stage: &Stage, at: [f64; 2], dx: f64, owner: &mut Option<u64>) {
+    match owned_turn(stage, at, dx, *owner) {
+        Some((found, steps)) => {
+            accept_turn(stage, &steps);
+            *owner = Some(found);
+        }
+        None => {
+            stage.wheel(at, dx, 0.);
+        }
+    }
+}
+
+#[test]
+fn a_swipe_that_turns_the_page_goes_on_over_a_view_that_blocks_paging() {
+    let mut stage = Stage::ready(r#"
+        state page = 0
+        ZStack {
+            Pager(selection: $page) { Rect(); Rect().frame(width: 200, height: 200).blocksPaging() }.frame(width: 200, height: 200).id("pager")
+        }
+    "#);
+    let mut owner = None;
+    for step in 1..=6 {
+        swipe(&stage, [180., 100.], -20., &mut owner);
+        stage.draw(f64::from(step) / 60., &[]);
+    }
+    stage.draw(5., &[]);
+    assert_eq!(stage.value("page"), "1");
+    assert_eq!(turn(&stage, [100., 100.], 120.), None);
+    swipe(&stage, [100., 100.], 120., &mut None);
+    stage.draw(10., &[]);
+    assert_eq!(stage.value("page"), "1");
+}
+
+#[test]
+fn a_tap_during_a_turn_lands_on_the_page_under_it() {
+    let mut stage = Stage::ready(r#"
+        state page = 0
+        Pager(selection: $page) {
+            Rect().onTap { emit("tap", 0) }
+            Rect().onTap { emit("tap", 1) }
+            Rect().onTap { emit("tap", 2) }
+        }.frame(width: 200, height: 200).onChange { emit("page", newValue) }
+    "#);
+    swipe(&stage, [100., 100.], -120., &mut None);
+    assert_eq!(stage.click([150., 100.]), ["tap 1"]);
+    stage.time = 5.;
+    let reply = stage.ask(&[Input::Text("render"), Input::List(&stage.surface()), Input::List(&[])]);
+    assert_eq!(Reply(&reply).emitted(), ["page 1"]);
+    assert_eq!(stage.value("page"), "1");
+}
+
+#[test]
+fn a_released_page_slides_to_its_place() {
+    let mut stage = Stage::ready(PAGES);
+    let shown = |stage: &Stage| {
+        let mut shown: Vec<_> = stage.pictures().into_iter().map(|(name, picture)| (name, picture.x)).collect();
+        shown.sort_by(|a, b| a.0.cmp(&b.0));
+        shown
+    };
+    swipe(&stage, [100., 100.], -120., &mut None);
+    stage.draw(0., &[]);
+    assert_eq!(shown(&stage), [("0".to_owned(), -120.), ("1".to_owned(), 80.)]);
+    lift(&stage);
+    stage.draw(0., &[]);
+    near(stage.pictures()["1"].x, 80.);
+    stage.draw(0.1, &[]);
+    let moving = stage.pictures()["1"].x;
+    assert!((1. ..=79.).contains(&moving), "{moving}");
+    stage.draw(1.1, &[]);
+    assert_eq!(shown(&stage), [("1".to_owned(), 0.)]);
+    swipe(&stage, [100., 100.], -40., &mut None);
+    stage.time += 0.2;
+    lift(&stage);
+    stage.draw(stage.time, &[]);
+    near(stage.pictures()["1"].x, -40.);
+    stage.draw(stage.time + 1., &[]);
+    assert_eq!(shown(&stage), [("1".to_owned(), 0.)]);
+}
+
+#[test]
+fn disabling_a_pager_in_a_swipe_cancels_the_page_change() {
+    let mut stage = Stage::ready(r#"
+        state page = 0
+        state locked = false
+        Pager(selection: $page) {
+            Rect().fillWidth().fillHeight()
+            Rect().fillWidth().fillHeight()
+        }.fillWidth().fillHeight().disabled(locked)
+    "#);
+    swipe(&stage, [100., 100.], -120., &mut None);
+    assert_eq!(stage.due(), Some(0.25));
+    stage.set("locked", Input::Bool(true));
+    stage.draw(0., &[]);
+    lift(&stage);
+    assert_eq!(stage.value("page"), "0");
+}
+
+#[test]
+fn a_page_selected_during_a_swipe_stays() {
+    let mut stage = Stage::ready(PAGES);
+    let mut owner = None;
+    swipe(&stage, [100., 100.], -120., &mut owner);
+    assert_eq!(stage.due(), Some(0.25));
+    stage.set("page", Input::Int(1));
+    stage.draw(0., &[]);
+    swipe(&stage, [100., 100.], -120., &mut owner);
+    lift(&stage);
+    assert_eq!(stage.value("page"), "1");
+}
+
+#[test]
+fn a_strip_over_the_pages_keeps_their_swipes() {
+    let (strip, page) = ([100., 15.], [100., 120.]);
+    for (blocks, points, wanted) in
+        [(true, &[strip][..], 0.), (false, &[strip], 30.), (true, &[page], 30.), (true, &[page, strip], 60.)]
+    {
+        let mut stage = Stage::ready(&format!(r#"
+            state blocks = {blocks}
+            ZStack(alignment: .top) {{
+                Pager {{
+                    Rect()
+                    Rect()
+                }}.frame(width: 200, height: 200).id("pager")
+                HStack {{ Rect().frame(width: 40, height: 30) }}.frame(width: 200, height: 40).background(.white).blocksPaging(blocks)
+            }}
+        "#));
+        let mut owner = None;
+        for (step, &point) in points.iter().enumerate() {
+            stage.draw(step as f64 * 0.01, &[]);
+            swipe(&stage, point, -30., &mut owner);
+        }
+        assert_eq!(stage.offset("pager"), wanted, "{blocks} {points:?}");
+    }
+}
+
+#[test]
+fn a_strip_at_its_end_keeps_the_page() {
+    let strip = |width: u32| format!(r#"
+        VStack(spacing: 0) {{
+            ScrollView(.horizontal, wheel: "horizontal") {{ Rect().frame(width: {width}, height: 40) }}.frame(width: 200, height: 40).id("strip")
+            Spacer()
+        }}.fillWidth().fillHeight()
+    "#);
+    let pager = r#"Pager(selection: $inner) { Rect(); Rect() }.fillWidth().fillHeight().id("strip")"#.to_owned();
+    for (index, (first, start, end, page, offset)) in
+        [(strip(260), 20., 20., "0", 60.), (strip(260), 120., 120., "1", 0.), (strip(260), 120., 20., "1", 0.), (strip(200), 20., 20., "1", 0.), (pager, 20., 20., "1", 200.)]
+            .into_iter()
+            .enumerate()
+    {
+        let mut stage = Stage::ready(&format!(r#"
+            state page = 0
+            state inner = 1
+            Pager(selection: $page) {{ {first}; Rect() }}.fillWidth().fillHeight()
+        "#));
+        let mut owner = None;
+        for step in 0..10 {
+            swipe(&stage, [100., if step == 0 { start } else { end }], -20., &mut owner);
+            stage.draw(f64::from(step + 1) / 60., &[]);
+        }
+        stage.draw(stage.time + 5., &[]);
+        assert_eq!(stage.value("page"), page, "swipe {index}");
+        assert_eq!(stage.offset("strip"), offset, "swipe {index}");
+    }
 }

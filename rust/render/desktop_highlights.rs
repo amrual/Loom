@@ -119,7 +119,7 @@ fn block_corners(rects: &[Frame], outer: f64, inner: f64) -> Vec<BlockCorner> {
             if let Some(n) = adjacent
                 .filter(|n| probe >= n.x && probe < n.x + n.width && y >= n.y && y < n.y + n.height)
             {
-                let difference = if left && top {
+                let difference = if left {
                     rect.x - n.x
                 } else {
                     rect.x + rect.width - (n.x + n.width)

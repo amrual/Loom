@@ -6,25 +6,12 @@ import LoomCore
 import XCTest
 
 final class HostTextRegistryTests: XCTestCase {
-    private final class Shaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            text.indices.map { LoomGlyphCluster(range: NSRange($0..<text.index(after: $0), in: text), advance: 10) }
-        }
-
-        func readingParts(of text: String) -> [LoomReadingPart] {
-            text == "אב cd 12 הו" ? [(3, 1), (8, 2), (11, 1)].map { LoomReadingPart(end: $0.0, level: $0.1, paragraph: 1) } : LoomEstimatedTextShaper().readingParts(of: text)
-        }
-    }
-
     private final class Cache: HostTextCache {
         var removed: [String] = []
         func remove(_ id: String, through generation: UInt64) { removed.append(id) }
     }
 
-    private let font = LoomFont.systemFont(ofSize: 10), bold = LoomFont.systemFont(ofSize: 10, weight: .bold)
-
-    override func setUp() { LoomTextShapers.current = Shaper() }
-    override func tearDown() { LoomTextShapers.reset() }
+    private let font = LoomFont.tenPointLetters, bold = LoomFont.monospacedSystemFont(ofSize: 10 / 0.62, weight: .bold)
 
     private func layout(_ text: String = "one two three", width: CGFloat = 80, lineLimit: Int? = nil, truncation: LoomTextTruncation = .end) throws -> LoomHostTextLayout {
         try XCTUnwrap(LoomCoreTextBackend.Label(text, font: font, color: .black).layout(width: width, lineLimit: lineLimit, truncation: truncation))
@@ -57,7 +44,7 @@ final class HostTextRegistryTests: XCTestCase {
     }
 
     func testARightToLeftPieceBeginsAtItsLastLetterAndNotAtTheSpaceAfterIt() throws {
-        XCTAssertEqual(try places("אב cd 12 הו"), ["[ הו] 0..30", "[cd 12] 30..80", "[אב] 90..110"])
+        XCTAssertEqual(try places("אב cd-12 הו"), ["[ הו] 0..30", "[cd-12] 30..80", "[אב] 90..110"])
         XCTAssertEqual(try places("אב  cd"), ["[cd] 0..20", "[אב] 40..60"])
         XCTAssertEqual(try places("ab אב cd"), ["[ab ] 0..30", "[אב] 30..50", "[ cd] 50..80"])
         XCTAssertEqual(try places("ab cd "), ["[ab cd ] 0..60"])
@@ -96,7 +83,7 @@ final class HostTextRegistryTests: XCTestCase {
     }
 
     func testARangeHasAFrameForEachPartOfALineThatMixesDirections() throws {
-        let mixed = try layout("אב cd 12 הו", width: 1000), cut = try layout(width: 70, lineLimit: 1, truncation: .middle)
+        let mixed = try layout("אב cd-12 הו", width: 1000), cut = try layout(width: 70, lineLimit: 1, truncation: .middle)
         let rightToLeft = try layout("אבגדהוזחט", width: 70, lineLimit: 1, truncation: .middle)
         let shortened = try layout("e\u{301}bcאבגד", width: 60, lineLimit: 1)
         let ranges = [(mixed, 0..<5), (mixed, 0..<11), (cut, 0..<13), (rightToLeft, 0..<9), (shortened, 0..<8), (shortened, 0..<1), (shortened, 1..<2)]
@@ -123,7 +110,7 @@ final class HostTextRegistryTests: XCTestCase {
     }
 
     func testAFontKeepsItsLookAsASpec() {
-        XCTAssertEqual(FontSpec(bold), FontSpec(size: 10, weight: "bold"))
+        XCTAssertEqual(FontSpec(.systemFont(ofSize: 10, weight: .bold)), FontSpec(size: 10, weight: "bold"))
         XCTAssertEqual(FontSpec(.systemFont(ofSize: 9, weight: .ultraLight)).weight, "ultraLight")
         XCTAssertEqual(FontSpec(.monospacedDigitSystemFont(ofSize: 9, weight: .regular)).digits, true)
     }

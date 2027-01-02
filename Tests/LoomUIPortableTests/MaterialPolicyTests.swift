@@ -13,13 +13,6 @@ final class MaterialPolicyTests: XCTestCase {
         XCTAssertNil(LoomMaterialTemplates.material("glass"))
     }
 
-    func testAppearanceFallsBackToTheTheme() {
-        XCTAssertTrue(LoomMaterialTemplates.isDark("dark", themeDark: false))
-        XCTAssertFalse(LoomMaterialTemplates.isDark("light", themeDark: true))
-        XCTAssertTrue(LoomMaterialTemplates.isDark(nil, themeDark: true))
-        XCTAssertFalse(LoomMaterialTemplates.isDark("auto", themeDark: false))
-    }
-
     func testCaptureKeepsTheWholeViewOnlyWhenNeeded() {
         let titlebar = key(LoomMaterialTemplates.titlebarRaw)
         XCTAssertEqual(titlebar.captured(hasBackdrop: true), .filteredBackdrop)
@@ -39,24 +32,11 @@ final class MaterialPolicyTests: XCTestCase {
         XCTAssertEqual(wanted.firstAvailable { $0 == self.key(3, inactive: true) ? 1 : nil }, 1)
     }
 
-    func testTintDependsOnValueBlendingAndMaterial() {
-        XCTAssertEqual(LoomMaterialTint(hasValue: true, behindWindow: true, material: LoomMaterialTemplates.menuRaw), .themed)
-        XCTAssertEqual(LoomMaterialTint(hasValue: false, behindWindow: true, material: LoomMaterialTemplates.titlebarRaw), .clear)
-        XCTAssertEqual(LoomMaterialTint(hasValue: false, behindWindow: false, material: LoomMaterialTemplates.menuRaw), .clear)
-        XCTAssertEqual(LoomMaterialTint(hasValue: false, behindWindow: false, material: LoomMaterialTemplates.titlebarRaw), .standard)
-    }
-
     func testAWindowIsInactiveOnlyWhenItCouldBeKeyAndIsNeitherKeyNorActiveMain() {
         XCTAssertTrue(LoomMaterialTemplates.isInactiveWindow(isKey: false, isMain: true, appActive: false, canBecomeKey: true))
         XCTAssertTrue(LoomMaterialTemplates.isInactiveWindow(isKey: false, isMain: false, appActive: true, canBecomeKey: true))
         XCTAssertFalse(LoomMaterialTemplates.isInactiveWindow(isKey: true, isMain: false, appActive: false, canBecomeKey: true))
         XCTAssertFalse(LoomMaterialTemplates.isInactiveWindow(isKey: false, isMain: true, appActive: true, canBecomeKey: true))
         XCTAssertFalse(LoomMaterialTemplates.isInactiveWindow(isKey: false, isMain: false, appActive: false, canBecomeKey: false))
-    }
-
-    func testTheEdgeFieldSelectsWhatMasksTheLayer() {
-        XCTAssertEqual(LoomMaterialEdge(.null), .template)
-        XCTAssertEqual(LoomMaterialEdge(.record(["edge": .string("material")])), .material)
-        XCTAssertEqual(LoomMaterialEdge(.record(["edge": .string("layer")])), .layer)
     }
 }

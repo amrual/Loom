@@ -133,11 +133,35 @@ pub(crate) fn parse(options: u64, input: &[u8], output: &mut [u8]) -> bool {
     true
 }
 
-pub(crate) fn rich(_: u64, input: &[u8]) -> LoomBridgeAnswer {
+pub(crate) fn run_flags(style: u8) -> u16 {
+    let (bold, italic, strike, spoiler, code) = loom_runtime::span_storage::inline_style(style);
+    u16::from(italic)
+        | u16::from(code) << 1
+        | u16::from(strike) << 5
+        | u16::from(code) << 7
+        | u16::from(spoiler) << 8
+        | u16::from(bold) << 14
+}
+
+pub(crate) fn rich(options: u64, input: &[u8]) -> LoomBridgeAnswer {
+    use loom_runtime::span_storage::inline_marked;
+    let Some(source) = text(input) else { return crate::REFUSED_ANSWER };
+    if options == 1 && !inline_marked(source) {
+        return LoomBridgeAnswer::empty(crate::DONE);
+    }
+    if options >= 2 {
+        let marked = match options {
+            2 => inline_marked(source) || source.contains('\u{1fef}'),
+            3 => source.contains(['[', '*']),
+            4 => source.contains('['),
+            _ => return crate::REFUSED_ANSWER,
+        };
+        return LoomBridgeAnswer { reason: u32::from(marked), ..LoomBridgeAnswer::empty(crate::DONE) };
+    }
     bytes(|| {
-        let parsed = loom_runtime::span_storage::rich_markdown(text(input)?).ok()?;
+        let parsed = loom_runtime::span_storage::rich_markdown(source).ok()?;
         let runs = parsed.runs();
-        let mut data = Vec::with_capacity(12 + parsed.text.len() + 13 * runs.len());
+        let mut data = Vec::with_capacity(12 + parsed.text.len() + 14 * runs.len());
         fn string(data: &mut Vec<u8>, value: &str) {
             data.extend((value.len() as u32).to_le_bytes());
             data.extend_from_slice(value.as_bytes());
@@ -151,7 +175,7 @@ pub(crate) fn rich(_: u64, input: &[u8]) -> LoomBridgeAnswer {
         for (range, flags, link) in runs {
             data.extend(range.start.to_le_bytes());
             data.extend((range.end - range.start).to_le_bytes());
-            data.push(flags);
+            data.extend(run_flags(flags).to_le_bytes());
             data.extend(link.map_or(0, |n| n + 1).to_le_bytes());
         }
         Some(data)

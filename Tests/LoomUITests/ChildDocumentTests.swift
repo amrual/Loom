@@ -290,12 +290,14 @@ final class ChildDocumentTests: LoomUITestCase {
         let layer = try XCTUnwrap(host.layer)
         XCTAssertFalse(CATransform3DIsIdentity(layer.transform))
         let frame = try XCTUnwrap(view.pageRect("card", skipHidden: false, layoutOnly: true))
+        let face = try XCTUnwrap(view.pageRect("face", skipHidden: false, layoutOnly: true))
+        XCTAssertEqual(frame, face)
         let root = try XCTUnwrap(view.layer)
         for corner in [CGPoint(x: 0, y: 0), CGPoint(x: 200, y: 0), CGPoint(x: 0, y: 120), CGPoint(x: 200, y: 120)] {
             let shown = root.convert(host.isFlipped == view.isFlipped ? corner : CGPoint(x: corner.x, y: 120 - corner.y), from: layer)
             let p = CGPoint(x: frame.minX + corner.x, y: frame.minY + corner.y)
-            XCTAssertEqual(shown.x, p.x * 0.75 + 25, accuracy: 1e-6)
-            XCTAssertEqual(shown.y, p.y * 0.75 + 15, accuracy: 1e-6)
+            XCTAssertEqual(shown.x, face.midX + (p.x - face.midX) * 0.75 + 25, accuracy: 1e-6)
+            XCTAssertEqual(shown.y, face.midY + (p.y - face.midY) * 0.75 + 15, accuracy: 1e-6)
         }
         let mask = try XCTUnwrap(layer.mask as? CAShapeLayer)
         XCTAssertEqual(try XCTUnwrap(mask.path).boundingBoxOfPath.width, 200, accuracy: 1e-6)

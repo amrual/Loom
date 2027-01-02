@@ -5,14 +5,7 @@ import LoomApp; @testable import LoomCore
 import XCTest
 
 final class PortableParagraphTests: XCTestCase {
-    private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
-
-    override func setUp() {
-        super.setUp()
-        let previous = LoomTextShapers.current
-        LoomTextShapers.current = FixedShaper()
-        addTeardownBlock { LoomTextShapers.current = previous }
-    }
+    private let font = LoomFont.tenPointLetters
 
     func testAQuoteRequestKeepsItsHeaderAndBox() throws {
         var quote = LoomQuote(id: "q", color: .token("accent"))
@@ -128,7 +121,7 @@ final class PortableParagraphTests: XCTestCase {
     }
 
     func testHostsMeasureTextThroughTheBackend() {
-        LoomTextMetrics.setHostFonts { size, _ in .systemFont(ofSize: size) }
+        LoomTextMetrics.setHostFonts { _, _ in .tenPointLetters }
         defer { LoomTextMetrics.setHostFonts(nil) }
         let spec = FontSpec(size: 13)
         XCTAssertEqual(LoomTextMetrics.width("four ", font: spec), 50)
@@ -153,7 +146,7 @@ final class PortableParagraphTests: XCTestCase {
 
     func testALabelBecomesRichText() {
         let bold = LoomFont.systemFont(ofSize: 15, weight: .semibold)
-        let label = LoomCoreTextBackend.Label(spans: [.init("one ", font: font, color: LoomColor(red: 1, green: 0, blue: 0, alpha: 0.5)), .init("two", font: bold, color: .black)])
+        let label = LoomCoreTextBackend.Label(spans: [.init("one ", font: .systemFont(ofSize: 13), color: LoomColor(red: 1, green: 0, blue: 0, alpha: 0.5)), .init("two", font: bold, color: .black)])
         let text = label.richText
         XCTAssertEqual(text.string, "one two")
         XCTAssertEqual(text.runs.map(\.location), [0, 4])

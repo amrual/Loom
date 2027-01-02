@@ -176,43 +176,36 @@ open class LoomLayerSlot {
     }
 }
 
-private final class LoomSlotMask: CAGradientLayer {}
-
 public enum LoomSlotSurface {
-    public static func apply(_ style: ElementStyle, to view: LoomHost) {
+    public static func apply(_ plan: LoomSlotSurfacePlan, to view: LoomHost) {
         guard let view = view.appKitView, let layer = view.layer else { return }
-        let plan = LoomSlotSurfacePlan(style)
         let selected = plan.corners.map { CACornerMask(rawValue: $0.mask) } ?? LoomCornerRadii.all
         if layer.maskedCorners != selected { layer.maskedCorners = selected }
         if layer.cornerRadius != plan.cornerRadius { layer.cornerRadius = plan.cornerRadius }
         if layer.masksToBounds != plan.masksToBounds { layer.masksToBounds = plan.masksToBounds }
         layer.loomContinuousCorners = plan.continuousCorners
         guard let content = view.subviews.first?.layer else { return }
+        let mask = (content.mask as? CAGradientLayer).flatMap { $0.name == LoomSlotFade.maskName ? $0 : nil }
         guard let fade = plan.fade else {
-            if content.mask is LoomSlotMask { content.mask = nil }
+            if mask != nil { content.mask = nil }
             return
         }
-        LoomLayerTransaction.still { apply(fade, to: content) }
-    }
-
-    private static func apply(_ fade: LoomSlotFade, to content: CALayer) {
-        let gradient: LoomSlotMask
-        if let current = content.mask as? LoomSlotMask {
-            gradient = current
-        } else {
-            gradient = LoomSlotMask()
-            gradient.colors = LoomSlotFade.strengths.map { CGColor(gray: 0, alpha: CGFloat($0)) }
-            content.mask = gradient
+        LoomLayerTransaction.still {
+            let gradient = mask ?? CAGradientLayer()
+            if mask == nil {
+                gradient.name = LoomSlotFade.maskName
+                gradient.colors = LoomSlotFade.strengths.map { CGColor(gray: 0, alpha: CGFloat($0)) }
+                content.mask = gradient
+            }
+            let frame = CGRect(origin: .zero, size: content.bounds.size)
+            if gradient.frame != frame { gradient.frame = frame }
+            guard let track = fade.step(from: gradient.locations?.map(\.doubleValue), shown: gradient.presentation()?.locations?.map(\.doubleValue)) else { return }
+            let locations = track.to.map { NSNumber(value: $0) }
+            if let from = track.from, let curve = fade.curve {
+                gradient.add(curve.animation(keyPath: "locations", from: from.map { NSNumber(value: $0) }, to: locations), forKey: "locations")
+            }
+            gradient.locations = locations
         }
-        let frame = CGRect(origin: .zero, size: content.bounds.size)
-        if gradient.frame != frame { gradient.frame = frame }
-        let locations = fade.locations.map { NSNumber(value: $0) }
-        switch fade.step(from: gradient.locations?.map(\.doubleValue), shown: gradient.presentation()?.locations?.map(\.doubleValue)) {
-        case .stay: return
-        case .place: break
-        case let .move(from, curve): gradient.add(curve.animation(keyPath: "locations", from: from.map { NSNumber(value: $0) }, to: locations), forKey: "locations")
-        }
-        gradient.locations = locations
     }
 }
 
@@ -229,7 +222,7 @@ public enum LoomMotionPreferences {
 public extension LoomHost {
     var appKitView: NSView? { self as? NSView }
 
-    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction, completion: (() -> Void)? = nil) {
+    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction, implicit: Bool = false, completion: (() -> Void)? = nil) {
         guard duration > 0, let view = appKitView else {
             self.frame = frame
             completion?()
@@ -238,6 +231,7 @@ public extension LoomHost {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = timing
+            if implicit { context.allowsImplicitAnimation = true }
             view.animator().frame = frame
         }, completionHandler: completion)
     }
@@ -288,10 +282,6 @@ package extension LoomHost {
 
     func rect(_ rect: CGRect, from host: LoomHost) -> CGRect { appKitView?.convert(rect, from: host.appKitView) ?? rect }
     func point(_ point: CGPoint, from host: LoomHost) -> CGPoint { appKitView?.convert(point, from: host.appKitView) ?? point }
-}
-
-public extension LoomInputEvent {
-    var appKitEvent: NSEvent? { self as? NSEvent }
 }
 
 package extension NSView {

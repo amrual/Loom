@@ -100,18 +100,22 @@ fn every_counted_modifier_has_the_answer_of_a_walk_over_the_nodes() {
         "Rect().pointerTransform() Text(\"c\") Image(\"d\").speed(2) }"
     ))
     .nodes;
-    let facts: [(u32, &[PropKey]); 5] = [
-        (ANIMATES, &[Animation, ColorAnimation, Keyframes, MatchedGeometry]),
-        (MATCHES_GEOMETRY, &[MatchedGeometry]),
-        (TIMED, &[Speed, TimeOffset, BeginTime]),
-        (CUBE, &[Cube]),
-        (TILTS, &[PointerTransform]),
+    let rows = compiled(ROWS);
+    let facts: [(u32, usize, &[PropKey]); 5] = [
+        (ANIMATES, 2, &[Animation, ColorAnimation, Keyframes, MatchedGeometry]),
+        (MATCHES_GEOMETRY, 1, &[MatchedGeometry]),
+        (TIMED, 1, &[Speed, TimeOffset, BeginTime]),
+        (CUBE, 1, &[Cube]),
+        (TILTS, 1, &[PointerTransform]),
     ];
-    for (fact, keys) in facts {
+    for (fact, count, keys) in facts {
         let expected: Vec<i32> = (0..nodes.len() as i32)
             .filter(|&at| keys.iter().any(|&key| nodes[at as usize].prop(key).is_some()))
             .collect();
-        assert_eq!(using(&nodes, fact), expected, "{keys:?}");
+        let actual = using(&nodes, fact);
+        assert_eq!(actual.len(), count, "{keys:?}");
+        assert_eq!(actual, expected, "{keys:?}");
+        assert!(using(&rows.nodes, fact).is_empty(), "{keys:?}");
     }
 }
 
@@ -227,7 +231,18 @@ fn tooltip_answers_match_a_walk() {
         found
     };
     let source = compiled(HANDLED);
-    assert_walked(&source.nodes, source.root);
+    let tooltips = assert_walked(&source.nodes, source.root).tooltips;
+    assert!(tooltips.contains(&(source.root as usize)));
+    assert!(tooltips.len() < source.nodes.len());
+    let bytes = source.encoded().unwrap();
+    let decoded = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let flags = super::node_facts::nodes(&decoded);
+    let restored: BTreeSet<_> = (0..flags.len())
+        .filter(|&at| flags[at] & super::node_facts::HOLDS_TOOLTIP != 0)
+        .collect();
+    assert_eq!(restored, tooltips);
+    let rows = compiled(ROWS);
+    assert!(answers(&rows.nodes, rows.root).tooltips.is_empty());
     let mut edited = source.nodes;
     for node in &mut edited {
         node.props
@@ -294,11 +309,35 @@ fn nodes_tell_what_lists_and_scroll_areas_need_from_a_host() {
 }
 
 #[test]
+fn every_node_above_a_field_says_that_it_holds_one() {
+    use super::node_facts::HOLDS_FIELDS;
+    let holding = |row: &str| {
+        let source = format!("state value = \"\"\nstate day = 0\nVStack {{ Text(\"a\") List {{ for i in range(4) key i {{ if i == 3 {{ {row} }} else {{ Text(\"b\") }} }} }} }}");
+        let document = compiled(&source);
+        let facts = super::node_facts::nodes(&decode(&document.encoded().unwrap(), DecodeProfile::Bundled).unwrap());
+        let kinds = document.nodes.iter().map(|node| node.kind);
+        kinds.zip(facts).filter(|(_, facts)| facts & HOLDS_FIELDS != 0).map(|(kind, _)| kind).collect::<Vec<_>>()
+    };
+    assert_eq!(holding("Slider($day)"), []);
+    for (field, kind) in [
+        ("TextField(text: $value)", NodeKind::TextField),
+        ("SearchField(text: $value)", NodeKind::SearchField),
+        ("TimePicker($day)", NodeKind::TimePicker),
+    ] {
+        let found = holding(field);
+        for above in [NodeKind::Vstack, NodeKind::List, NodeKind::ForEach, NodeKind::Conditional, kind] {
+            assert!(found.contains(&above), "{field}: {above:?} is not in {found:?}");
+        }
+        assert!(!found.contains(&NodeKind::Text), "{field}");
+    }
+}
+
+#[test]
 fn a_node_outside_the_page_takes_no_child_from_it() {
-    use super::node_facts::{HOLDS_SCROLLS, HOLDS_TOOLTIP};
+    use super::node_facts::{HOLDS_FIELDS, HOLDS_SCROLLS, HOLDS_TOOLTIP};
     let tip = Prop { key: PropKey::Tooltip, value: PropValue::Constant(Value::string("tip")) };
     let nodes = [
-        node(NodeKind::Text, vec![tip], &[]),
+        node(NodeKind::TextField, vec![tip], &[]),
         node(NodeKind::Scroll, vec![], &[0]),
         node(NodeKind::List, vec![], &[1]),
         node(NodeKind::Vstack, vec![], &[0, 1]),
@@ -306,6 +345,7 @@ fn a_node_outside_the_page_takes_no_child_from_it() {
     let flags = counted(&nodes, 2);
     let holding = |fact| (0..flags.len()).filter(|&at| flags[at] & fact != 0).collect::<Vec<_>>();
     assert_eq!(holding(HOLDS_TOOLTIP), [0, 1, 2]);
+    assert_eq!(holding(HOLDS_FIELDS), [0, 1, 2]);
     assert_eq!(holding(HOLDS_SCROLLS), [2]);
 }
 
@@ -368,6 +408,22 @@ fn named(source: &str, list: fn(&loom_runtime::document::Document<'_>) -> Vec<u3
 }
 
 #[test]
+fn component_image_names_keep_first_use_order_and_skip_state() {
+    let source = r#"
+        state custom = "icon.dynamic"
+        component Option(icon, title) { HStack { Image(icon) Text(title).fillWidth() } }
+        VStack {
+            Image("icon.logo").frame(width: 40, height: 40)
+            Option(icon: "symbol:a:18:accent", title: "Reads chats")
+            Option(icon: "symbol:b:18:accent", title: "Asks first")
+            Option(icon: "symbol:a:18:accent", title: "Again")
+            Image(custom)
+        }
+    "#;
+    assert_eq!(named(source, super::host_lists::images), ["icon.logo", "symbol:a:18:accent", "symbol:b:18:accent"]);
+}
+
+#[test]
 fn a_document_names_the_pictures_of_every_branch_once() {
     use super::host_lists::images;
     let source = r#"
@@ -405,6 +461,66 @@ Text(routes[next] ?? "").onTap { next = "settings.main" } }
     let many: String = (0..80).map(|i| format!("Text(\"page.n{i}\")\n")).collect();
     assert_eq!(named(&format!("VStack {{\n{many}}}"), screens).len(), 64);
     assert!(named("VStack { Text(\"a..b\") Text(\".a\") Text(\"a b.c\") Text(\"x.default\") }", screens).is_empty());
+}
+
+#[test]
+fn each_use_of_a_hidden_component_keeps_its_ids_in_the_contract() {
+    use loom_runtime::model::{StringId, Value as WireValue};
+    let ids = |body: &str, uses: &str, other: &str| {
+        let source = format!("{other}component Row(name, shown = false) {{ {body} }}\nVStack {{ {uses} }}");
+        let page = compiled(&source);
+        let bytes = page.encoded().unwrap();
+        let decoded = decode(&bytes, DecodeProfile::Standard).unwrap();
+        assert!(page.meta.get("contractVersion").is_none());
+        if let Some(WireValue::Record(meta)) = decoded.meta {
+            let (keys, _) = decoded.constants.record(meta).unwrap();
+            assert!(!keys.iter().any(|&key| decoded.constants.string(key) == Some("contractVersion")));
+        }
+        assert!(page.handlers.is_empty() && decoded.handlers.is_empty());
+        assert!(page.actions.is_empty() && super::host_lists::events(&decoded).is_empty());
+        assert_eq!(page.state.len(), decoded.slots.len());
+        for (slot, read) in page.state.iter().zip(&decoded.slots) {
+            assert_eq!(decoded.constants.string(read.name), Some(slot.name.as_ref()));
+            assert!(slot.initial.as_list().is_some() && matches!(read.initial, WireValue::List(_)));
+        }
+        let mut ids: Vec<_> = super::host_lists::ids(&decoded).into_iter()
+            .map(|id| decoded.constants.string(StringId(id)).unwrap().to_owned())
+            .collect();
+        ids.sort();
+        let original: BTreeSet<_> = page.nodes.iter().filter_map(|node| match node.prop(PropKey::Id) {
+            Some(PropValue::Constant(Value::String(id))) => Some(id.to_string()),
+            _ => None,
+        }).collect();
+        assert_eq!(original.into_iter().collect::<Vec<_>>(), ids);
+        ids
+    };
+    let direct = r#"if shown { Text(name).id(name) } else { Text(name) }"#;
+    let rows = r#"Row("a") Row("b") Row("c")"#;
+    assert_eq!(ids(direct, rows, ""), ["a", "b", "c"]);
+    assert_eq!(ids(direct, r#"Row("a", shown: true) Row("b") Row("c", shown: true)"#, ""), ["a", "b", "c"]);
+    let nested = r#"if shown { VStack { if name == "b" { Text("x") } else { Text(name).id("row-" + name) } } } else { Text(name) }"#;
+    assert_eq!(ids(nested, rows, ""), ["row-a", "row-b", "row-c"]);
+    let fixed = r#"if shown { Text(name).id("title") } else { Text(name) }"#;
+    assert_eq!(ids(fixed, r#"Row("a") Row("b")"#, ""), ["title"]);
+    let inner = r#"if shown { Mark(name) Mark("fixed") } else { Text(name) }"#;
+    let mark = "component Mark(id, visible = false) { if visible { Text(id).id(id) } else { Text(id) } }\n";
+    assert_eq!(ids(inner, r#"Row("a") Mark("b") Row("b") Row("c") Row("c")"#, mark), ["a", "b", "c", "fixed"]);
+    assert_eq!(ids(inner, r#"Mark("a") Row("a") Row("b") Mark("d")"#, mark), ["a", "b", "d", "fixed"]);
+    for body in [
+        r#"let key = name + "!" if shown { Text(key).id(key) }"#,
+        r#"if shown { let key = name + "!" Text(key).id(key) }"#,
+        r#"let row = ["key": name + "!"] if shown { Text(name).id(row.key) }"#,
+    ] {
+        let stack = format!("VStack {{ {body} }}");
+        let repeated = r#"for item in rows { Row(item) } Row("a") Row("b") for item in rows { Row(item) }"#;
+        assert_eq!(ids(&stack, repeated, "state rows = [\"x\"]\n"), ["a!", "b!"]);
+        assert_eq!(ids(&stack, r#"Row("a") Row("b") Row("c", shown: true) Row("b")"#, ""), ["a!", "b!", "c!"]);
+        let outer = "component Outer(title, open = false) { VStack { if open { Row(title) Row(\"in-\" + title) } } }\n";
+        assert_eq!(ids(&stack, r#"Outer("a") Outer("b") Outer("a", open: true)"#, outer), ["a!", "b!", "in-a!", "in-b!"]);
+    }
+    let joined = r#"let key = name + "!" if shown { VStack { slot part(key) } } else { Text(name) }"#;
+    let slots = r#"Row("a") { slot part(key) { Text(key).id("s" + key) } } Row("b") { slot part(key) { Text(key).id("t" + key) } }"#;
+    assert_eq!(ids(joined, slots, ""), ["sa!", "tb!"]);
 }
 
 #[test]
@@ -476,6 +592,8 @@ fn a_plan_is_the_list_of_the_only_binding_of_a_stack() {
         let bytes = compiled(source).encoded().unwrap();
         plan(&decode(&bytes, DecodeProfile::Bundled).unwrap())
     };
+    assert!(found("state row = nil\nVStack { Spacer() }").is_none());
+    assert!(found("state row = nil\nstate h = 5\nVStack { let size = row.h + h; Spacer().frame(height: size) }").is_none());
     let row = "let row = [\"n\": event]\n";
     assert!(found(&format!("state event = nil\nVStack {{\n{row}Text(\"\\(row.n)\") }}")).is_some());
     assert!(found("state event = nil\nVStack { Text(\"\\(event)\") }").is_none());
@@ -611,4 +729,90 @@ VStack(spacing: 0) {
         let props = node.properties.slice(&doc.tree.properties).unwrap();
         [PropKey::Reveal, PropKey::OnReveal].iter().all(|key| props.iter().any(|p| p.key == *key as u16))
     }));
+}
+
+#[test]
+fn a_document_says_whether_an_action_of_it_waits() {
+    use super::host_lists::{WAITS, flags};
+    let site = || loom_compiler::AwaitSite { timeout: -1, waits: false, result_local: -1, resume: -1, catch_local: -1, on_error: -1 };
+    let branch = || loom_compiler::AwaitBranch { function: 0, args: vec![] };
+    let waits = |ops: Vec<ActionOp>, overlap| {
+        let mut source = compiled("state on = false\nText(\"a\").onTap { on = true }");
+        source.functions = vec!["network.get".into()];
+        source.actions[0] = Action { ops, overlap };
+        flags(&decode(&source.encoded().unwrap(), DecodeProfile::Bundled).unwrap()) & WAITS != 0
+    };
+    let together = loom_compiler::Overlap::Together;
+    assert!(!waits(vec![ActionOp::Toggle { slot: 0 }], together));
+    assert!(!waits(vec![], together));
+    assert!(waits(vec![], loom_compiler::Overlap::Exclusive));
+    assert!(waits(vec![ActionOp::AwaitHost { function: 0, args: vec![], site: site() }], together));
+    assert!(waits(vec![ActionOp::IfElse { cond: 0, then: vec![], otherwise: vec![ActionOp::AwaitGroup { race: true, branches: vec![branch(), branch()], site: site() }] }], together));
+}
+
+#[test]
+fn row_plans_read_changing_record_shapes_and_reduce_each_input() {
+    use crate::page::{expression::evaluate, frame::Writer, host::Asker, library};
+    use loom_runtime::session::Input::{self, Int, List, Null, Record, Text};
+    extern "C" fn ask(_: u64, _: u32, _: u64, _: usize) {}
+    let packet = |value: Input<'_>| {
+        let mut writer = Writer(b"LPI1".to_vec());
+        library::input(&mut writer, value).unwrap();
+        writer.0
+    };
+    for (source, shapes) in [
+        ("state row = nil\nVStack { let name = row.name; Text(str(name)) }", true),
+        (r#"
+            state metrics = nil
+            func measure(m) = ["height": reduce(m.lines, m.inset * 2, (total, line) => total + line)]
+            VStack {
+                let result = measure(metrics)
+                Spacer().frame(height: result.height)
+            }
+        "#, false),
+    ] {
+        let bytes = compiled(source).encoded().unwrap();
+        let prefix = loom_runtime::binary::BinaryPrefix::read(&bytes, DecodeProfile::Bundled.into()).unwrap();
+        let (document, places) = loom_runtime::document::decode_body(prefix, loom_runtime::document::VectorLimits::APP, false).unwrap();
+        let expression = super::host_lists::plan(&document).unwrap();
+        let program = [&bytes[..places.tables], &bytes[places.expressions]].concat();
+        let check = |row: Input<'_>, expected: Input<'_>| {
+            let input = packet(List(&[List(&[row]), List(&[])]));
+            let answer = evaluate(Some(&program), expression, false, Some(&input), Asker::new(0, ask));
+            let result = crate::find::<Vec<u8>>(answer.id).unwrap();
+            assert_eq!(result[4..], packet(expected)[4..]);
+            assert!(crate::free(answer.id));
+        };
+        if shapes {
+            let p = Record(&[("name", Text("p")), ("id", Int(1))]);
+            let q = Record(&[("name", Text("q")), ("title", Text("t")), ("id", Int(2))]);
+            for _ in 0..3 {
+                check(p, Text("p"));
+                check(q, Text("q"));
+                check(Record(&[("id", Int(3))]), Null);
+                check(p, Text("p"));
+            }
+        } else {
+            for n in [2, 7, 0, 2] {
+                check(Record(&[("lines", List(&[Int(10), Int(15)])), ("inset", Int(n))]), Record(&[("height", Int(25 + n * 2))]));
+            }
+        }
+    }
+}
+
+#[test]
+fn decoded_documents_report_features_of_models_and_named_handlers() {
+    let features = |source: &str| {
+        let bytes = compiled(source).encoded().unwrap();
+        let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        loom_page_rules::engine_features(&doc).into_iter().map(|f| (f.version, f.name)).collect::<Vec<_>>()
+    };
+    assert!(features(r#"VStack { Text("a") }"#).is_empty());
+    let model = features(r##"Scene3D(background: "#000") { Model("dog.glb").materialColors(["hood": "#111111"]) }.frame(height: 100)"##);
+    assert_eq!(model.last(), Some(&("1.9.0", "Model .materialColors".to_owned())));
+    let composer = ("1.3.0", "on composerInput or on composerCommand".to_owned());
+    for (name, expected) in [("turn", false), ("composerInput", true)] {
+        let page = format!("state count = 0\non {name}() {{ count += 1 }}\nRect()");
+        assert_eq!(features(&page).contains(&composer), expected);
+    }
 }

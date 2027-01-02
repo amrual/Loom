@@ -313,8 +313,8 @@ impl Program for Desktop {
         match (name, args.first().and_then(Value::as_str)) {
             ("ui.focus", Some(id)) => page.focus_field(id, flag),
             ("ui.unfocus", _) => page.end_typing(),
-            ("ui.shake", Some(id)) => page.shake(id, false),
-            ("ui.shakeWhole", Some(id)) => page.shake(id, true),
+            ("ui.shake", Some(id)) => page.shake(id, false, flag),
+            ("ui.shakeWhole", Some(id)) => page.shake(id, true, false),
             ("ui.pass", _) => (),
             ("ui.menuUpdate", _) => self.update_menu(page, &args),
             ("ui.menu", _) => {

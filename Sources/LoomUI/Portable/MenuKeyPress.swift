@@ -6,18 +6,13 @@ extension LoomMenuNavigation {
     public static func returnKeyEquivalent(key: String, modifiers: LoomModifierFlags) -> String? {
         ReturnKey(modifiers).label(for: key)
     }
-
-    public static func keyEquivalent(for event: LoomInputEvent) -> String? {
-        let command = event.eventModifiers.intersection([.command, .shift, .option, .control]) == .command
-        return shortcut((event.characters ?? "").lowercased(), code: event.keyCode, command: command)
-    }
 }
 
 extension LoomMenuStroke {
-    init(_ event: LoomInputEvent, shortcut: Bool = false) {
+    init(_ event: LoomInputEvent, priority: Bool = false) {
         self.init(time: ProcessInfo.processInfo.systemUptime, modifiers: UInt32(truncatingIfNeeded: event.eventModifiers.rawValue),
                   code: event.keyCode, rtl: LoomPlatformView.interfaceRightToLeft, repeated: event.isARepeat,
-                  shortcut: shortcut, down: event.eventKind == .keyDown)
+                  priority: priority, down: event.eventKind == .keyDown)
     }
 }
 

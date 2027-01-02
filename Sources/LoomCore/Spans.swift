@@ -642,36 +642,21 @@ public enum LoomRichMarkdown {
     public static let codeFill = ColorRef.alpha(.token("secondary"), 0.12)
 
     public static func parse(_ text: String) -> LoomRichText {
-        if hasMarker(text), let result = formatted(text) { return result }
+        if let result = formatted(text) { return result }
         let runs = text.isEmpty ? [] : [LoomRun(location: 0, length: text.utf16.count)]
         return LoomRichText(string: text, runs: runs)
     }
 
-    private static let markers = (UInt8.min...UInt8.max).map { "*~[`\\|".utf8.contains($0) }
-
-    static func hasMarker(_ text: String) -> Bool {
-        let table = markers
-        if #available(macOS 26, *) {
-            let bytes = text.utf8.span
-            for i in bytes.indices where table[Int(bytes[i])] { return true }
-            return false
-        }
-        return text.utf8.contains { table[Int($0)] }
-    }
-
     private static func formatted(_ text: String) -> LoomRichText? {
-        if let reply = try? loom_markdown_rich(0, text, text.utf8.count).bytes() {
+        if let reply = try? loom_markdown_rich(1, text, text.utf8.count).bytes() {
             var reader = LoomRustReader(reply)
             if let string = reader.text(), let links = reader.items(minimum: 4, { $0.text() }),
-               let runs = reader.items(minimum: 13, { part -> LoomRun? in
-                   guard let location = part.count(), let length = part.count(), let style = part.byte(),
+               let runs = reader.items(minimum: 14, { part -> LoomRun? in
+                   guard let location = part.count(), let length = part.count(), let flags = part.integer(2),
                          let link = part.count(), link <= links.count else { return nil }
                    var run = LoomRun(location: location, length: length)
-                   if style & 1 != 0 { run.weight = "bold" }
-                   if style & 2 != 0 { run.italic = true }
-                   if style & 4 != 0 { run.strike = true }
-                   if style & 8 != 0 { run.spoiler = true }
-                   if style & 16 != 0 { run.code = true; run.mono = true; run.background = codeFill }
+                   run.flags = UInt32(flags)
+                   if run.code { run.background = codeFill }
                    if link > 0 { run.link = links[link - 1] }
                    return run
                }), reader.isAtEnd { return LoomRichText(string: string, runs: runs) }

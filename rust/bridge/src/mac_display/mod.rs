@@ -1,4 +1,5 @@
 mod counters;
+mod glass;
 pub(crate) mod effects;
 mod steps;
 mod wave;
@@ -45,18 +46,18 @@ use loom_runtime::page::Snapshot;
 use loom_runtime::session::EvaluatedProperty;
 use loom_runtime::values::Values;
 use loom_vectors::geometry::Transform;
-use loom_glass::lens_plan;
+use loom_glass::{group as glass_group, lens_plan};
 use std::{collections::HashMap, sync::Mutex};
 
 #[repr(C)]
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct Style {
-    kind: u32,
-    flags: u32,
-    frame: [f64; 4],
+    pub(super) kind: u32,
+    pub(super) flags: u32,
+    pub(super) frame: [f64; 4],
     color: [f64; 4],
-    radii: [f64; 4],
-    args: [f64; 6],
+    pub(super) radii: [f64; 4],
+    pub(super) args: [f64; 6],
     shift: [f64; 2],
     inner: [f64; 2],
 }
@@ -299,11 +300,12 @@ impl Node {
 
 #[derive(Default)]
 struct Presenter {
+    glass: glass::Pool,
     pending_images: bool,
     failures: loom_render::recovery::Failures,
     direct_controls: bool,
     raises_in_scrolls: bool,
-    stamp: Option<(u64, u64, u64, u64, bool)>,
+    stamp: Option<(u64, u64, u64, u64, (bool, bool))>,
     media_fades: Vec<(u32, f64)>,
     keys: LayerKeys,
     next: u64,
@@ -898,7 +900,7 @@ fn read_shimmer_band(
     Some((base, shine, fill, band, duration, area, origin, vertical, is_static))
 }
 
-fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
+pub(crate) fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
     let mut value = 0.;
     for r in radii {
         if r > 0. {
@@ -918,6 +920,7 @@ const ANIMATED_TEXT: u32 = 1 << 11;
 const FIXED_LETTERS: u32 = 1 << 16;
 const FIXED_DIGITS: u32 = 1 << 17;
 const SLIDING_TEXT: u32 = 1 << 18;
+const STREAM_TEXT: u32 = 1 << 20;
 const SMOOTHED_TEXT: u32 = 1 << 19;
 const TEXT_EDITS: u32 = 12;
 const LIFT_ROOT: u64 = u64::MAX - 130;
@@ -927,7 +930,7 @@ const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
 pub(crate) const MOST_ROUTES: usize = 64;
 const LAYER_BLUR: u32 = 2;
 const PINNED: u32 = 43;
-const DISPLACEMENT: u32 = 44;
+pub(super) const DISPLACEMENT: u32 = 44;
 const GLASS_GROUP: u32 = 46;
 const FIN_CYCLE: u32 = 47;
 const ROTATING_ARC: u32 = 48;
@@ -1167,12 +1170,13 @@ struct OwnBlur {
 }
 
 struct GroupedPanel {
+    tier: usize,
     frame: [f64; 4],
     press: [f64; 5],
     opacity: f64,
 }
 
-fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, owner: usize, first: usize,
+fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, owner: usize, first: usize, container: Option<usize>,
                  mut frame: [f64; 4], spacing: f64, pressed: impl Fn(u32) -> Option<f64>) -> Option<GroupedPanel> {
     let mut press = [0.; 5];
     let mut opacity = 1.;
@@ -1200,15 +1204,30 @@ fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, o
             }
         }
     }
+    let mut tier = 0;
     if spacing == 0. {
         let [left, top, width, height] = frame;
+        let target = loom_glass::Rect::new(left, top, width, height);
+        let group = container.map(|at| (tree.nodes[at].0, tree.nodes[at].1.style.frame));
         for (_, node) in &tree.nodes[first..] {
-            if matches!(node.style.kind, GLASS_GROUP | 40 | 6) { continue; }
-            let [x, y, w, h] = node.style.frame;
-            if x < left + width && y < top + height && x + w > left && y + h > top { return None; }
+            let style = &node.style;
+            if matches!(style.kind, GLASS_GROUP | 6) { continue; }
+            let [mut x, mut y, w, h] = style.frame;
+            if style.kind == 40 {
+                x += style.inner[0];
+                y += style.inner[1];
+            }
+            if style.kind == 40 && let Some((parent, origin)) = group && style.radii[3] == parent as f64 {
+                let placed = loom_glass::Rect::new(x + origin[0], y + origin[1], w, h);
+                tier = tier.max(glass_group::above(((style.flags >> glass::TIER) & 3) as usize, placed, target, spacing));
+                if tier >= glass_group::TIER_LIMIT { break; }
+            } else if w > 0. && h > 0. && x < left + width && y < top + height && x + w > left && y + h > top {
+                tier = glass_group::TIER_LIMIT;
+                break;
+            }
         }
     }
-    Some(GroupedPanel { frame, press, opacity })
+    Some(GroupedPanel { frame, press, opacity, tier })
 }
 
 fn local_transform([a, b, c, d, tx, ty]: [f64; 6], x: f64, y: f64) -> [f64; 6] {
@@ -1413,8 +1432,7 @@ impl Presenter {
         let mut native_controls = Set::default();
         let page = PagePaint::new(s.session);
         let mut containers = Vec::with_capacity(scene.glass_groups.len());
-        let glass: Map<usize, _> = scene
-            .glass
+        let glass: Map<usize, _> = if scene.allows_lenses() { scene.glass.as_slice() } else { &[] }
             .iter()
             .map(|(range, style)| (range.start as usize, ((range.start + range.count) as usize, style)))
             .collect();
@@ -1438,6 +1456,26 @@ impl Presenter {
         let slid = slide::Slid::of(self.slide.as_ref(), &self.inside);
         let mut leaving = leaving::Leaving::of(scene, known, &slid, if self.keys.planes || s.layout.lifts_over_media && s.session.document().has_media() || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
         let failure = std::cell::Cell::new("invalid display operands");
+        let prepare_panel = |node: &mut Node, before: Option<&Node>, labels: Option<&mut crate::page::ControlResources<'_>>| {
+            if node.style.kind == DISPLACEMENT && let Some(old) = before {
+                node.style.radii = old.style.radii;
+            }
+            if let Some(labels) = labels
+                && before.is_none_or(|n| n.look != node.look || n.resource != node.resource || n.operands != node.operands
+                    || n.instance != node.instance && !node.keeps_its_look() || matches!(n.style.change(&node.style), Change::Look))
+            {
+                let bytes = crate::page::host::panel(&s, node.instance, &mut node.style, before.map(|n| &n.style))?;
+                node.resource_instance = labels.keep(bytes)?;
+            }
+            Some(())
+        };
+        let close_group = |at: usize, tree: &mut Tree, labels: Option<&mut crate::page::ControlResources<'_>>| {
+            if tree.nodes.get(at)?.1.style.kind == DISPLACEMENT {
+                let before = known.before(tree, at);
+                prepare_panel(&mut tree.nodes[at].1, before, labels)?;
+            }
+            Some(())
+        };
         let mut draw = |i: usize, cmd: &loom_runtime::display::Command, omitted: bool| -> Option<()> {
             if marked > 0 && i <= marked {
                 marks.push(tree.nodes.len() as u32);
@@ -1471,7 +1509,7 @@ impl Presenter {
                 (cmd, None)
             };
             while groups.last().is_some_and(|p| p.0 == i) {
-                groups.pop();
+                close_group(groups.pop()?.1, &mut tree, labels.as_deref_mut())?;
             }
             protected.set(i < capture_end);
             if leaving.waits(i) {
@@ -1819,38 +1857,73 @@ impl Presenter {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
                     style.resize(s.layout.bottom_resize(cmd.element));
+                    if style.flags & RESIZE_FROM_BOTTOM != 0 {
+                        node.operands = tree.take_operands();
+                        node.operands.extend(style.color);
+                    }
+                    if let Some((_, glass)) = surface {
+                        glass::configure(style, glass, corner_radius_prop, prop_value(87), s.session.values(), &s.layout.theme,
+                            labels.as_ref().is_some_and(|host| host.hosts_glass));
+                    } else if let Step::Backdrop { filter, .. } = cmd.step {
+                        glass::material(style, prop_value(87), s.session.values(), s.layout.theme.dark, filter.tint);
+                        if let Some(fade) = filter.fade() {
+                            style.args[..4].copy_from_slice(&[filter.blur, fade.edge.min(style.frame[3]), f64::from(fade.rises), scale]);
+                        }
+                    }
                     node.resource = s.resources;
                     if let Some((_, glass)) = surface
                         && let Some(index) = scene.hosted_glass_group(s.session, s.layout, i, glass)
                         && let Some((owner, start, first, container)) = containers.get_mut(index)
-                        && let Some(placed) = grouped_panel(&tree, &groups, parent, *owner, *first, style.frame, scene.glass_groups[index].1,
+                        && let Some(placed) = grouped_panel(&tree, &groups, parent, *owner, *first, *container, style.frame, scene.glass_groups[index].1,
                             |at| Some(s.layout.pressed_pose(s.layout.element(at as usize)?)?.1))
                     {
-                        style.frame = placed.frame;
-                        let [across, x, y, down, motion] = placed.press;
-                        style.args[..5].copy_from_slice(&[across, x, y, 1. - placed.opacity, down]);
-                        style.radii[2] = motion;
-                        parent = *owner;
-                        let (instance, frame) = scene.glass_group_hosts[index];
-                        let frame = snapped(frame, scale);
-                        parent = if let Some(at) = *container {
-                            at
+                        if placed.tier == glass_group::TIER_LIMIT {
+                            style.inner = [placed.frame[0] - style.frame[0], placed.frame[1] - style.frame[1]];
                         } else {
-                            let identity = s.session.instances().get(instance as usize)?.identity.0 | copy;
-                            let (place, id) = reserve(identity, GLASS_GROUP)?;
-                            let host = glass_host(identity, instance, s.resources, frame, scene.glass_groups[index].1);
-                            let at = tree.nodes.len();
-                            tree.add(id, host, place);
-                            let owner = &mut tree.nodes[parent].1;
-                            owner.children.insert(*start, id);
-                            if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
-                                owner.style.args[0] += 1.;
-                            }
-                            *container = Some(at);
-                            at
-                        };
-                        style.frame[0] -= frame.x;
-                        style.frame[1] -= frame.y;
+                            style.frame = placed.frame;
+                            let [across, x, y, down, motion] = placed.press;
+                            style.args[..5].copy_from_slice(&[across, x, y, 1. - placed.opacity, down]);
+                            style.radii[2] = motion;
+                            parent = *owner;
+                            let (instance, frame) = scene.glass_group_hosts[index];
+                            let frame = snapped(frame, scale);
+                            parent = if let Some(at) = *container {
+                                at
+                            } else {
+                                let identity = s.session.instances().get(instance as usize)?.identity.0 | copy;
+                                let (place, id) = reserve(identity, GLASS_GROUP)?;
+                                let spacing = scene.glass_groups[index].1;
+                                let mut host = glass_host(identity, instance, s.resources, frame, spacing);
+                                if let Some(old) = place.1.map(|at| &self.previous.nodes[at].1.style)
+                                    && old.args[0] == spacing
+                                {
+                                    let current = loom_glass::Rect::new(0., 0., old.args[1], old.frame[3]);
+                                    let next = loom_glass::Rect::new(0., 0., frame.width, frame.height);
+                                    host.style.args[1] = glass_group::retained_width(current, next, spacing);
+                                    host.style.args[2] = old.args[2];
+                                }
+                                let at = tree.nodes.len();
+                                tree.add(id, host, place);
+                                let owner = &mut tree.nodes[parent].1;
+                                owner.children.insert(*start, id);
+                                if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
+                                    owner.style.args[0] += 1.;
+                                }
+                                *container = Some(at);
+                                at
+                            };
+                            style.frame[0] -= frame.x;
+                            style.frame[1] -= frame.y;
+                            let (group_id, host) = &mut tree.nodes[parent];
+                            host.style.args[2] = host.style.args[2].max((placed.tier + 1) as f64);
+                            style.flags |= (placed.tier as u32) << glass::TIER;
+                            style.radii[3] = *group_id as f64;
+                            if host.style.args[0] > 0. { style.flags |= glass::BLENDS; }
+                            node.look = host.style.args[0].to_bits();
+                            let [x, y, w, h] = style.frame;
+                            host.style.args[1] = glass_group::fitting_width(host.style.args[1],
+                                loom_glass::Rect::new(0., 0., frame.width, frame.height), loom_glass::Rect::new(x, y, w, h));
+                        }
                     }
                 }
                 Step::Path { frame, .. }
@@ -2809,6 +2882,7 @@ impl Presenter {
                                 name,
                                 slice,
                                 asset_scale,
+                                flip_owner,
                                 ..
                             }) = scene.masks.get(operand as usize)
                             {
@@ -2818,6 +2892,7 @@ impl Presenter {
                                 slice.hash(&mut hasher);
                                 node.look = hasher.finish();
                                 style.kind = 18;
+                                style.flags = u32::from(*flip_owner);
                                 style.rect(bounds);
                                 style.args[0] = f64::from(cmd.element);
                                 style.args[1] = asset_scale.unwrap_or(1.);
@@ -3035,10 +3110,13 @@ impl Presenter {
                                     style.args[2..5].copy_from_slice(&[-1., shown, shown]);
                                 }
                             }
-                            if last(149) != Value::Null && node.name.is_empty() {
+                            let transition = last(149);
+                            let changes_text = transition != Value::Null;
+                            if direct && changes_text && name(transition) == "stream" { style.flags |= STREAM_TEXT; }
+                            if changes_text && node.name.is_empty() {
                                 style.frame[3] = 0.;
                             }
-                            if last(149) != Value::Null && style.flags & (1 << 14) == 0
+                            if changes_text && style.flags & (1 << 14) == 0
                                 && let Some((movement, duration)) = scene.text_transition(item.identity)
                             {
                                 use loom_runtime::display::{Edge, SwapMove};
@@ -3075,7 +3153,7 @@ impl Presenter {
                             let wraps = style.args[2] <= 0. && style.frame[3] > 2. * style.args[0]
                                 && (node.name.len() as f64 * style.args[0] > style.frame[2] || node.name.contains(['\n', '\r']));
                             let still = style.flags & ANIMATED_TEXT == 0 && (rich || (shaped || wraps) && style.flags & (1 << 14) == 0);
-                            if direct && (spans != Value::Null || still) {
+                            if direct && (changes_text || spans != Value::Null || still) {
                                 style.flags |= SHAPED_TEXT;
                                 node.resource = s.layout.theme.generation();
                             }
@@ -3493,11 +3571,13 @@ impl Presenter {
                 return None;
             }
             if matches!(style.kind, 9..=13 | 29 | 40 | 41 | DISPLACEMENT) {
-                style.args[5] = scale;
-                if style.kind == 40 && matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image))
+                if style.kind != 40 { style.args[5] = scale; }
+                if style.kind == 40 && !(style.flags & glass::MATERIAL != 0 && style.args[3] > 0.) && matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image))
                     && let Some(resources) = labels.as_deref_mut()
                 {
-                    (node.resource_instance, node.look) = resources.panel(s.session, cmd.instance)?;
+                    let (instance, look) = resources.panel(&s, cmd.instance, style)?;
+                    node.resource_instance = instance;
+                    node.look ^= look;
                 } else {
                     node.look ^= self.looks.of(&s, cmd.element, cmd.instance);
                 }
@@ -3612,6 +3692,27 @@ impl Presenter {
             }
             let kind = if progress { node.style.kind | PROGRESS_FILL } else { node.style.kind };
             let (place, id) = reserve(node.identity, kind)?;
+            if kind == 40 && node.resource_instance == 0 {
+                prepare_panel(&mut node, place.1.and_then(|at| known.nodes.get(at)).map(|(_, n)| n), labels.as_deref_mut())?;
+            }
+            if kind == 13 && node.style.flags == Kind::Particles as u32 && item.kind == Kind::Particles as u8
+                && let Some(labels) = labels.as_deref_mut()
+            {
+                let previous = place.1.and_then(|at| known.nodes.get(at)).map(|(_, n)| n)
+                    .filter(|n| n.style.kind == kind && n.style.flags == node.style.flags)
+                    .filter(|_| self.stamp.is_some_and(|stamp| stamp.0 == s.session_id && stamp.2 == s.resources && stamp.3 == scale.to_bits()));
+                if let Some(old) = previous.filter(|n| n.look == node.look && n.style.frame[2..] == node.style.frame[2..]) {
+                    node.resource = old.resource;
+                    node.style.args[0] = old.style.args[0];
+                } else {
+                    let [_, _, width, height] = node.style.frame;
+                    let kept = previous.map(|n| (n.resource, n.style.args[0] != 0.));
+                    let (bytes, cells, playing) = crate::page::host::emitter(&s, cmd.element, prop_value(82), [width, height], kept)?;
+                    node.resource_instance = labels.keep(bytes)?;
+                    node.resource = cells;
+                    node.style.args[0] = f64::from(playing);
+                }
+            }
             if node.style.kind == 42 && node.style.args[1] != 0. {
                 let last = tree.nodes.get(parent)?.1.children.last().copied();
                 let paper = last.filter(|&id| tree.nodes.iter().rev().any(|(other, n)| *other == id && n.identity == node.identity));
@@ -3754,6 +3855,9 @@ impl Presenter {
             let _ = leaving.open(last, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts);
             let _ = leaving.open(last, true, &mut tree, &mut planes, &groups[..1], canvas, &mut reserve, &stencil_starts);
         }
+        for &(_, at, _) in groups.iter().skip(1) {
+            close_group(at, &mut tree, labels.as_deref_mut())?;
+        }
         marks.resize(marked + 1, tree.nodes.len() as u32);
         tree.remember(scene, &marks);
         recycle_vec(&mut marks, 4096);
@@ -3776,6 +3880,7 @@ fn glass_host(identity: u64, instance: u32, resource: u64, frame: Frame, spacing
     host.style.kind = GLASS_GROUP;
     host.style.rect(frame);
     host.style.args[0] = spacing;
+    host.style.args[1] = frame.width;
     host
 }
 
@@ -3933,7 +4038,7 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
     let snapshot = crate::page::with_display(page, |s, labels| {
         if let Some(routes) = routes { state.set_routes(&s, routes) }
         next_frame = u32::from(labels.next_frame) << 2;
-        let stamp = (s.session_id, s.revision, s.resources, scale.to_bits(), labels.reduces_motion);
+        let stamp = (s.session_id, s.revision, s.resources, scale.to_bits(), (labels.reduces_motion, labels.hosts_glass));
         if Some(stamp) == state.stamp
             && (tick || !state.pending_images)
             && !state.files.is_refused
@@ -4027,6 +4132,14 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
             pending_images = true;
         }
         if n.style.kind == 9 && n.style.flags & ANIMATED_TEXT == 0 && let Some(prior) = before.filter(|o| o.style.kind == 9) {
+            if n.style.flags & STREAM_TEXT != 0 && n.name != prior.name && n.style.radii[3] > 0. {
+                use loom_motion::text_stream::{is_numeric_update, shared_prefix};
+                if !is_numeric_update(&prior.name, &n.name) {
+                    let prefix = shared_prefix(&prior.name, &n.name);
+                    n.style.radii[1] = (1 + n.name[..prefix].encode_utf16().count()) as f64;
+                    n.style.radii[3] = 0.;
+                }
+            }
             let edits = (prior.style.flags >> TEXT_EDITS) & 3;
             n.style.flags |= (edits + u32::from(n.name != prior.name)).min(2) << TEXT_EDITS;
         }
@@ -4054,6 +4167,7 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
                     && o.resource == n.resource
                     && (o.instance == n.instance || n.is_leaving || n.keeps_its_look())
                     && o.look == n.look
+                    && (n.style.kind != GLASS_GROUP || o.children == n.children)
                     && (!renewed || n.is_plain()) => match o.style.change(&n.style) {
                     Change::Same if slid(*id) => state.moves.push(idx),
                     Change::Same => {}
@@ -4080,7 +4194,13 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
                 n.style.flags |= PENDING_IMAGE;
                 pending_images = true;
             }
-            if !send(sink, ctx, 0, *id, n) {
+            let flags = n.style.flags;
+            if matches!(n.style.kind, 40 | GLASS_GROUP) {
+                n.style.flags |= state.glass.prepare(next.places[idx].1.map(|at| &old[at].1), n);
+            }
+            let prepared = send(sink, ctx, 0, *id, n);
+            n.style.flags = flags;
+            if !prepared {
                 let scope = if n.children.is_empty() { Scope::Item } else { Scope::Group };
                 state.failures.note(n.identity, scope, "layer unavailable", report_recovery);
                 *n = Node {
@@ -4122,12 +4242,19 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
             for (at, ((id, _), &removed)) in old.iter().zip(&state.gone).enumerate() {
                 if removed {
                     let style = if state.previous.protected(at) { &protected } else { &empty.style };
-                    send_style(sink, ctx, 4, *id, style);
+                    let prior = &old[at].1.style;
+                    if matches!(prior.kind, 40 | GLASS_GROUP | DISPLACEMENT) {
+                        let flags = state.glass.retire(prior);
+                        let retiring = Style { kind: style.kind, flags, ..Style::default() };
+                        send_style(sink, ctx, 4, *id, &retiring);
+                    } else {
+                        send_style(sink, ctx, 4, *id, style);
+                    }
                 }
             }
         }
         for &idx in &state.changes {
-            let (id, n) = &next.nodes[idx];
+            let (id, n) = &mut next.nodes[idx];
             if n.style.kind == 9 && !renewed
                 && let Some(before) = next.places[idx].1
             {
@@ -4138,7 +4265,11 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
                     send_style(sink, ctx, 12, *id, &n.style);
                 }
             }
-            if n.pixels.is_some() && next.places[idx].1.is_some_and(|at| old[at].1.pixels == n.pixels) {
+            if n.style.kind == 40 && n.operands.len() == 4 {
+                n.style.color.swap_with_slice(&mut n.operands);
+                send_style(sink, ctx, 2, *id, &n.style);
+                n.style.color.swap_with_slice(&mut n.operands);
+            } else if n.pixels.is_some() && next.places[idx].1.is_some_and(|at| old[at].1.pixels == n.pixels) {
                 send_style(sink, ctx, 2, *id, &n.style);
             } else if n.list.is_some() {
                 let is_shown = send(sink, ctx, 2, *id, n);
@@ -4346,6 +4477,9 @@ fn direct_labels_request_the_measured_layout_only_for_styled_text() {
         Text("Later").firstLineIndent(30)
         Text("169").fontFeatures(["cv09"])
         Text("Two\nlines").font(size: 8)
+        Text("Changing").contentTransition("textMorph")
+        Text("Waiting").contentTransition("")
+        Text("Pushing").contentTransition("push")
     }"#), 1);
     let tree = crate::page::with_display(page, |s, labels| {
         labels.direct = true;
@@ -4353,7 +4487,7 @@ fn direct_labels_request_the_measured_layout_only_for_styled_text() {
     }).flatten().unwrap();
     let texts: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 9).collect();
     let flags: Vec<_> = texts.iter().map(|n| n.style.flags & SHAPED_TEXT != 0).collect();
-    assert_eq!(flags, [[false].as_slice(), &[true; 12]].concat());
+    assert_eq!(flags, [[false].as_slice(), &[true; 15]].concat());
     assert_ne!(texts[9].look, texts[10].look);
     assert!(crate::free(page));
 }
@@ -4577,6 +4711,63 @@ fn content_below_and_above_natives_has_its_own_root_and_a_pattern_holds_its_pape
 }
 
 #[test]
+fn panel_packets_resolve_corners_and_fade_changes() {
+    let page = crate::page::motion_tests::test_page(r#"VStack {
+        Rect().frame(width: 84, height: 40).cornerRadius(28).cornerRadius(bottomLeading: 0, curve: "continuous").backdrop(material: "menu", edge: "material")
+        Rect().frame(width: 82, height: 40).backdrop(material: "variableBlur", blur: 999, fade: "top", edgeSize: 80)
+        Rect().frame(width: 80, height: 40).backdrop(material: "variableBlur", blur: -2, fade: "bottom", edgeSize: 0)
+        Rect().frame(width: 78, height: 40).backdrop(material: "glass")
+    }"#);
+    crate::page::with_display(page, |s, labels| {
+        let limit = loom_runtime::display::MotionLimits::of(s.session.trust()).blur;
+        let tree = Presenter::default().collect_frame(s, 2., &mut None, Some(labels)).unwrap();
+        let panel = |width| {
+            let n = &tree.nodes.iter().find(|(_, n)| n.style.kind == 40 && n.style.frame[2] == width).unwrap().1;
+            labels.label(n.resource_instance).unwrap()
+        };
+        let number = |bytes: &[u8]| f64::from_le_bytes(bytes[..8].try_into().unwrap());
+        let material = panel(84.);
+        assert_eq!(number(material), 20.);
+        assert_eq!(&material[8..12], &[11, 1, 0, 1]);
+        assert_eq!(&material[16..20], b"menu");
+        assert_eq!(number(&material[20..]), 20.);
+        assert_eq!(material[28], 11);
+        for (width, blur, edge, flags) in [(82., limit, 40., 7), (80., 0., 1., 6)] {
+            let fade = panel(width);
+            assert_eq!(fade[11], 2);
+            assert_eq!(number(&fade[12..]), blur);
+            assert_eq!(number(&fade[20..]), edge);
+            assert_eq!(fade[28], flags);
+        }
+        assert_eq!(panel(78.)[11], 0);
+    }).unwrap();
+    assert!(crate::free(page));
+}
+
+#[test]
+fn panel_packets_skip_unchanged_masks_and_filters() {
+    let page = crate::page::motion_tests::test_page(r#"Rect().frame(width: 80, height: 40).backdrop(material: "variableBlur", blur: 10)"#);
+    with_page_snapshot(page, |s| {
+        let mut style = Style { kind: 40, flags: glass::MATERIAL, frame: [0., 0., 80., 40.], args: [10., 40., 0., 2., 0., 0.], ..Style::default() };
+        let previous = style.clone();
+        let packet = |style: &mut Style| crate::page::host::panel(&s, 0, style, Some(&previous)).unwrap();
+        style.frame[2] += 20.;
+        assert_eq!(packet(&mut style)[28], 0);
+        style.frame[3] += 10.;
+        assert_eq!(packet(&mut style)[28], 4);
+        style.args[0] = 8.;
+        assert_eq!(packet(&mut style)[28], 6);
+        style.frame[3] = 5000.;
+        let mask = packet(&mut style);
+        assert_eq!(f64::from_le_bytes(mask[29..37].try_into().unwrap()), 0.75);
+        assert_eq!(f64::from_le_bytes(mask[37..45].try_into().unwrap()), 2048.);
+        assert_eq!(u32::from_le_bytes(mask[45..49].try_into().unwrap()), 2);
+        assert_eq!(u32::from_le_bytes(mask[49..53].try_into().unwrap()), 4096);
+    }).unwrap();
+    assert!(crate::free(page));
+}
+
+#[test]
 fn a_displacement_surface_contains_its_map_on_the_first_frame() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true
@@ -4592,6 +4783,19 @@ fn a_displacement_surface_contains_its_map_on_the_first_frame() {
     let (_, child) = nodes.iter().find(|(id, _)| id == map).unwrap();
     assert_eq!(child.style.frame[2..], [32., 24.]);
     assert_eq!(lens.style.args[..4], child.style.frame);
+    assert_eq!(lens.style.radii[..2], [9., 2.]);
+    crate::page::with_display(page, |s, labels| {
+        let bytes = labels.label(lens.resource_instance).unwrap();
+        assert_eq!(bytes[11], 3);
+        assert_eq!(bytes[28], 3);
+        let mut style = lens.style.clone();
+        let packet = |old: &Style| crate::page::host::panel(&s, lens.instance, &mut lens.style.clone(), Some(old)).unwrap()[28];
+        assert_eq!(packet(&style), 0);
+        style.radii[0] = 12.;
+        assert_eq!(packet(&style), 1);
+        style.radii[1] = 4.;
+        assert_eq!(packet(&style), 3);
+    }).unwrap();
     drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }

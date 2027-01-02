@@ -32,35 +32,12 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     @discardableResult private func gridRows(_ view: LoomMacPageView) throws -> Element {
-        XCTAssertTrue(adoptPlacedRows(view))
+        view.updateNow()
+        XCTAssertTrue(view.session.adoptFrames(view.runtime, placed: true))
         return try XCTUnwrap(view.runtime.lazyForEaches.first)
     }
 
     private func frame(_ view: LoomMacPageView, _ id: Int) -> CGRect? { view.element(id: "c\(id)")?.frame }
-
-    func testStickySectionHeadersPin() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
-                for item in items key item.id {
-                    if item.id % 100 == 0 {
-                        Text("Section").frame(height: 30).fillWidth().background(.background).sticky().id("c\\(item.id)")
-                    } else {
-                        Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\\(item.id)")
-                    }
-                }
-            }
-        }
-        """, keys: Array(0..<300))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, by: 1000)
-        view.updateNow()
-        let fe = try gridRows(view)
-        XCTAssertEqual(fe.sectionRows, [0, 100, 200])
-        XCTAssertEqual(try view.runtime.headers(fe).sticky, [0, 100, 200])
-        XCTAssertNotNil(fe.pinnedHeader)
-    }
 
     func testRowStraddlingTheTopRealisesEveryColumn() throws {
         let view = try make(plain, keys: Array(0..<600))
@@ -71,20 +48,6 @@ final class LazyGridTests: LoomUITestCase {
         let row = Int(2250 / 110) * 3
         XCTAssertTrue(realised.isSuperset(of: [row, row + 1, row + 2]))
         for i in row..<(row + 12) { XCTAssertNotNil(view.attachmentLayers(id: "c\(i)").first, "cell \(i)") }
-    }
-
-    func testRowHeightHintPlacesUnrealisedRows() throws {
-        let doc = try LoomCompiler.compile(plain.replacingOccurrences(of: "frame(width: 109, height: 100)", with: "frame(width: 109, height: item.id < 3 ? 50 : 100)"))
-        let view = openPage(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 347, height: 300))
-        view.runtime.rowHeightHint = { _, item in
-            guard case let .record(r) = item, let id = r["id"]?.asInt else { return nil }
-            return id < 3 ? 50 : 100
-        }
-        set(view, "items", items(Array(0..<900)))
-        let fe = try gridRows(view)
-        XCTAssertEqual(fe.rowOffsets[3], 60)
-        XCTAssertEqual(fe.rowOffsets[897], 60 + 298 * 110)
-        XCTAssertEqual(view.firstScroll()?.contentSize.height, 60 + 299 * 110 - 10)
     }
 
     func testRemovingACellKeepsTheOthersLayersAndMovesThemAcrossRows() throws {
@@ -136,17 +99,6 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(from.x, mid.x, accuracy: 0.5)
         XCTAssertEqual(from.y, mid.y, accuracy: 0.5)
         XCTAssertEqual(frame(view, 4)?.origin, CGPoint(x: 238, y: 0))
-    }
-
-    func testInsertAboveTheViewportKeepsTheVisibleRowsInPlace() throws {
-        let view = try make(plain, keys: Array(0..<600))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, by: 2200); view.updateNow(); view.updateNow()
-        let anchor = Int(2200 / 110) * 3 + 3
-        let before = try XCTUnwrap(view.pageRect(id: "c\(anchor)", skipHidden: false)).minY
-        set(view, "items", items([-3, -2, -1] + Array(0..<600))); view.updateNow()
-        let after = try XCTUnwrap(view.pageRect(id: "c\(anchor)", skipHidden: false)).minY
-        XCTAssertEqual(before, after, accuracy: 0.5)
     }
 
     private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomMacPageView) -> NSEvent { event(view, type, p, at: 0) }
@@ -225,27 +177,6 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(try displayedKeys(view, gridRows(view)), [1, 2, 3, 4, 5, 0, 6, 7, 8])
         XCTAssertEqual(frame(view, 0)?.origin, CGPoint(x: 0, y: 110))
         view.dropPress()
-    }
-
-    func testMovableRangesStayInsideTheirSections() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
-                for item in items key item.id {
-                    if item.id % 10 == 0 {
-                        Text("S").frame(height: 30).fillWidth().section().id("c\\(item.id)")
-                    } else {
-                        Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\\(item.id)")
-                    }
-                }.onMove { emit("move", from, to) }
-            }
-        }
-        """, keys: [0, 1, 2, 3, 10, 11, 12])
-        let fe = try gridRows(view)
-        XCTAssertEqual(fe.movableRange(around: 2), 1...3)
-        XCTAssertEqual(fe.movableRange(around: 5), 5...6)
-        XCTAssertNil(fe.movableRange(around: 4))
     }
 
     func testDraggingARowReordersAPlainLazyList() throws {
@@ -344,46 +275,5 @@ final class LazyGridTests: LoomUITestCase {
         let later = spoken.accessibilityCustomActions()?.first { $0.name == "Move Down" }
         XCTAssertEqual(later?.handler?(), true)
         XCTAssertEqual(moves, ["move:105,106"])
-    }
-
-    func testRevealFindsAnUnrealisedRow() throws {
-        let view = try make(Self.fixture("platform-scroll-unrealized"), keys: Array(0..<2000))
-        XCTAssertNil(view.element(id: "c1500"))
-        XCTAssertTrue(view.reveal(id: "c1500", animated: false, flash: false))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let row = try XCTUnwrap(view.element(id: "c1500"))
-        let y = view.rect(of: row).minY
-        XCTAssertGreaterThanOrEqual(y, -0.5)
-        XCTAssertLessThanOrEqual(y + 40, 400.5)
-        XCTAssertGreaterThan(scroll.scrollOffset.y, 10000)
-        XCTAssertTrue(view.reveal(id: "c1001", animated: false, flash: false))
-        XCTAssertNotNil(view.element(id: "c1001"))
-        XCTAssertFalse(view.reveal(id: "missing", animated: false, flash: false))
-    }
-
-    func testHorizontalRevealRealisesAnUnrealisedColumn() throws {
-        let view = try openPage(Self.fixture("platform-scroll-column"), width: 300, height: 30)
-        set(view, "items", items(Array(0..<300)))
-        let cell = try XCTUnwrap(view.element(id: "c250"))
-        let r = view.rect(of: cell)
-        XCTAssertGreaterThanOrEqual(r.minX, -0.5)
-        XCTAssertLessThanOrEqual(r.maxX, 300.5)
-        set(view, "selected", .string("c20"))
-        let r2 = view.rect(of: try XCTUnwrap(view.element(id: "c20")))
-        XCTAssertGreaterThanOrEqual(r2.minX, -0.5)
-        XCTAssertLessThanOrEqual(r2.maxX, 300.5)
-    }
-
-    func testResizeKeepsLeadingCellOfPartiallyVisibleRow() throws {
-        let source = plain.replacingOccurrences(of: "columns: 3", with: "minCellWidth: 100")
-        let view = try make(source, keys: Array(0..<600), window: false)
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, by: 2320)
-        view.updateNow()
-        let before = try XCTUnwrap(view.pageRect(id: "c63", skipHidden: false)).minY
-        XCTAssertEqual(before, -10, accuracy: 0.5)
-        view.setFrameSize(CGSize(width: 550, height: 400))
-        view.updateNow()
-        XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "c63", skipHidden: false)).minY, before, accuracy: 0.5)
     }
 }

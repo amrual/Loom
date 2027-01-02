@@ -98,7 +98,7 @@ final class PortableRowMotionTests: HeldMotionTestCase {
         view.media = { element, _ in
             let hosted = LoomHostView(frame: .zero)
             (hosted.backgroundColor, hosted.maskedCorners) = (.black, .layerMinXMinYCorner)
-            return LoomHostedControl(hosted, opacity: element.style.image == "view")
+            return LoomHostedControl(hosted, opacity: element.image == "view")
         }
         window.root.addSubview(view)
         view.updateNow()
@@ -153,7 +153,7 @@ final class PortableRowMotionTests: HeldMotionTestCase {
 
     private func hostLayers(in view: LoomView) {
         view.hostedLayers = { element in
-            guard element.style.image == "view" else { return nil }
+            guard element.image == "view" else { return nil }
             let layer = SimpleLayer()
             layer.backgroundColor = .black
             return LoomHostedArtwork(layer)

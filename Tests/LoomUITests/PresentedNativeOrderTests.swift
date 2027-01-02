@@ -21,7 +21,7 @@ private final class NamedControl: LoomNativeControl {
         (followsAncestorMotion, followsAncestorOpacity) = (follows, follows)
         view = CountedView(frame: .zero)
     }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 final class PresentedNativeOrderTests: XCTestCase {
@@ -38,8 +38,8 @@ final class PresentedNativeOrderTests: XCTestCase {
             window = makeWindow(view, deferred: true)
             view.media = { [unowned self] e, _ in
                 created += 1
-                let control = NamedControl(e.style.image)
-                made[e.style.image] = control
+                let control = NamedControl(e.image)
+                made[e.image] = control
                 return control
             }
             view.addSubview(host)
@@ -96,15 +96,13 @@ final class PresentedNativeOrderTests: XCTestCase {
             var mounted: [String: NamedControl] = [:]
             let app = LoomApplicationPage(id: "slots", document: doc, context: context, initialState: [:],
                                           frame: CGRect(x: 0, y: 0, width: 300, height: 200), media: { element, _ in
-                let control = NamedControl(element.style.image, follows: follows)
-                mounted[element.style.image] = control
+                let control = NamedControl(element.image, follows: follows)
+                mounted[element.image] = control
                 return control
             }, trust: .app)
             let host = try XCTUnwrap(app.platformView)
             XCTAssertEqual(host is LoomMacPageView, choice == "slots")
-            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
+            let window = makeWindow(host)
             defer { window.close() }
             app.startSources()
             app.set(["on": .bool(true)])
@@ -128,8 +126,8 @@ final class PresentedNativeOrderTests: XCTestCase {
         let app = LoomApplicationPage(id: "slots", document: document, context: context, initialState: [:],
                                       frame: CGRect(x: 0, y: 0, width: 300, height: 200), media: { _, _ in control },
                                       mediaMeasure: { element, width in
-            XCTAssertEqual(element.style.image, "preview")
-            XCTAssertEqual(element.style.embedState, .int(37))
+            XCTAssertEqual(element.image, "preview")
+            XCTAssertEqual(element.embedState, .int(37))
             return CGSize(width: width, height: width / 2)
         }, trust: .app)
         let host = try XCTUnwrap(app.platformView as? LoomMacPageView)
@@ -147,15 +145,13 @@ final class PresentedNativeOrderTests: XCTestCase {
         var made: [String: NamedControl] = [:]
         let app = LoomApplicationPage(id: "slots", document: try LoomCompiler.compile(source), context: context, initialState: [:],
                                       frame: CGRect(x: 0, y: 0, width: 300, height: 200), media: { element, _ in
-            let control = NamedControl(element.style.image)
+            let control = NamedControl(element.image)
             (control.view as? CountedView)?.isVerticallyResizable = false
             made[control.name] = control
             return control
         }, trust: .app)
         let host = try XCTUnwrap(app.platformView as? LoomMacPageView)
-        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
+        let window = makeWindow(host, deferred: true)
         defer { window.close() }
         app.startSources()
         host.layoutSubtreeIfNeeded()

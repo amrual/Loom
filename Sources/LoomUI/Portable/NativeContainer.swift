@@ -67,16 +67,15 @@ public class LoomNativeContainer: LoomNativeMotionControl {
     public func frame(for rect: CGRect) -> CGRect { control.frame(for: rect) }
     public func move(to frame: CGRect, curve: LoomCurve?) { container.move(to: frame, curve: curve, with: control) }
 
-    public func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        control.update(element, theme: theme, animated: animated)
-        let style = element.style
+    public func update(_ style: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
+        control.update(style, theme: theme, animated: animated)
         container.setMirror(LoomNativeContainerPlan.mirrorScale(scaleX: style.scaleX, scaleY: style.scaleY))
         round(style, animated: animated)
     }
 
-    private func round(_ style: ElementStyle, animated: Bool) {
+    private func round(_ style: LoomMediaSlot, animated: Bool) {
         guard let layer = container.layer else { return }
-        let plan = LoomSlotSurfacePlan(style), corners = LoomPlatformCorners(rawValue: plan.corners?.mask ?? LoomCornerGeometry.wholeMask)
+        let plan = style.surface, corners = LoomPlatformCorners(rawValue: plan.corners?.mask ?? LoomCornerGeometry.wholeMask)
         if layer.maskedCorners != corners { layer.maskedCorners = corners }
         layer.loomContinuousCorners = plan.continuousCorners
         let current = layer.cornerRadius

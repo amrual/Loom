@@ -123,18 +123,24 @@ impl Writer {
         self.string(track.name)?;
         self.string(track.path)?;
         self.floats(&[track.duration, track.delay, track.offset])?;
-        for flag in [
-            track.additive,
-            track.fills_before,
-            track.fills_after,
-            track.stays,
-            track.repeats,
-            track.discrete,
-            track.since.is_some(),
-            track.whole.is_some(),
-        ] {
-            self.byte(flag as u8)?;
-        }
+        let options = u8::from(track.additive) << 1
+            | u8::from(track.stays) << 2
+            | u8::from(track.repeats) << 3
+            | u8::from(track.discrete) << 4
+            | u8::from(track.fills_before) << 5
+            | u8::from(track.fills_after) << 6;
+        self.byte(options)?;
+        self.byte(match track.path {
+            "position" => 1,
+            "bounds" => 2,
+            "transform" => 3,
+            "backgroundColor" | "fillColor" => 4,
+            "endPoint" => 5,
+            "locations" => 6,
+            _ => 0,
+        })?;
+        self.byte(track.since.is_some().into())?;
+        self.byte(track.whole.is_some().into())?;
         self.floats(track.since.as_slice())?;
         self.floats(track.whole.as_ref().map_or(&[], |curve| curve))?;
         self.series(&track.times)?;
@@ -171,5 +177,17 @@ impl Writer {
             self.floats(&parsed.points)?;
         }
         Some(())
+    }
+}
+
+#[test]
+fn layer_tracks_tell_the_host_which_values_to_install_and_how_to_play_them() {
+    for (path, kind) in [("opacity", 0), ("position", 1), ("bounds", 2), ("transform", 3), ("fillColor", 4),
+                         ("backgroundColor", 4), ("endPoint", 5), ("locations", 6)] {
+        let track = LayerTrack { path, additive: true, stays: true, fills_after: true, ..Default::default() };
+        let mut writer = Writer(Vec::new());
+        writer.layer_track(&track).unwrap();
+        let start = 8 + path.len() + 24;
+        assert_eq!(&writer.0[start..start + 4], &[70, kind, 0, 0]);
     }
 }

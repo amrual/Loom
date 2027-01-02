@@ -1,5 +1,5 @@
 import Foundation
-import LoomApp; import LoomBridge
+import LoomApp
 import LoomCompiler
 import LoomGeometry
 import XCTest
@@ -19,10 +19,12 @@ class TintedArtwork: LoomHostedArtwork {
     override func playbackChanged() { playback.append(isPlayable) }
 }
 
-class FixedShaper: LoomTextShaper {
-    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        (0 ..< text.utf16.count).map { LoomGlyphCluster(range: NSRange(location: $0, length: 1), advance: 10) }
-    }
+extension LoomFont {
+    #if canImport(CoreText)
+    static var tenPointLetters: LoomFont { loomMonospaced(ofSize: 10 / 0.62, weight: .regular) }
+    #else
+    static var tenPointLetters: LoomFont { LoomFont(name: "Fixed", size: 10 / 0.62, ascender: 12, descender: -3, capHeight: 9, isMonospaced: true) }
+    #endif
 }
 
 func image() throws -> LoomPixelImage {
@@ -42,14 +44,8 @@ class PlainHostLayer: LoomHostLayer {
 
 class Picture {}
 
-class PlainShaper: LoomTextShaper {
-    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        text.utf16.indices.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10 + style.kern) }
-    }
-}
-
 func root<Result>(_ source: String, _ read: (Element) throws -> Result) throws -> Result {
-    let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
+    let runtime = LoomRustSession(document: try LoomCompiler.compile(source), trust: .app)
     return try withExtendedLifetime(runtime) { try read(XCTUnwrap(runtime.root)) }
 }
 
@@ -124,7 +120,7 @@ final class TestPlaybackControl: LoomHostProvider, LoomNativePlaybackControl {
     let nativeHost: LoomHost = LoomHostView(frame: .zero)
 
     init(clipsToScrollViewport: Bool = false) { self.clipsToScrollViewport = clipsToScrollViewport }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func setPlayable(_ playable: Bool) { changes.append(playable) }
 }
 
@@ -160,7 +156,7 @@ final class TestSheet: PageEvents {
     func open(in window: LoomPlatformWindow, covering parent: LoomPlatformView? = nil) {
         let destination = LoomView.destination(id: "sheet", document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, trust: .app, over: window, covering: parent) { [unowned self] (view: LoomView) in
             self.view = view
-            view.media = { [slot] element, _ in element.style.image == "modal:content" ? slot : nil }
+            view.media = { [slot] element, _ in element.image == "modal:content" ? slot : nil }
             sheet = ModalSheet.live.first { $0.frame.page === view }
         }
         let values: [String: Value] = ["requested": LoomDocumentModal.requested(content.frame.size), "modal": .record(facts)]
@@ -230,8 +226,4 @@ extension XCTestCase {
         if let seconds { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { turned.fulfill() } } else { DispatchQueue.main.async { turned.fulfill() } }
         wait(for: [turned], timeout: 10)
     }
-}
-
-func pageForSelection() throws -> LoomBridgeObject {
-    try XCTUnwrap(LoomHeadlessPage.start(document: LoomCompiler.compile("Text(\"\")"), trust: .app)?.pageSession?.handle)
 }

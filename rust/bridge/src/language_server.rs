@@ -194,6 +194,16 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
         });
     }
     crate::bytes(|| {
+        if kind == 8 {
+            let chord = loom_runtime::controls::keyboard::KeyChord::parse(std::str::from_utf8(input).ok()?)?;
+            let mut bytes = Vec::with_capacity(14 + chord.key.len());
+            bytes.extend(chord.code.to_le_bytes());
+            bytes.extend(chord.modifiers.to_le_bytes());
+            bytes.extend((chord.character as u32).to_le_bytes());
+            bytes.extend((chord.key.len() as u32).to_le_bytes());
+            bytes.extend(chord.key.as_bytes());
+            return Some(bytes);
+        }
         if kind == 6 {
             let (header, body) = input.split_first_chunk()?;
             let id = u64::from_le_bytes(*header);
@@ -209,7 +219,7 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
             return live::input(input);
         }
         if kind == 2 {
-            return manifest::standard();
+            return if input.is_empty() { manifest::standard() } else { manifest::invocation(input) };
         }
         let result = if kind == 3 {
             fixtures::plan(input)?
@@ -222,6 +232,11 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                 return Some(read_bytes_reply(&request));
             }
             match request.string("operation")? {
+                #[cfg(feature = "page-tests")]
+                operation @ ("hostProfile" | "library") => match profiles::packed(&request, operation) {
+                    Ok(bytes) => return Some(bytes),
+                    Err(error) => Err(error),
+                },
                 "toolSpecs" => Ok(tool_catalog::bind(&request)),
                 #[cfg(feature = "page-tests")]
                 "live" => live::call(&request),
@@ -329,6 +344,31 @@ fn read_bytes_reply(request: &loom_compiler::Value) -> Vec<u8> {
             reply.extend_from_slice(message.as_bytes());
             reply
         }
+    }
+}
+
+#[test]
+fn string_search_ranks_all_words_before_limiting_results() {
+    use loom_compiler::{Record, Value};
+    let mut request = Record::empty();
+    let items = [
+        ("Chat.Pin", "A"), ("Chat.PinRow", "B"), ("Pin.Chat", "C"),
+        ("Chat", "Pin"), ("Room", "Chat Pin"), ("Chat.Title", "Other"),
+        ("Café", "Écran"), ("Écran", "Cafe\u{301}"),
+    ];
+    request.set("strings", Value::Record(Record::from_pairs(items.map(|(k, v)| (k.into(), Value::string(v))))));
+    for (query, limit, keys) in [
+        ("CHAT.Pin", 9, &["Chat.Pin", "Chat.PinRow", "Pin.Chat", "Chat", "Room"][..]),
+        ("chat pin", 2, &["Chat.Pin", "Pin.Chat"]),
+        (" . ", 9, &[]),
+        ("cafe\u{301}", 2, &["Café", "Écran"]),
+    ] {
+        request.set("query", Value::string(query));
+        request.set("limit", Value::Int(limit));
+        let found = matches(&Value::Record(request.clone())).unwrap();
+        let rows = loom_compiler::json::parse(&found).unwrap();
+        let actual = rows.as_list().unwrap().iter().map(|row| row.as_list().unwrap()[0].as_str().unwrap());
+        assert_eq!(actual.collect::<Vec<_>>(), keys);
     }
 }
 

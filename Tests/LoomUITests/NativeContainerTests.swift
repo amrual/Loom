@@ -11,7 +11,7 @@ private class LibraryControl: LoomNativeControl {
         hitPolicy = policy
         view.wantsLayer = true
     }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class LibraryPlayer: LibraryControl, LoomNativePlaybackControl {
@@ -64,7 +64,7 @@ final class NativeContainerTests: XCTestCase {
         XCTAssertEqual(child.frame.width, 300)
         XCTAssertEqual(mask.locations, [0, 0.25, 0.75, 1])
         child.frame.size = CGSize(width: 100, height: 100)
-        slot.applySlot(try XCTUnwrap(view.element(id: "slot")))
+        slot.applySlot(try XCTUnwrap(view.element(id: "slot")).slot)
         XCTAssertEqual(mask.frame, child.bounds)
         set(view, "stops", .list([.double(0.5), .double(0.25)]))
         XCTAssertEqual(mask.locations, [0, 0.5, 0.5, 1])
@@ -73,7 +73,7 @@ final class NativeContainerTests: XCTestCase {
         XCTAssertNil(child.layer?.mask)
         let existing = CALayer()
         child.layer?.mask = existing
-        slot.applySlot(try XCTUnwrap(view.element(id: "slot")))
+        slot.applySlot(try XCTUnwrap(view.element(id: "slot")).slot)
         XCTAssertTrue(child.layer?.mask === existing)
     }
 

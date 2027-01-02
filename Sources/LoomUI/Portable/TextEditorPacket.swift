@@ -39,7 +39,7 @@ struct TextEditorPacket {
         bytes.append(contentsOf: value.utf8)
     }
 
-    mutating func units(_ values: [UInt16]) {
+    mutating func units(_ values: some Collection<UInt16>) {
         count(values.count)
         bytes.reserveCapacity(bytes.count + values.count * 2)
         for value in values {

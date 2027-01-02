@@ -84,6 +84,27 @@ fn a_strip_opens_at_its_leading_side() {
 }
 
 #[test]
+fn turning_an_open_page_keeps_the_row_of_a_list() {
+    let source = "ScrollView {
+    VStack(spacing: 0) {
+        for row in range(0, 30) {
+            HStack(spacing: 0) {
+                Rect().frame(width: 30, height: 20).id(\"row\" + str(row))
+                Spacer()
+            }.fillWidth()
+        }
+    }
+}.frame(width: 100, height: 80).id(\"list\")";
+    let mut view = open(source, &[], [100., 80.], false);
+    view.scroll_to(100.);
+    for (turned, x) in [(false, 0.), (true, 70.), (false, 0.)] {
+        view.surface.right_to_left = turned;
+        view.layout();
+        assert_eq!(view.visible(view.named("list"))["row5"], [x, 0., 30., 20.]);
+    }
+}
+
+#[test]
 fn rows_are_mirrored_and_a_long_strip_builds_those_at_its_right_end() {
     let rows = "state items = [1, 2, 3]
 ScrollView {
@@ -111,4 +132,47 @@ ScrollView(.horizontal) {
     let built = view.rows(0);
     assert!(built.len() < 40 && built.contains(&0) && built.contains(&5), "{built:?}");
     assert_eq!(["cell-0", "cell-1"].map(|id| left(&view, id)), [340., 276.]);
+}
+
+#[test]
+fn page_direction_keeps_horizontal_offsets_and_edges_relative_to_leading() {
+    use loom_runtime::session::{Event, Input};
+    let source = r#"import scroll
+state y = -1
+state g = null
+ScrollView(.horizontal, offset: $y) {
+    HStack(spacing: 0) {
+        Rect().fill("red").frame(width: 100, height: 10).id("first")
+        Rect().fill("blue").frame(width: 40, height: 10).id("second")
+        Rect().fill("red").frame(width: 160, height: 10)
+    }
+}.frame(width: 100, height: 10).geometry($g).id("s")
+on edge(name) { scroll.to("s", name, false) }
+on item(name) { scroll.to("second", name, false) }
+on by(points) { scroll.by("s", points, false) }"#;
+    for right_to_left in [false, true] {
+        let opening = Opening { right_to_left, trust: loom_runtime::model::Trust::Untrusted, size: [100., 60.], ..CHAT };
+        let mut view = View::new(source, &[], opening);
+        let check = |view: &View, leading: i64| {
+            let x = if right_to_left { 200 - leading } else { leading };
+            assert_eq!(view.offset(view.named("s"))[0], x as f64);
+            assert_eq!(view.value("y").as_double(), Some(leading as f64));
+            let geometry = view.value("g");
+            let fields = geometry.as_record().unwrap();
+            assert_eq!(fields.get("x").unwrap().as_double(), Some(leading as f64));
+            assert_eq!(fields.get("fromTrailing").unwrap().as_double(), Some((200 - leading) as f64));
+        };
+        check(&view, 0);
+        for (handler, argument, leading) in [
+            ("edge", Input::Text("trailing"), 200),
+            ("by", Input::Int(-50), 150),
+            ("edge", Input::Text("leading"), 0),
+            ("item", Input::Text("leading"), 100),
+            ("item", Input::Text("trailing"), 40),
+        ] {
+            let event = Event::Handler(handler, &[argument]);
+            view.page.step(&[event], &[], view.surface, &mut view.letters).unwrap();
+            check(&view, leading);
+        }
+    }
 }

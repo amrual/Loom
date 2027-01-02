@@ -12,7 +12,7 @@ final class VariableBlurTests: XCTestCase {
         return (view, window)
     }
 
-    private func layer(_ view: LoomMacPageView, id: String) throws -> LoomLayer { try XCTUnwrap(view.tree.descendant(id: id)?.renderObject as? LoomLayer) }
+    private func layer(_ view: LoomMacPageView, id: String) throws -> LoomLayer { try XCTUnwrap(view.mountedLayer(id)) }
 
     private func alpha(_ image: CGImage, row: Int) -> CGFloat {
         var pixel = [UInt8](repeating: 0, count: 4)
@@ -22,18 +22,18 @@ final class VariableBlurTests: XCTestCase {
     }
 
     func testMaskIsSolidThenFadesOverTheEdge() throws {
-        let image = try XCTUnwrap(LoomVariableBlur.maskImage(height: 100, edgeSize: 40, fade: .bottom, scale: 1))
+        let image = try XCTUnwrap(LoomVariableBlur.maskImage(height: 100, edgeSize: 40, fade: .bottom, maskHeight: 100, pixelWidth: 1, pixelHeight: 100))
         XCTAssertEqual(image.height, 100)
         XCTAssertEqual(alpha(image, row: 0), 1, accuracy: 0.01)
         XCTAssertEqual(alpha(image, row: 59), 1, accuracy: 0.01)
         XCTAssertLessThan(alpha(image, row: 99), 0.05)
-        let up = try XCTUnwrap(LoomVariableBlur.maskImage(height: 100, edgeSize: 40, fade: .top, scale: 1))
+        let up = try XCTUnwrap(LoomVariableBlur.maskImage(height: 100, edgeSize: 40, fade: .top, maskHeight: 100, pixelWidth: 1, pixelHeight: 100))
         XCTAssertLessThan(alpha(up, row: 0), 0.05)
         XCTAssertEqual(alpha(up, row: 99), 1, accuracy: 0.01)
     }
 
     func testMaskHeightIsCappedLikeEdgeEffectView() throws {
-        let image = try XCTUnwrap(LoomVariableBlur.maskImage(height: 5000, edgeSize: 60, fade: .bottom, scale: 2))
+        let image = try XCTUnwrap(LoomVariableBlur.maskImage(height: 5000, edgeSize: 60, fade: .bottom, maskHeight: 2048, pixelWidth: 2, pixelHeight: 4096))
         XCTAssertEqual(image.height, 4096)
         XCTAssertEqual(alpha(image, row: 0), 1, accuracy: 0.01)
         XCTAssertLessThan(alpha(image, row: image.height - 1), 0.05)
@@ -68,11 +68,13 @@ final class VariableBlurTests: XCTestCase {
         }
         ZStack {
             ZStack {
-                for i in range(maps) { Rect().frame(width: 60, height: 60).id("map" + str(i)) }
+                for i in range(maps) { Rect().fill(.accent).frame(width: 60, height: 60).id("map" + str(i)) }
             }.frame(width: 60, height: 60).backdrop(material: on ? "displacement" : nil, displacement: amount, blur: 0.5).id("lens")
         }
         """)
-        let host = try layer(view, id: "lens"), map = try layer(view, id: "map0")
+        let host = try XCTUnwrap(view.mountedLayer("lens"))
+        XCTAssertNil(host.surface?.glass)
+        let map = try XCTUnwrap(view.attachmentLayer(id: "map0")?.superlayer)
         let filter = { (host.filters?.first as? NSObject)?.value(forKey: "inputAmount") as? CGFloat }
         let backdrop = { host.sublayers?.first { String(describing: type(of: $0)) == "CABackdropLayer" } }
         XCTAssertEqual(filter(), 40)
@@ -82,7 +84,7 @@ final class VariableBlurTests: XCTestCase {
         view.runtime.handle("lens", [.bool(true), .double(24), .int(2)])
         view.updateNow()
         XCTAssertEqual(filter(), 24)
-        XCTAssertEqual(try layer(view, id: "map1").name, LoomBackdropDisplacement.mapName)
+        XCTAssertEqual(view.attachmentLayer(id: "map1")?.superlayer?.name, LoomBackdropDisplacement.mapName)
         view.runtime.handle("lens", [.bool(false), .double(24), .int(1)])
         view.updateNow()
         XCTAssertNil(host.filters?.first)
@@ -94,14 +96,8 @@ final class VariableBlurTests: XCTestCase {
 }
 
 final class GlassAncestorPressTests: XCTestCase {
-    private func root(_ source: String) throws -> Element {
-        try LoomTestPage(document: Document(data: LoomCompiler.compile(source).encoded()), trust: .app).root
-    }
-
-    private func find(_ root: Element, _ id: String) -> Element? { root.descendant(id: id) }
-
     func testFlaggedChildGlassTakesTheHitAreaPress() throws {
-        let root = try root("""
+        let root = try XCTUnwrap(LoomTestPage(document: document("""
         ZStack {
             ZStack {
                 ZStack {}.frame(width: 40, height: 40).glass(radius: 999, interactive: true, ancestorPress: true).id("glass")
@@ -110,12 +106,12 @@ final class GlassAncestorPressTests: XCTestCase {
                 ZStack {}.frame(width: 40, height: 40).glass(radius: 999, interactive: true).id("plain")
             }.frame(width: 64, height: 64).onTap { emit("tap") }.id("row")
         }
-        """)
-        let hit = try XCTUnwrap(find(root, "hit"))
-        XCTAssertTrue(LoomGlassTouchPlan.target(hit) === find(root, "glass"))
-        let row = try XCTUnwrap(find(root, "row"))
+        """), trust: .app).root)
+        let hit = try XCTUnwrap(root.descendant(id: "hit"))
+        let glass = try XCTUnwrap(root.descendant(id: "glass"))
+        XCTAssertTrue(LoomGlassTouchPlan.target(hit) === glass)
+        let row = try XCTUnwrap(root.descendant(id: "row"))
         XCTAssertNil(LoomGlassTouchPlan.target(row))
-        let glass = try XCTUnwrap(find(root, "glass"))
         XCTAssertTrue(LoomGlassTouchPlan.target(glass) === glass)
     }
 }

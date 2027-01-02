@@ -148,3 +148,76 @@ fn a_looping_image_emitter_does_not_wake_the_mac_page() {
     .unwrap();
     assert!(crate::free(answer.id) && crate::free(page));
 }
+
+#[test]
+fn hosted_emitter_placement_and_playback_do_not_restart_cells() {
+    use crate::page::{host, motion_tests};
+    let id = motion_tests::test_page(r#"state on = true
+        Particles(shape: "rectangle", mode: "outline", renderMode: "additive", x: 0.25, y: 0.8,
+            width: 0, height: 0.5, playing: on, duration: 0.5, birthRate: 4).frame(width: 100, height: 20)"#);
+    let update = |size, previous| crate::with_page_snapshot(id, |s| {
+        let (index, item) = s.session.instances().iter().enumerate().find(|(_, i)| i.kind == super::Kind::Particles as u8).unwrap();
+        let settings = item.properties.slice(s.session.properties()).unwrap().iter().find(|p| p.key == 82).unwrap().value;
+        host::emitter(&s, s.layout.element(index).unwrap(), settings, size, previous).unwrap()
+    }).unwrap();
+    let (first, key, playing) = update([100., 20.], None);
+    assert!(playing);
+    assert_eq!(first[1], 7);
+    let (moved, next, _) = update([80., 40.], Some((key, playing)));
+    assert_eq!(next, key);
+    assert_eq!(moved[1], 1);
+    let mut bytes = &moved[2..];
+    for number in [20_f64, 32., 0., 20.] {
+        assert_eq!(&bytes[..8], &number.to_le_bytes());
+        bytes = &bytes[8..];
+    }
+    for mode in ["rectangle", "outline", "additive"] {
+        assert_eq!(&bytes[4..4 + mode.len()], mode.as_bytes());
+        bytes = &bytes[4 + mode.len()..];
+    }
+    assert_eq!(bytes, &0.5_f64.to_le_bytes());
+    motion_tests::turn(id, false);
+    let (paused, next, playing) = update([80., 40.], Some((key, true)));
+    assert_eq!(next, key);
+    assert!(!playing);
+    assert_eq!(paused[1], 5);
+    assert_eq!(&paused[paused.len() - 8..], &0_f64.to_le_bytes());
+    assert!(crate::free(id));
+}
+
+#[test]
+fn an_embedded_layer_hosts_plain_and_paused_particles_without_a_budget() {
+    use crate::page::{Output, motion_tests, step};
+    let source = r#"state on = false
+        Particles(playing: on, duration: 0.5, birthRate: 4, lifetime: 2).frame(width: 80, height: 40)"#;
+    let page = motion_tests::hosted(motion_tests::test_page(source));
+    let mut packet = b"LPS1LPI1".to_vec();
+    packet.extend([6, 3, 0, 0, 0, 5, 6, 0, 0, 0]);
+    packet.extend_from_slice(b"render");
+    packet.extend([6, 8, 0, 0, 0]);
+    for n in [80_i64, 40, 1, 1, 2, 16 | 1024, 0, 2] {
+        packet.push(3);
+        packet.extend(n.to_le_bytes());
+    }
+    packet.extend([6, 0, 0, 0, 0]);
+    let reply = step(page, Some(&packet), Output::Advance);
+    assert_eq!(reply.state, crate::DONE);
+    if reply.id != 0 { assert!(crate::free(reply.id)); }
+    let mut presenter = super::Presenter::default();
+    for on in [false, true] {
+        motion_tests::turn(page, on);
+        crate::page::with_display(page, |s, labels| {
+            labels.direct = true;
+            let stamp = (s.session_id, s.revision, s.resources, 2_f64.to_bits(), (false, false));
+            let tree = presenter.collect_frame(s, 2., &mut None, Some(labels)).unwrap();
+            let emitter = &tree.nodes.iter().find(|(_, n)| n.style.kind == 13).unwrap().1;
+            let bytes = labels.label(emitter.resource_instance).unwrap();
+            assert_eq!(bytes[0], super::Kind::Particles as u8);
+            assert_eq!(bytes[1], if on { 5 } else { 7 });
+            assert_eq!(emitter.style.args[0], f64::from(on));
+            presenter.previous = tree;
+            presenter.stamp = Some(stamp);
+        }).unwrap();
+    }
+    assert!(crate::free(page));
+}

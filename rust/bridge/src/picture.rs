@@ -108,18 +108,22 @@ pub struct VectorPlacement {
 
 impl VectorPlacement {
     pub fn vector(self, width: usize, height: usize, current: u32, tint: u64, source: &[u8]) -> Option<Vec<u8>> {
+        use loom_render::vector::{VectorLimits, VectorPicture};
+        self.paint_vector(width, height, current, tint, || VectorPicture::decode(source, &VectorLimits::APP).ok())
+    }
+
+    pub fn paint_vector<'a>(self, width: usize, height: usize, current: u32, tint: u64, picture: impl FnOnce() -> Option<loom_render::vector::VectorPicture<'a>>) -> Option<Vec<u8>> {
         use loom_render::{
             Frame, geometry::Affine,
             list::{Surface, Trust},
             picture_layer::{CornerClip, PictureLayer},
             software,
-            vector::{VectorLimits, VectorPicture},
         };
         let placed = self.sx != 0. || self.sy != 0.;
         if width == 0 || height == 0 || placed && (self.sx == 0. || self.sy == 0. || width.max(height) > 4096 || width.checked_mul(height)? > 1 << 23) {
             return None;
         }
-        let mut vector = VectorPicture::decode(source, &VectorLimits::APP).ok()?;
+        let mut vector = picture()?;
         let margin = if placed && !vector.effects.is_empty() {
             let inside = Affine { a: self.sx, d: self.sy, tx: self.tx, ty: self.ty, ..Affine::IDENTITY };
             loom_render::vector::effect_margin(&vector, width as u32, height as u32, inside).ok()? as usize

@@ -1184,3 +1184,44 @@ fn next_due_skips_removed_sole_subscriber_during_nested_delivery() {
     assert_eq!(registry.next_due(1, 1.0, false), None);
     registry.end_delivery();
 }
+
+#[test]
+fn spring_damping_ratio_avoids_mass_stiffness_overflow_and_underflow() {
+    let unit_settling = Timing::settling(1.0, 1.0, 1.0);
+    let unit_duration = Timing::settling_duration(1.0, 1.0, 1.0);
+    let unit_progress = Timing::new(
+        Kind::Spring { mass: 1.0, stiffness: 1.0, damping: 1.0, spring_duration: 0.0 },
+        4.0,
+        0.0,
+    )
+    .progress(1.0);
+    let unit_residual = residual_spring(1.0, 1.0, 1.0, 0.0, 1.0);
+
+    for scale in [1e200, 1e308] {
+        let timing = Timing::new(
+            Kind::Spring { mass: scale, stiffness: scale, damping: scale, spring_duration: 0.0 },
+            4.0,
+            0.0,
+        );
+        assert!(timing.is_playable());
+        assert_eq!(Timing::settling(scale, scale, scale), unit_settling, "scale={scale}");
+        assert!(near(Timing::settling_duration(scale, scale, scale), unit_duration, 1e-12), "scale={scale}");
+        assert!(near(timing.progress(1.0), unit_progress, 1e-12), "scale={scale}");
+        assert!(near(residual_spring(scale, scale, scale, 0.0, 1.0), unit_residual, 1e-12), "scale={scale}");
+    }
+
+    for scale in [1e-160, 1e-200, 1e-308, f64::from_bits(1)] {
+        assert_eq!(Timing::settling(scale, scale, scale), unit_settling, "scale={scale}");
+        assert!(near(Timing::settling_duration(scale, scale, scale), unit_duration, 1e-12), "scale={scale}");
+        assert!(near(residual_spring(scale, scale, scale, 0.0, 1.0), unit_residual, 1e-12), "scale={scale}");
+    }
+
+    let tiny = Timing::new(
+        Kind::Spring { mass: 1e-10, stiffness: 1e-10, damping: 0.02, spring_duration: 0.0 },
+        4.0,
+        0.0,
+    );
+    let omega = (1e-10_f64 / 0.001).sqrt();
+    let expected = 1.0 - loom_animation_clock::remaining(omega, 1.0, 0.0, 1.0);
+    assert!(near(tiny.progress(1.0), expected, 1e-12));
+}

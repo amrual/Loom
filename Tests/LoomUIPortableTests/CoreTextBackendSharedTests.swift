@@ -126,7 +126,7 @@ final class CoreTextBackendSharedTests: XCTestCase {
         XCTAssertFalse(promoted === afterFontChange)
         XCTAssertEqual(backend.shapedCount, 4)
 
-        LoomTextShapers.current = LoomEstimatedTextShaper()
+        LoomTextShapers.current = previousShaper
         let afterShaperChange = try XCTUnwrap(backend.coreLayout(firstRequest, theme: .light))
         XCTAssertFalse(afterFontChange === afterShaperChange)
         XCTAssertEqual(backend.shapedCount, 5)

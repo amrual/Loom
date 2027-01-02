@@ -1265,6 +1265,19 @@ mod tests {
     }
 
     #[test]
+    fn invalid_zone_names_never_reach_the_host() {
+        fn host(question: u8, arguments: &[Input<'_>], say: Say<'_>) {
+            assert_eq!(question, 16);
+            assert!(arguments.is_empty());
+            places(2180, arguments, say);
+        }
+        let system = system(&host);
+        for name in ["America/New York", "GMT+05:30", "A.B", "Å", &"a".repeat(65)] {
+            assert_eq!(system.zone(Text(name)).unwrap(), None);
+        }
+    }
+
+    #[test]
     fn a_zone_the_formatter_does_not_know_is_named_by_the_system() {
         fn host(question: u8, arguments: &[Input<'_>], say: Say<'_>) {
             match (question, arguments) {
@@ -1286,6 +1299,33 @@ mod tests {
         assert_eq!(shown("HH:mm", 0), "HH:mm");
         assert_eq!(shown("Hmmz", TEMPLATE), "HH':'mm' EST'");
         assert_eq!(shown("Hmm", TEMPLATE), "Hmm");
+    }
+
+    #[test]
+    fn out_of_range_timestamps_do_not_overflow_or_fake_a_zone_name() {
+        fn host(question: u8, arguments: &[Input<'_>], say: Say<'_>) {
+            match (question, arguments) {
+                (16, _) => places(2220, arguments, say),
+                (1, [_, Text(pattern), ..]) => say(&[Text(pattern), Bool(true)]),
+                (13, [Int(1), Text("z"), Text("en"), Text("US/Eastern"), samples @ ..]) => {
+                    say(&vec![Text("EST"); samples.len()])
+                }
+                (9, _) => offsets(question, arguments, say),
+                _ => say(&[Null]),
+            }
+        }
+        let look = Look { pattern: Some("HH:mm z"), styles: [0, 0], calendar: 0 };
+        let sys = system(&host);
+        assert_eq!(sys.date(5., look, Text("en"), Text("US/Eastern")).unwrap().as_deref(), Some("HH':'mm' EST'"));
+        for seconds in [f64::NEG_INFINITY, -1e20, -1e15, f64::NAN, 1e15, 1e20, f64::INFINITY] {
+            assert_eq!(sys.zone_name("z", seconds, 2220, Text("en"), Text("US/Eastern")).unwrap(), None, "{seconds}");
+            assert_eq!(sys.zone_name("z", seconds, 2220, Text("en"), Text("UTC")).unwrap(), None, "{seconds}");
+            assert_eq!(
+                sys.date(seconds, look, Text("en"), Text("US/Eastern")).unwrap().as_deref(),
+                Some("HH':'mm' 'z"),
+                "{seconds}"
+            );
+        }
     }
 
     #[test]

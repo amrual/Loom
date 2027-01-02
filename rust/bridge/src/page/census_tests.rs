@@ -265,14 +265,38 @@ fn spans_and_a_step_slider_count() {
 }
 
 #[test]
+fn a_step_slider_shows_a_hand_only_over_a_step() {
+    use super::stage::{Reply, Stage};
+    use Input::{Bool, Double, Null, Text};
+    let mut stage = Stage::open(r#"
+        state v = 1
+        state changes = 0
+        VStack {
+            StepSlider(value: v, steps: ["1h", "1d", "1w", "Never"], markers: []).padding(h: 14, v: 12).fillWidth()
+                .onChange { v = newValue; changes = changes + 1 }.id("slider")
+        }.frame(width: 400)
+    "#);
+    stage.size = [400., 200.];
+    stage.draw(0., &[]);
+    let frame = stage.page(|live| live.page.control_frame(live.page.named_instance("slider").unwrap()).unwrap());
+    let cursor = |x| queries::query(stage.id, &[Text("cursor"), Double(frame.x + x), Double(frame.y + 47.),
+        Bool(true), Bool(false), Null, Bool(false), Bool(false), Bool(false)]);
+    assert_eq!(Reply(&cursor(256.).unwrap()).text(), "pointingHand");
+    assert_eq!(cursor(200.), None);
+}
+
+#[test]
 fn the_cursor_changes_at_the_same_point_as_pointer_content_appears_and_leaves() {
     let source = include_str!("../../../../Tests/Fixtures/pointer-live-content.loom");
     let host = PointerPage::at_size(source, 0, [300, 200], 1., 0);
     let mut page = Page { host, list: None, revision: None, flags: 0 };
     let cursor = |page: &Page, x, y| {
-        queries::query(page.host.0, &[Input::Text("cursor"), Input::Int(x), Input::Int(y),
-            Input::Bool(true), Input::Bool(false), Input::Null, Input::Bool(false),
-            Input::Bool(false), Input::Bool(false)]).map(|answer| answer[4..].to_vec())
+        let read = |buttons, x, y| queries::query(page.host.0, &[Input::Text("cursor"), x, y,
+            Input::Bool(buttons), Input::Bool(false), Input::Null, Input::Bool(false),
+            Input::Bool(false), Input::Bool(false)]).map(|answer| answer[4..].to_vec());
+        let explicit = read(false, Input::Double(x as f64), Input::Double(y as f64));
+        assert_eq!(explicit, read(true, Input::Int(x), Input::Int(y)));
+        explicit
     };
     assert_eq!(page.census(), 0);
     assert_eq!(cursor(&page, 120, 110), None);
@@ -391,6 +415,42 @@ fn views_that_overlap_count_until_the_last_one_leaves() {
     assert_eq!(page.census(), HOVER_COLOR | CURSOR);
     page.turn(&["outer"], false);
     assert_eq!(page.census(), 0);
+}
+
+#[test]
+fn only_a_rewritten_lazy_list_reports_a_style_refresh() {
+    let mut page = Page::open(r#"
+        state count = 400
+        state shift = 0
+        ScrollView {
+            VStack {
+                Rect().frame(height: 10 + shift)
+                List { for n in range(count) key n { Rect().frame(height: 20) } }
+            }
+        }
+    "#);
+    let refreshed = |page: &mut Page| {
+        let bytes = page.read("hostElements");
+        let mut records = &bytes[25..];
+        let count = u32_field(&mut records);
+        let mut lists = Vec::new();
+        for _ in 0..count {
+            records = &records[8..];
+            let rows = u32_field(&mut records);
+            let flags = records[0];
+            assert_eq!(flags & (1 | 16 | 32), 0);
+            if rows != u32::MAX {
+                lists.push((rows, flags & 4 != 0));
+            }
+            records = &records[1..];
+        }
+        lists
+    };
+    assert_eq!(refreshed(&mut page), [(400, true)]);
+    page.set("shift", Input::Int(5));
+    assert_eq!(refreshed(&mut page), [(400, false)]);
+    page.set("count", Input::Int(390));
+    assert_eq!(refreshed(&mut page), [(390, true)]);
 }
 
 #[test]
