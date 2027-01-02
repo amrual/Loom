@@ -2103,28 +2103,38 @@ mod tests {
 
     #[test]
     fn a_secret_text_and_one_the_host_keeps_in_place_never_wait() {
-        two(|cx, _, _| {
-            let page = page_of(7, "state word = \"\"\nTextField(\"Word\", text: $word).secure(true).frame(width: 200, height: 100).onChange { emit(\"changed\", \"typed!\") }");
-            open_pages(cx, &[(7, page)]);
-            let window = handle(7).unwrap();
-            OFFERS.set(Some(vec![1]));
-            told_to_wait(cx, page, window);
-            MOVES_TEXT.set(Some(0));
-            press_key(cx, window, "a->a");
-            assert_eq!(asked_keys(), ["text:a"], "a text the host keeps in place is heard at once");
-            MOVES_TEXT.set(None);
-            press_key(cx, window, "b->b");
-            assert_eq!(asked_keys(), ["text:b"], "so is one the host says nothing about");
-            MOVES_TEXT.set(Some(1));
-            OFFERS.take();
-            click(cx, window);
-            TOLD.take();
-            press_key(cx, window, "c->c");
-            draw(cx, window);
-            assert!(heard(&["typed!"]));
-            SHIELD.take();
-            assert!(loom_bridge::loom_bridge_free(page));
-        });
+        for is_secret in [true, false] {
+            two(|cx, _, _| {
+                let page = page_of(7, &format!("state word = \"\"\nTextField(\"Word\", text: $word).secure({is_secret}).frame(width: 200, height: 100)"));
+                open_pages(cx, &[(7, page)]);
+                let window = handle(7).unwrap();
+                OFFERS.set(Some(vec![1]));
+                told_to_wait(cx, page, window);
+                for refusal in [Some(0), None] {
+                    MOVES_TEXT.set(refusal);
+                    press_key(cx, window, "a->a");
+                    assert_eq!(asked_keys(), ["text:a"], "a text the host keeps in place, or says nothing about, is heard at once");
+                }
+                MOVES_TEXT.set(Some(1));
+                OFFERS.take();
+                click(cx, window);
+                let typed = |cx: &mut TestAppContext| {
+                    draw(cx, window);
+                    let shown = cx.update_window(window, |_, window, _| {
+                        enter(window);
+                        field::published().map(|(_, secure, text, ..)| (secure, text.chars().count()))
+                    }).unwrap();
+                    shown.unwrap()
+                };
+                assert_eq!(typed(cx), (is_secret, 0));
+                press_key(cx, window, "c->c");
+                assert_eq!(typed(cx), (is_secret, usize::from(is_secret)));
+                ends_waiting(cx, page, window, 0);
+                assert_eq!(typed(cx), (is_secret, 1));
+                SHIELD.take();
+                assert!(loom_bridge::loom_bridge_free(page));
+            });
+        }
     }
 
     #[test]
