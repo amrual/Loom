@@ -27,12 +27,12 @@ public extension Element {
     var appKitLayer: SimpleLayer? { renderObject as? SimpleLayer }
 }
 
-final class LoomMountedLayer {
-    let element: Element
+package final class LoomMountedLayer {
+    package let element: Element
     private var source: String
     var size: CGSize?
     var posed = LoomPosedLayer()
-    let hosted: LoomHostedLayer
+    package let hosted: LoomHostedLayer
     let motion: LoomHostedMotionLayer?
     let view: LoomLayerView
     private var shown = false
