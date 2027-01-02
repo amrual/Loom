@@ -1193,7 +1193,7 @@ fn a_page_hears_its_players_in_order_and_once() {
 
 #[test]
 fn a_search_field_starts_its_text_at_the_edge_its_first_letter_asks_for() {
-    use loom_runtime::{display::{Op, Step}, layout::style::Align};
+    use loom_runtime::{display::Op, layout::style::Align};
     for interface in [0, RIGHT_TO_LEFT] {
         let mut app = App::open(r#"
             state query = ""
@@ -1202,8 +1202,8 @@ fn a_search_field_starts_its_text_at_the_edge_its_first_letter_asks_for() {
         let search = app.named("search");
         let shown = |app: &App, typed: &str| {
             with_page_snapshot(app.id, |s| {
-                s.display.drawing().unwrap().commands.iter().find_map(|c| match c.step {
-                    Step::Content(Op::Text { align, .. }) => Some(align),
+                s.display.ops.iter().find_map(|op| match *op {
+                    Op::Text { align, .. } => Some(align),
                     _ => None,
                 })
             }).unwrap().unwrap_or_else(|| panic!("no text for {typed}"))
