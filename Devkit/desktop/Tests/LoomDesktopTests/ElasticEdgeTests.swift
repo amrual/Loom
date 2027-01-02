@@ -24,12 +24,6 @@ final class ElasticEdgeTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: now)
     }
 
-    private func pull(_ screen: Screen, _ dy: Double, dx: Double = 0, precise: Bool = true) {
-        now += 0.01
-        screen.scroll(point, dx: dx, dy: dy, precise: precise)
-        frame(screen, after: 0.01)
-    }
-
     private func list(_ screen: Screen) throws -> Element { try XCTUnwrap(find(screen, "list")) }
 
     private func offset(_ screen: Screen) throws -> CGFloat { try screen.shownOffset(of: list(screen)).y }

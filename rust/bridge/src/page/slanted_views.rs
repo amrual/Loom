@@ -606,3 +606,13 @@ fn a_swiped_row_moves_along_its_matrix() {
     let hit = hits.iter().find(|hit| hit.instance == row).unwrap();
     point([hit.point.x, hit.point.y], [90., 30.]);
 }
+
+#[test]
+fn the_pointer_moves_a_view_and_its_clicks_before_its_matrix() {
+    let mut stage = pointed(".pointerTransform(parallaxX: 40, raw: true).transform(matrix: [2, 0, 0, 1, 0, 0])");
+    let (pose, simple) = stage.last().unwrap();
+    point(apply(pose, [0., 0.]), [120., 90.]);
+    assert!(simple);
+    point(stage.hit([140., 100.]).unwrap(), [10., 10.]);
+    assert_eq!(stage.hit([100., 100.]), None);
+}

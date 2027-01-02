@@ -59,7 +59,7 @@ final class SceneTests: SceneTestCase {
         let screen = try make("on hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".frame(width: 200, height: 200)")
         for (x, asks) in [(20, true), (21, false), (100, true), (105, false), (30, true), (31, false)] {
             screen.frame(size, scale: 1, time: 0)
-            screen.move(CGPoint(x: x, y: 100), held: false)
+            screen.hover(CGPoint(x: x, y: 100), cause: .move)
             XCTAssertEqual(screen.awaitsFrame, asks, "\(x)")
         }
     }
@@ -101,17 +101,9 @@ final class SceneTests: SceneTestCase {
         prepareDesktopText()
         let screen = try make("on key(code, down) { emit(\"key\", code) }\nVStack { " + scene("Mesh(.box)")
             + ".frame(width: 200, height: 100); Text(\"Hello\").size(40).selectable().frame(width: 200, height: 100) }")
-        screen.frame(size, scale: 1, time: 0)
         let word = CGPoint(x: 40, y: 150)
-        screen.click(word, clicks: 2)
-        screen.click(word, button: 1)
-        XCTAssertNotNil(screen.openMenu)
-        screen.edit(0, session: 0, range: nil, text: "w", selected: nil)
-        XCTAssertEqual(events, [])
-        XCTAssertTrue(screen.takes("escape", modifiers: 0))
-        XCTAssertNil(screen.openMenu)
-        screen.edit(0, session: 0, range: nil, text: "w", selected: nil)
-        XCTAssertEqual(events, ["key w"])
+        _ = try pictureData(screen, steps: [.select(word, word, clicks: 2), .menu(word.x, word.y), .keyDown("w"), .key("escape"), .keyDown("e")])
+        XCTAssertEqual(events, ["key e"])
     }
 
     func testAPassedKeyIsNotHeld() throws {

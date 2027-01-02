@@ -95,7 +95,7 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
         let view = try show(plain)
         var held: [LoomModifierFlags] = []
         view.onUnconsumedScrollWheel = { held.append($0.eventModifiers); return true }
-        for mask: UInt32 in [0, 1, 4, 2 | 16, 2] { _ = stage.screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -40, precise: false, modifiers: mask) }
+        for mask: UInt32 in [0, 1, 4, 2 | 16, 2] { scroll(100, 100, 0, -40, false, modifiers: mask) }
         XCTAssertEqual(held, [[], .shift, .option, .command, .control])
     }
 
