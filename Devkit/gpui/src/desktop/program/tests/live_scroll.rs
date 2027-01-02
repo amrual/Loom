@@ -71,15 +71,13 @@ fn every_offset_of_a_live_scroll_is_told_before_its_end() {
             let heard = watched(&source, [200., 80.], |index, page, _| {
                 match index {
                     0 => {}
-                    1 => {
-                        page.wheel_by([100., 40.], [0., -20.]);
-                        match name {
-                            "action" => assert!(page.handle("jump", &[])),
-                            "key" => press(page, "end"),
-                            _ => assert!(page.set("tall", Input::Bool(false))),
-                        }
-                    }
-                    _ => match times.get(index as usize - 2) {
+                    1 => page.wheel_by([100., 40.], [0., -20.]),
+                    2 => match name {
+                        "action" => assert!(page.handle("jump", &[])),
+                        "key" => press(page, "end"),
+                        _ => assert!(page.set("tall", Input::Bool(false))),
+                    },
+                    _ => match times.get(index as usize - 3) {
                         Some(&time) => page.wait(time),
                         None => return false,
                     },
