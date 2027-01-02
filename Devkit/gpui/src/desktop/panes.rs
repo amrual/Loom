@@ -4702,6 +4702,16 @@ mod tests {
             wheel(cx);
             assert_eq!(emitted(&["wheel"]), ["wheel"]);
             assert!(places() == before, "the page under the pointer stands still");
+            press_key(cx, window, "escape");
+            draw(cx, window);
+            for touch_phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Moved] {
+                TOLD.take();
+                let event = gpui::ScrollWheelEvent { position: point(px(100.), px(90.)), delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))), touch_phase, ..Default::default() };
+                VisualTestContext::from_window(window, cx).simulate_event(event);
+                draw(cx, window);
+            }
+            assert!(places() != before, "a freed wheel scrolls the page again");
+            assert!(emitted(&["wheel"]).is_empty());
             close_all(cx, window, &pages);
         });
     }
