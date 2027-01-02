@@ -1433,8 +1433,9 @@ final class DesktopStageTests: LayerWindowTestCase {
             TextField("Next").id("next").frame(width: 200, height: 40)
         }
         """, keys: ["up", "down", "backspace", "enter", "tab"]) { name, args in heard.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        stage.screen.type("ab")
-        for key in ["up", "down", "backspace", "enter", "tab"] { try press(key) }
+        sendLed { loom_host_send_text(0, "ab", .max, .max) }
+        settle()
+        for key in ["up", "down", "backspace", "enter", "tab"] { try ledKey(key) }
         XCTAssertEqual(heard, ["field up", "field down", "got down", "field delete", "got delete", "field return", "got return", "submit", "field tab", "got tab"])
         XCTAssertEqual(view.runtime.value(of: "query"), .string("a"))
         XCTAssertEqual(view.focusedFieldId, "next")
@@ -1442,7 +1443,8 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func composingField(_ source: String = "state query = \"\"\non key(name, modifiers, repeated) { emit(\"got\", name, repeated) }\nSearchField(\"Find\", text: $query).id(\"field\").frame(width: 200, height: 40)", keys: [String] = ["down"], onEmit: ((String, [Value]) -> Void)? = nil) throws -> (view: LoomView, screen: Screen, field: TypedField) {
         let view = try fieldView(source, keys: keys, onEmit: onEmit), screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.typing)
-        screen.edit(1, session: field.session, range: nil, text: "に", selected: nil)
+        sendLed { loom_host_send_text(1, "に", .max, .max) }
+        settle()
         XCTAssertNotNil(field.edit.marked)
         return (view, screen, field)
     }
@@ -1468,17 +1470,18 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testWindowKeysLeaveMarkedTextAndMenusToTheField() throws {
         var heard: [String] = []
-        let (_, screen, field) = try composingField("on key(name) { emit(\"got\", name) }\nTextField(\"Name\").id(\"field\").frame(width: 200, height: 40)", keys: ["down", "enter"]) { name, args in heard.append(args.first?.text ?? name) }
-        try press("down")
+        let (_, screen, _) = try composingField("on key(name) { emit(\"got\", name) }\nTextField(\"Name\").id(\"field\").frame(width: 200, height: 40)", keys: ["down", "enter"]) { name, args in heard.append(args.first?.text ?? name) }
+        try ledKey("down")
         XCTAssertEqual(heard, [])
-        screen.edit(2, session: field.session, range: nil, text: "", selected: nil)
-        press(try screen.tapPoint("field"), button: 1)
+        sendLed { loom_host_send_text(2, "", .max, .max) }
+        settle()
+        try ledPress(try screen.tapPoint("field"), secondary: true)
         XCTAssertTrue(stage.screen.showsMenu)
-        try press("down")
+        try ledKey("down")
         XCTAssertEqual(heard, [])
-        try press("escape")
+        try ledKey("escape")
         XCTAssertFalse(stage.screen.showsMenu)
-        try press("enter")
+        try ledKey("enter")
         XCTAssertEqual(heard, ["return"])
     }
 
@@ -1498,27 +1501,29 @@ final class DesktopStageTests: LayerWindowTestCase {
             view.routesShortcutKeys = shortcuts
             draw()
             XCTAssertTrue(screen.routesKeys)
-            stage.screen.type("abc")
-            for key in ["home", "right", "delete", "end", "left", "backspace"] { try press(key) }
+            sendLed { loom_host_send_text(0, "abc", .max, .max) }
+            settle()
+            for key in ["home", "right", "delete", "end", "left", "backspace"] { try ledKey(key) }
             XCTAssertEqual(field.edit.text, "c")
-            for (key, modifiers) in [("end", 0), ("enter", 1)] as [(String, UInt32)] { try press(key, modifiers) }
-            stage.screen.type("d")
-            try press("up")
+            for key in ["end", "shift-enter"] { try ledKey(key) }
+            sendLed { loom_host_send_text(0, "d", .max, .max) }
+            settle()
+            try ledKey("up")
             XCTAssertEqual(field.edit.caret, 1)
-            try press("down")
+            try ledKey("down")
             XCTAssertEqual(field.edit.caret, 3)
-            for (key, modifiers) in [("enter", 0), ("a", 18), ("backspace", 0)] as [(String, UInt32)] { try press(key, modifiers) }
+            for key in ["enter", "ctrl-a", "backspace"] { try ledKey(key) }
         }
         XCTAssertEqual(heard, ["submit", "submit"])
         let pane = Pane(frame: CGRect(x: 0, y: 400, width: 100, height: 50))
         window.root.addSubview(pane)
         settle()
-        try press("tab")
+        try ledKey("tab")
         XCTAssertTrue(pane.steps.isEmpty)
         XCTAssertEqual(view.focusedFieldId, "code")
         var beeps = 0
         hold(Screen.beep, { beeps += 1 }) { Screen.beep = $0 }
-        for key in ["up", "down"] { try press(key) }
+        for key in ["up", "down"] { try ledKey(key) }
         XCTAssertEqual(beeps, 2)
         XCTAssertEqual(view.runtime.value(of: "code"), .string("12"))
         XCTAssertEqual(heard, ["submit", "submit"])
@@ -1538,8 +1543,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         for shortcuts in [false, true] {
             view.routesShortcutKeys = shortcuts
             draw()
-            try press("down")
-            try press("l", 18)
+            try ledKey("down")
+            try ledKey("ctrl-l")
         }
         XCTAssertEqual(heard, ["window", "field down field", "window", "field down field", "field l field"])
     }
@@ -3396,21 +3401,21 @@ final class DesktopStageTests: LayerWindowTestCase {
         """) { heard.append($0) }
         let points = [(10, 30), (40, 30), (10, 52), (10, 62)]
         XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "green"])
-        press(10, 30)
+        try ledPress(CGPoint(x: 10, y: 30))
         XCTAssertEqual(heard, ["film"])
         view.mediaFollowsScroll = true
         XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "green"])
         view.liftsContentOverMedia = true
         XCTAssertEqual(try colors(points, settled: true), ["red", "blue", "pink", "green"])
         heard = []
-        for (x, y) in [(10, 30), (40, 30), (10, 52), (10, 62)] as [(Float, Float)] { press(x, y) }
+        for (x, y) in [(10, 30), (40, 30), (10, 52), (10, 62)] { try ledPress(CGPoint(x: x, y: y)) }
         XCTAssertEqual(heard, ["label", "film", "bar"])
         view.scroll(id: "page", toOffset: 15, animated: false)
         XCTAssertEqual(try colors([(10, 5), (10, 15), (10, 30), (10, 40), (10, 62)], settled: true), ["paper", "red", "blue", "pink", "green"])
         heard = []
-        press(10, 5)
-        press(10, 15)
-        press(10, 30)
+        try ledPress(CGPoint(x: 10, y: 5))
+        try ledPress(CGPoint(x: 10, y: 15))
+        try ledPress(CGPoint(x: 10, y: 30))
         XCTAssertEqual(heard, ["label", "film"])
         view.scroll(id: "page", toOffset: 0, animated: false)
         view.liftsContentOverMedia = false
@@ -4935,9 +4940,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         var holds: [LoomTypingHold] = []
         for letter in text {
             if holds.count < clicks { holds.append(LoomTypingHold()) }
-            typeText(0, session: Screen.nextSession() - 1, text: String(letter))
+            sendLed { loom_host_send_text(0, String(letter), .max, .max) }
         }
-        if enter { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0) }
+        if enter { sendLed { _ = loom_host_send_key("enter", false, false) } }
         XCTAssertEqual([old.string, new.string], [draft, ""])
         if clicks > 1 { holds[0].end(opened: false) }
         XCTAssertEqual([old.string, new.string], [draft, ""])
@@ -6697,18 +6702,20 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAViewTellsWhenItsFieldHoldsUnfinishedText() throws {
         let source = "state name = \"\"\nVStack(alignment: .leading, spacing: 0) { TextField(\"Name\", text: $name).frame(width: 200, height: 30).id(\"name\") VStack { Rect().frame(width: 200, height: 200).id(\"spot\") } }"
         let view = try shownView(source)
-        try click("name", in: view)
+        try ledClick("name", in: view)
         XCTAssertEqual(view.focusedFieldId, "name")
         XCTAssertFalse(window.focusTarget === view)
         XCTAssertFalse(view.isComposingText)
         let surface = try XCTUnwrap(view.surface as? Screen), session = try XCTUnwrap(surface.editorSession)
-        surface.edit(1, session: session, range: nil, text: "に", selected: 1..<1)
+        sendLed { loom_host_send_text(1, "に", 1, 1) }
+        settle()
         XCTAssertEqual(surface.editorSession, session)
         XCTAssertTrue(view.isComposingText)
-        surface.edit(0, session: session, range: nil, text: "日", selected: nil)
+        sendLed { loom_host_send_text(0, "日", .max, .max) }
+        settle()
         XCTAssertEqual(view.runtime.value(of: "name"), .string("日"))
         XCTAssertFalse(view.isComposingText)
-        try click("spot", in: view)
+        try ledClick("spot", in: view)
         XCTAssertNil(view.focusedFieldId)
         XCTAssertTrue(window.focusTarget === view)
         let editor = LoomTypesetEditor()
@@ -7136,7 +7143,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testLettersTypedInTheWindowAreTheQueryOfTheFocusedSearchField() throws {
         let (view, _) = try shownSearchField()
         settle()
-        for letter in ["l", "a", "b"] { typeText(0, session: 0, text: letter) }
+        sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
         settle()
         XCTAssertEqual(view.runtime.value(of: "query"), .string("lab"))
     }
