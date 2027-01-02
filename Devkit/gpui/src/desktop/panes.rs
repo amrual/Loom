@@ -4933,7 +4933,12 @@ mod tests {
                     let told = TOLD.take();
                     let is_told = told.iter().any(|(_, told)| told.windows(name.len()).any(|part| part == name.as_bytes()));
                     let heard = HEARD.take();
-                    assert_eq!((is_told, heard.iter().any(|heard| heard == kind), heard.is_empty()), (is_page, !is_page, is_page), "{kind}: {heard:?}");
+                    assert_eq!(is_told, is_page, "{kind}: {heard:?}");
+                    let board: &[&str] = if *kind == "content" { &["content", "content"] } else { &[] };
+                    match is_page {
+                        true => assert_eq!(heard, board, "{kind}"),
+                        false => assert!(heard.iter().any(|heard| heard == kind), "{kind}: {heard:?}"),
+                    }
                 }
                 for (kind, event) in &others {
                     send(cx, event.clone());
