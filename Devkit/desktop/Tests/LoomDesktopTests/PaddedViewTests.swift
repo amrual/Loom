@@ -65,13 +65,4 @@ final class PaddedViewTests: XCTestCase {
         screen.perform(node, .reveal, value: .nan, text: "")
         XCTAssertEqual(scroll.scrollOffset.x, 337, accuracy: 0.001)
     }
-
-    func testTheMenuKeyOpensTheMenuInTheMiddleOfAPaddedControl() throws {
-        let screen = try open("Toggle(value: true).frame(width: 84, height: 24).padding(leading: 40).onTap {}.onMenu { emit(\"menu\", x, y, rootX, rootY) }.id(\"switch\")")
-        var events: [String] = []
-        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        screen.focusControl(try XCTUnwrap(screen.element(withId: "switch")))
-        screen.openFocusedMenu()
-        XCTAssertEqual(events, ["menu 62 12 62 12"])
-    }
 }

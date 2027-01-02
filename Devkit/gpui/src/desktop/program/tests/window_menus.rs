@@ -27,3 +27,24 @@ fn a_double_press_on_a_field_under_selectable_text_selects_nothing() {
         assert_eq!(heard, Vec::<String>::new(), "{field}");
     }
 }
+
+#[test]
+fn the_menu_key_opens_the_menu_in_the_middle_of_a_padded_control() {
+    let source = r#"
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 260, height: 400).onTap { emit("back") }
+            Toggle(value: true).frame(width: 84, height: 24).padding(leading: 40).onTap {}.onMenu { emit("menu", x, y, rootX, rootY) }.id("switch")
+        }"#;
+    let (heard, _) = film(source, [260., 400.], |index, page| {
+        match index {
+            0 => {
+                press(page, "tab");
+                press(page, "tab");
+            }
+            1 => press(page, "menu"),
+            _ => return false,
+        }
+        true
+    });
+    assert_eq!(heard, ["menu Double(62.0) Double(12.0) Double(62.0) Double(12.0)"]);
+}
