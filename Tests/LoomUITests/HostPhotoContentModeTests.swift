@@ -65,7 +65,7 @@ final class HostPhotoContentModeTests: XCTestCase {
         return try XCTUnwrap(context.makeImage())
     }
 
-    private func makeView(_ source: LoomImageSource, name: String) throws -> LoomView {
+    private func makeView(_ source: LoomImageSource, name: String) throws -> LoomMacPageView {
         let document = try LoomCompiler.compile("""
         state photo = ""
         state mode = "fit"
@@ -74,17 +74,15 @@ final class HostPhotoContentModeTests: XCTestCase {
             Image(photo).contentMode(mode).frame(width: 80, height: 80).id("image")
         }.frame(width: 80, height: 80)
         """)
-        let view = LoomView(document: document, initialState: ["photo": .string(name)],
+        return openPage(document: document, initialState: ["photo": .string(name)],
                             frame: NSRect(x: 0, y: 0, width: 80, height: 80), images: source)
-        view.updateNow()
-        return view
     }
 
-    private func layer(in view: LoomView) throws -> ImageLayer {
-        try XCTUnwrap(view.element(id: "image")?.renderObject as? ImageLayer)
+    private func layer(in view: LoomMacPageView) throws -> CALayer {
+        try XCTUnwrap(view.attachmentLayer(id: "image"))
     }
 
-    private func photoCoversTop(of view: LoomView) throws -> Bool {
+    private func photoCoversTop(of view: LoomMacPageView) throws -> Bool {
         let snapshot = try XCTUnwrap(view.snapshotImage(scale: 1))
         let color = try XCTUnwrap(NSBitmapImageRep(cgImage: snapshot).colorAt(x: 40, y: 8)?.usingColorSpace(.sRGB))
         return color.redComponent > 0.9 && color.blueComponent < 0.1

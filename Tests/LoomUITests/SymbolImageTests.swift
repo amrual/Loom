@@ -45,15 +45,15 @@ final class SymbolImageTests: XCTestCase {
         XCTAssertEqual(color, 0, "colour differs: \(message)")
     }
 
-    private func view(_ source: String, theme: LoomTheme = .light, scale: CGFloat) throws -> LoomView {
-        let view = try loomView(source, width: 120, height: 120, theme: theme)
-        view.setDeveloperRasterScale(scale)
+    private func view(_ source: String, theme: LoomTheme = .light, scale: CGFloat) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 120, height: 120, theme: theme)
+        _ = view.prepareScale(.init(percent: 100, backing: scale))
         view.updateNow()
         return view
     }
 
-    private func contents(_ view: LoomView, _ id: String) throws -> CGImage {
-        let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? ImageLayer)
+    private func contents(_ view: LoomMacPageView, _ id: String) throws -> CGImage {
+        let layer = try XCTUnwrap(view.attachmentLayer(id: id))
         let contents = try XCTUnwrap(layer.contents)
         return contents as! CGImage
     }
@@ -140,7 +140,7 @@ final class SymbolImageTests: XCTestCase {
             let reference = try XCTUnwrap(context.makeImage())
             let v = try view(##"VStack { Image("cube.transparent").symbol(size: 44, weight: .regular).contentMode("fit").color(color("#8E8E93FF", setAlpha: 0.7)).frame(width: 64, height: 64).id("a") }"##, scale: scale)
             assertSame(try contents(v, "a"), reference, "cube.transparent at \(scale)x")
-            XCTAssertEqual(try XCTUnwrap(v.element(id: "a")?.renderObject as? ImageLayer).contentsGravity, .resizeAspect)
+            XCTAssertEqual(try XCTUnwrap(v.attachmentLayer(id: "a")).contentsGravity, .resizeAspect)
             let element = try XCTUnwrap(v.element(id: "a"))
             assertSame(try XCTUnwrap(ImageLayer.image(for: element, size: CGSize(width: 64, height: 64), theme: .light, scale: scale)), reference, "flattened at \(scale)x")
         }
@@ -181,10 +181,10 @@ final class SymbolImageTests: XCTestCase {
     func testMissingSymbolWithoutFallbackDrawsNothing() throws {
         let v = try view(##"VStack { Image("loom.no.such.symbol").symbol(size: 10).color("#FF0000").frame(width: 12, height: 12).id("a"); Image("loom.no.such.symbol").symbol(weight: .bold).frame(width: 12, height: 12).id("b"); Image("loom.no.such.symbol").frame(width: 12, height: 12).id("c") }"##, scale: 1)
         for id in ["a", "b"] {
-            let layer = try XCTUnwrap(v.element(id: id)?.renderObject as? ImageLayer)
+            let layer = try XCTUnwrap(v.attachmentLayer(id: id))
             XCTAssertNil(layer.contents, id)
         }
-        XCTAssertNotNil((v.element(id: "c")?.renderObject as? ImageLayer)?.contents, "a plain missing image keeps its placeholder")
+        XCTAssertNotNil((v.attachmentLayer(id: "c"))?.contents, "a plain missing image keeps its placeholder")
     }
 
     func testMissingSymbolDrawsNothingInFlattenedAndTintedImagesAndKeepsItsFallbackDot() throws {
@@ -194,7 +194,7 @@ final class SymbolImageTests: XCTestCase {
         XCTAssertNil(try flat("b"))
         XCTAssertNotNil(try flat("c"))
         XCTAssertNotNil(try flat("d"), "a document that names a fallback draws what it drew before")
-        XCTAssertNotNil((v.element(id: "d")?.renderObject as? ImageLayer)?.contents)
+        XCTAssertNotNil((v.attachmentLayer(id: "d"))?.contents)
     }
 
     func testAnUnframedSizedSymbolHasItsNaturalSizeAndPixels() throws {

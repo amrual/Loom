@@ -1,3 +1,4 @@
+#if LOOM_PORTABLE
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -36,3 +37,4 @@ final class ProjectionThemeTests: XCTestCase {
         XCTAssertFalse(view.isCurrent(second))
     }
 }
+#endif

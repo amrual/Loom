@@ -392,8 +392,7 @@ fn a_drag_starts_beyond_the_threshold_and_then_accepts_every_point() {
     assert_eq!(scene.drag(false, 40.), Dragged::default(), "a move without a press does nothing");
     let moves = [(true, 0., false), (false, 5., false), (false, -5.5, true), (false, 0., true)];
     for (begins, x, resizes) in moves {
-        let point = Point { x: 300. + x, y: 100. };
-        assert_eq!(scene.drag(begins, x), Dragged { is_held: true, resizes, point }, "{x}");
+        assert_eq!(scene.drag(begins, x), Dragged { is_held: true, resizes, x: 300. + x }, "{x}");
     }
     assert_eq!(scene.steps(), [Step::EndResize, Step::BeginResize, Step::BeginResize]);
     assert!(scene.split.release());
@@ -405,20 +404,19 @@ fn a_drag_starts_beyond_the_threshold_and_then_accepts_every_point() {
 }
 
 #[test]
-fn a_point_is_told_from_the_side_of_the_list() {
+fn a_place_is_told_from_the_side_of_the_list() {
     let mut scene = Scene::dual(1000., 300.);
-    let point = Point { x: 640., y: 3. };
-    assert_eq!(scene.split.resize_point(point), point);
+    assert_eq!(scene.split.resize_x(640.), 640.);
     scene.rail(90., 56., false);
-    assert_eq!(scene.split.resize_point(point), point);
+    assert_eq!(scene.split.resize_x(640.), 640.);
     scene.change(|host| host.list_trails = true);
-    assert_eq!(scene.split.resize_point(point), Point { x: 360., y: 3. });
+    assert_eq!(scene.split.resize_x(640.), 360.);
 }
 
 #[test]
 fn opted_in_drags_tell_the_list_width_but_fold_at_the_pointer() {
     let minimums = Some(ColumnMinimums { list: 300., content: 380. });
-    let resize = |x| Act::Resize(Point { x, y: 87. });
+    let resize = Act::Resize;
     for (width, limits, rail, collapsed, pointer, expected) in [
         (1000., None, false, false, 420.5, vec![resize(420.5)]),
         (1000., minimums, false, false, 420.5, vec![resize(421.)]),
@@ -459,7 +457,7 @@ fn the_resize_cursor_keeps_its_direction_and_reserves_the_content_minimum() {
         let on_right = trails != rtl;
         let cursor = |scene: &Scene, logical_x| {
             let x = if on_right { 1000. - logical_x } else { logical_x };
-            scene.split.resize_cursor(scene.split.resize_point(Point { x, y: 3. }))
+            scene.split.resize_cursor(scene.split.resize_x(x))
         };
         assert_eq!(cursor(&scene, 620.), (true, !on_right));
         scene.change(|host| host.column_minimums = Some(ColumnMinimums { list: 300., content: 380. }));
@@ -1154,7 +1152,7 @@ fn a_pane_that_closes_during_a_resize_is_told_everything_once() {
         Act::Layout,
         Act::BeginResize,
         Act::Cursor,
-        Act::Resize(Point { x: 335., y: 0. }),
+        Act::Resize(335.),
         unmount(9, |removal| removal.animated = true),
         Act::Forget(9),
         Act::EndResize,

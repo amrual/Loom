@@ -6,10 +6,10 @@ import XCTest
 @testable import LoomUI
 
 final class PointerTransformTests: XCTestCase {
-    @MainActor private func rustView(_ source: String, size: CGSize) throws -> LoomView {
+    @MainActor private func rustView(_ source: String, size: CGSize) throws -> LoomMacPageView {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let document = try Document(data: LoomCompiler.compile(source).encoded())
-        return LoomView(document: document, frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
+        return openPage(document: document, frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
     }
 
     @MainActor func testAWindowDeallocatedUnderARunningClockIsNotObservedAgain() throws {
@@ -27,19 +27,19 @@ final class PointerTransformTests: XCTestCase {
         autoreleasepool {
             let window = makeWindow(view)
             view.updateNow()
-            XCTAssertEqual(view.rustPage?.isLive, true)
+            XCTAssertEqual(view.isLive, true)
             gone = window
             send(.mouseMoved, to: view, CGPoint(x: 150, y: 30), at: ProcessInfo.processInfo.systemUptime)
-            view.rustPage?.flushPendingSync()
-            XCTAssertTrue(view.frameClockRunning)
+            view.updateNow()
+            XCTAssertTrue(view.frameClock.isRunning)
         }
         XCTAssertNil(gone)
         XCTAssertNil(view.window)
-        XCTAssertFalse(view.frameClockRunning)
+        XCTAssertFalse(view.frameClock.isRunning)
         let next = makeWindow(view)
-        XCTAssertTrue(view.frameClockRunning, "the clock runs again in the next window")
+        XCTAssertTrue(view.frameClock.isRunning, "the clock runs again in the next window")
         next.contentView = nil
-        XCTAssertFalse(view.frameClockRunning)
+        XCTAssertFalse(view.frameClock.isRunning)
     }
 
     @MainActor func testPointerFramesReplayBitForBit() throws {
@@ -55,17 +55,19 @@ final class PointerTransformTests: XCTestCase {
             let view = try rustView(source, size: size)
             let probe = try SurfacePixelProbe(size: size, scale: 1)
             probe.root.addSublayer(try XCTUnwrap(view.layer))
-            let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-            XCTAssertEqual(view.rustPage?.isLive, true)
+            let clock = view.frameClock
+            clock.useManualTime(period: 1.0 / 120)
+            view.updateNow()
+            XCTAssertEqual(view.isLive, true)
             var samples = [[UInt8]]()
             for i in 0..<120 {
                 if i < 64 {
-                    send(.mouseMoved, to: view, CGPoint(x: 8 + i, y: 50 - i / 2), at: clock.time)
+                    send(.mouseMoved, to: view, CGPoint(x: 8 + i, y: 50 - i / 2), at: clock.frameTarget - 1)
                 }
                 if i == 64 {
-                    view.mouseExited(with: event(view, .mouseMoved, CGPoint(x: 71, y: 19), clicks: 0, pressure: 0, at: clock.time))
+                    view.mouseExited(with: event(view, .mouseMoved, CGPoint(x: 71, y: 19), clicks: 0, pressure: 0, at: clock.frameTarget - 1))
                 }
-                clock.advance()
+                clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
                 if i % 8 == 0 { samples.append(try probe.pixels()) }
             }
             return samples
@@ -91,10 +93,12 @@ final class PointerTransformTests: XCTestCase {
         """
         let view = try rustView(source, size: CGSize(width: 200, height: 120))
         view.media = { element, _ in element.style.image == "probe" ? probe : nil }
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 120)
+        view.updateNow()
         let window = makeWindow(view)
         defer { window.close() }
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertEqual(view.isLive, true)
         let probeLayer = try XCTUnwrap(probe.view.layer)
         let viewLayer = try XCTUnwrap(view.layer)
         let corners = [CGPoint(x: 0, y: 0), CGPoint(x: 30, y: 0), CGPoint(x: 0, y: 20), CGPoint(x: 30, y: 20)]
@@ -106,7 +110,7 @@ final class PointerTransformTests: XCTestCase {
             }
         }
         func checkMatch() throws -> [CGPoint] {
-            let twinLayer = try XCTUnwrap(view.rustPage?.layers(id: "twin").first)
+            let twinLayer = try XCTUnwrap(view.attachmentLayers(id: "twin").first)
             let native = place(probeLayer, flipped: probe.view.isFlipped)
             let expected = place(twinLayer, flipped: true)
             for (got, want) in zip(native, expected) {
@@ -116,8 +120,8 @@ final class PointerTransformTests: XCTestCase {
             return native
         }
         let rest = try checkMatch()
-        send(.mouseMoved, to: view, CGPoint(x: 180, y: 10), at: clock.time)
-        for _ in 0..<60 { clock.advance() }
+        send(.mouseMoved, to: view, CGPoint(x: 180, y: 10), at: clock.frameTarget - 1)
+        for _ in 0..<60 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertFalse(CATransform3DIsIdentity(probeLayer.transform))
         XCTAssertEqual(probeLayer.transform.m13, 0)
         XCTAssertEqual(probeLayer.transform.m23, 0)
@@ -125,10 +129,10 @@ final class PointerTransformTests: XCTestCase {
         XCTAssertEqual(probeLayer.transform.m43, 0)
         let tilted = try checkMatch()
         XCTAssertGreaterThan(zip(tilted, rest).map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 0, 2)
-        view.mouseExited(with: event(view, .mouseMoved, CGPoint(x: 180, y: 10), clicks: 0, pressure: 0, at: clock.time))
-        for _ in 0..<30 { clock.advance() }
+        view.mouseExited(with: event(view, .mouseMoved, CGPoint(x: 180, y: 10), clicks: 0, pressure: 0, at: clock.frameTarget - 1))
+        for _ in 0..<30 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         _ = try checkMatch()
-        for _ in 0..<180 { clock.advance() }
+        for _ in 0..<180 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         let settled = try checkMatch()
         for (got, want) in zip(settled, rest) {
             XCTAssertEqual(got.x, want.x, accuracy: 1e-4)

@@ -7,6 +7,7 @@ extension LoomPageView {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     public var loomBackingScale: Value { .double(Double(themeScale)) }
     public func loomObserveTheme(_ changed: @escaping () -> Void) -> () -> Void {
@@ -18,3 +19,4 @@ extension LoomView {
         themeListeners.notify()
     }
 }
+#endif

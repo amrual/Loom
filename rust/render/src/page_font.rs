@@ -313,22 +313,25 @@ impl<'a> PageFont<'a> {
         if cursor.is_some() {
             return Err(Error::Index);
         }
+        let mut inherited = table[inherited_slot as usize - 1];
         for (id, mut local) in chain.into_iter().rev() {
             if local.is_default() {
-                slots[id as usize] = inherited_slot;
+                if inherited_slot != 0 {
+                    slots[id as usize] = inherited_slot;
+                }
             } else {
-                local.inherit(table[inherited_slot as usize - 1]);
+                local.inherit(inherited);
+                inherited = local;
                 if table.len() < usize::from(u16::MAX) {
                     table.push(local);
                     inherited_slot = table.len() as u16;
                     slots[id as usize] = inherited_slot;
                 } else {
-                    font.inherit(local);
-                    return Ok(font);
+                    inherited_slot = 0;
                 }
             }
         }
-        font.inherit(table[inherited_slot as usize - 1]);
+        font.inherit(inherited);
         Ok(font)
     }
 }
@@ -366,5 +369,66 @@ mod tests {
             (child.size, child.weight, child.digits),
             (Some(15.), Some("heavy"), false)
         );
+    }
+
+    #[test]
+    fn read_indexed_inherits_closer_ancestors_when_the_table_is_full() {
+        use loom_compiler::Options;
+        use loom_runtime::{
+            binary::DecodeProfile,
+            document::decode,
+            model::Trust,
+        };
+        let source = r#"
+VStack {
+    VStack {
+        VStack {
+            Text("Hi")
+        }
+    }.fontSize(15).fontWeight("light")
+}.fontSize(30).fontWeight("heavy").fontDesign("rounded")
+"#;
+        let bytes = loom_compiler::compile(
+            source,
+            &Options {
+                trust: loom_compiler::Trust::App,
+                prelude: None,
+                libraries: &Default::default(),
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            },
+        )
+        .unwrap()
+        .document
+        .encoded()
+        .unwrap();
+        let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let session = Session::open(doc, Trust::App).unwrap();
+        let child = (session.instances().len() - 1) as u32;
+        let wrapper = session.instances()[child as usize].parent.unwrap();
+        let expected = PageFont::read(&session, child).unwrap();
+        assert_eq!(
+            (expected.size, expected.weight, expected.design),
+            (Some(15.), Some("light"), Some("rounded"))
+        );
+        for fill in [usize::from(u16::MAX), usize::from(u16::MAX) - 1] {
+            let mut slots = Vec::new();
+            let mut table = vec![PageFont::default(); fill];
+            let actual = PageFont::read_indexed(&mut slots, &mut table, &session, child).unwrap();
+            assert_eq!(
+                (actual.size, actual.weight, actual.design),
+                (expected.size, expected.weight, expected.design),
+                "fill={fill}"
+            );
+            let wrapped =
+                PageFont::read_indexed(&mut slots, &mut table, &session, wrapper).unwrap();
+            assert_eq!(
+                (wrapped.size, wrapped.weight, wrapped.design),
+                (expected.size, expected.weight, expected.design),
+                "wrapper fill={fill}"
+            );
+        }
     }
 }

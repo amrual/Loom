@@ -11,16 +11,16 @@ final class ElementShakeTests: LoomUITestCase {
         "a silent shake of an id that is not on screen stays quiet: testSilentShakeOfAMissingIdDoesNotBeep",
     ]
 
-    func make() throws -> LoomView {
+    func make() throws -> LoomMacPageView {
         let doc = try LoomCompiler.compile("""
         VStack(spacing: 0) { Text("Install").padding(8).background(.accent).id("install-update") }.padding(20)
         """)
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 100), trust: .app)
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 100), trust: .app)
         return shown(view)
     }
 
-    func shaken(_ view: LoomView) throws -> [Bool] {
-        try XCTUnwrap(view.rustPage).layers(id: "install-update").map { $0.animation(forKey: "position") != nil }
+    func shaken(_ view: LoomMacPageView) throws -> [Bool] {
+        view.attachmentLayers(id: "install-update").map { $0.animation(forKey: "position") != nil }
     }
 
     func countingBeeps(_ body: () throws -> Void) rethrows -> Int {

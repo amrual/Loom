@@ -404,12 +404,12 @@ final class LayerStageTests: LayerWindowTestCase {
             check(picture, (110 + index * 30, 60), is: mixed(under, over, drawnAs), filter ?? "no filter")
             check(picture, (110 + index * 30, 90), is: mixed(under, over, drawnAs, 0.5), "\(filter ?? "no filter") at half opacity")
         }
-        XCTAssertEqual(mixes, ["overlayBlendMode", "softLightBlendMode", "plusL", "overlayBlendMode", "softLightBlendMode", "plusL"])
+        XCTAssertEqual(mixes, ["overlayBlendMode", "softLightBlendMode", "plusL", "nonsenseBlendMode", "overlayBlendMode", "softLightBlendMode", "plusL", "nonsenseBlendMode"])
         layers.first?.compositingFilter = nil
         draw()
         picture = try captured()
         check(picture, (110, 60), is: over, "the filter is gone")
-        XCTAssertEqual(mixes.count, 5)
+        XCTAssertEqual(mixes.count, 7)
     }
 
     func testAPatternInADocumentIsMixedWithWhatTheDocumentDrewUnderIt() throws {

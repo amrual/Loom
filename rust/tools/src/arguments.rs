@@ -7,7 +7,6 @@ use loom_compiler::{Prelude, Trust};
 use loom_runtime::number::parse_double;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -332,66 +331,6 @@ impl Configured {
 }
 
 pub const OPTIONS: &[&str] = &["--repo", "--profile", "--prelude", "--library", "--trust"];
-pub fn launch(args: &[String], root: &Path, program: &str, flags: &[String]) -> Option<String> {
-    use crate::protocol::{encode, object};
-    use loom_compiler::Value;
-    let outcome = |status, stdout: &str, stderr: &str| {
-        Some(encode(&object([
-            ("exitCode", Value::Int(status)),
-            ("stdout", Value::string(stdout)),
-            ("stderr", Value::string(stderr)),
-        ])))
-    };
-    let usage = || help(program, flags, false);
-    let command = match args.get(1).map(String::as_str) {
-        Some("help" | "--help" | "-h") => return outcome(0, &usage(), ""),
-        None => return outcome(2, "", &usage()),
-        Some("tool") if args.len() == 2 => return outcome(2, "", &usage()),
-        Some("export-profile") if args.get(2).is_none_or(|s| s.starts_with('-')) => {
-            return outcome(2, "", &usage());
-        }
-        Some(command) => command,
-    };
-    let reason = match command {
-        "new" | "check" | "contract-test" | "graph" | "diff" | "find" | "ast" | "docs" | "test"
-        | "tree" | "validate" | "run" | "profile" | "budget" | "record" => {
-            format!("Use the Rust compiler for this command: loomc {command}")
-        }
-        "shot" | "query" | "previews" => format!(
-            "{program} {command} is only in the macOS {program}. On Linux and Windows use LoomDesktop --{command} from Devkit/desktop"
-        ),
-        "task" | "bench" => format!("{program} {command} is only in the macOS {program}"),
-        _ => return None,
-    };
-    if fs::metadata(root.join(command)).is_ok_and(|info| !info.is_dir()) {
-        return None;
-    }
-    if args.iter().any(|arg| arg == "--json") {
-        let message = encode(&object([
-            ("error", Value::string(&reason)),
-            ("ok", Value::Bool(false)),
-        ]));
-        outcome(2, &format!("{message}\n"), "")
-    } else {
-        outcome(2, "", &format!("{reason}\n"))
-    }
-}
-
-pub fn help(program: &str, flags: &[String], developer: bool) -> String {
-    use loom_compiler::command;
-    let text = if developer {
-        command::HELP.trim_end_matches('\n')
-    } else {
-        command::USAGE
-    };
-    let options = flags
-        .iter()
-        .map(|s| format!("[{s}]"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    text.replace("loomc", program)
-        .replace("[--host-prelude]", &options)
-}
 
 #[cfg(test)]
 mod numeric_tests {
@@ -421,7 +360,6 @@ mod numeric_tests {
 #[cfg(test)]
 mod host_tests {
     use super::*;
-    use loom_compiler::{json, language::Fields};
 
     #[test]
     fn shot_keeps_both_libraries_and_rejects_repeated_scenarios_and_unknown_options() {
@@ -455,20 +393,6 @@ mod host_tests {
             assert!(Arguments::parse("shot", bad, &["--scenario"], &[]).is_err());
             assert!(Arguments::for_host("shot", bad, "loomc", false).is_err());
         }
-    }
-
-    #[test]
-    fn a_missing_tool_name_prints_host_usage() {
-        let args = ["local", "tool"].map(str::to_owned);
-        let flags = ["--host-prelude".to_owned()];
-        let response = launch(&args, Path::new("."), "local", &flags).unwrap();
-        let report = json::read(response.as_bytes(), response.len(), 8, true).unwrap();
-        assert_eq!(report.integer("exitCode"), Some(2));
-        assert_eq!(report.string("stdout"), Some(""));
-        assert_eq!(
-            report.string("stderr"),
-            Some(help("local", &flags, false).as_str())
-        );
     }
 
     #[test]

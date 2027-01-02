@@ -20,7 +20,7 @@ final class InterfaceScaleTests: XCTestCase {
         root.wantsLayer = true
         root.autoresizesSubviews = true
         let source = FakeImageSource()
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = openPage(document: try LoomCompiler.compile("""
         state label = "Initial"
         ScrollView {
             VStack(spacing: 0) {
@@ -40,11 +40,11 @@ final class InterfaceScaleTests: XCTestCase {
         view.runtime.set("label", .string("Retained"))
         view.updateNow()
         let scroll = try XCTUnwrap(view.element(id: "scroll"))
-        let photo = try XCTUnwrap(view.element(id: "photo")?.renderObject as? CALayer)
-        let scrollLayer = try XCTUnwrap(scroll.renderObject as? CALayer)
+        let photo = try XCTUnwrap(view.attachmentLayer(id: "photo"))
+        let scrollLayer = try XCTUnwrap(view.attachmentLayers(id: "scroll").first)
         source.synchronous = false
-        view.scroll(scroll, toOffset: 140, animated: true, duration: 1)
-        XCTAssertNotNil(view.scrollFlight(of: scroll))
+        view.jumpRows(in: "scroll", to: 140, duration: 1)
+        XCTAssertEqual(view.shownScroll(in: "scroll")?.jumps, true)
         let label = try XCTUnwrap(view.element(id: "label"))
         for percent in [125, 200, 110, 100] {
             photo.add(CABasicAnimation(keyPath: "bounds"), forKey: LoomRowMotion.boundsKey)
@@ -52,9 +52,10 @@ final class InterfaceScaleTests: XCTestCase {
             controller.setPercent(percent)
             let metrics = controller.metrics(for: window)
             XCTAssertEqual(view.frame.width, 800 / metrics.factor, accuracy: 0.01)
+            _ = view.readElements()
             XCTAssertEqual(scroll.frame.width, view.bounds.width, accuracy: 0.01)
-            XCTAssertTrue(scroll.renderObject === scrollLayer)
-            XCTAssertTrue(view.element(id: "photo")?.renderObject === photo)
+            XCTAssertTrue(view.attachmentLayers(id: "scroll").first === scrollLayer)
+            XCTAssertTrue(view.attachmentLayer(id: "photo") === photo)
             XCTAssertEqual(photo.contentsScale, metrics.density)
             XCTAssertEqual(source.loads.last?.scale, metrics.density)
             source.loads.last?.update(nil, false)
@@ -63,14 +64,14 @@ final class InterfaceScaleTests: XCTestCase {
             source.loads.last?.update(replacement, true)
             XCTAssertTrue(photo.contents as AnyObject? === replacement)
             XCTAssertEqual(photo.animationKeys() ?? [], [])
-            XCTAssertEqual(view.layoutEngine.scale, metrics.density)
-            XCTAssertEqual(view.textSystem.scale, metrics.density)
+            XCTAssertEqual(view.renderer.scale, metrics.density)
+            XCTAssertEqual(view.text.scale, metrics.density)
             let hairline = try XCTUnwrap(view.element(id: "hairline"))
             XCTAssertEqual(view.element(id: "separator")?.frame.height, 1)
             XCTAssertEqual(hairline.frame.height, 0.5)
-            let ink = try XCTUnwrap(hairline.renderObject as? CALayer)
+            let ink = try XCTUnwrap(view.attachmentLayer(id: "hairline"))
             XCTAssertEqual(ink.bounds.height * metrics.density, 1, accuracy: 0.001)
-            XCTAssertNil(view.scrollFlight(of: scroll))
+            XCTAssertEqual(view.shownScroll(in: "scroll")?.jumps, false)
             XCTAssertEqual(scroll.scrollOffset.y, 140, accuracy: 0.01)
             XCTAssertEqual(label.style.text, "Retained")
             XCTAssertGreaterThan(view.renderPasses, before)
@@ -133,7 +134,7 @@ final class InterfaceScaleTests: XCTestCase {
         defer { window.close() }
         let root = try XCTUnwrap(window.contentView)
         root.wantsLayer = true
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = openPage(document: try LoomCompiler.compile("""
         Rect().fill(.accent).fillWidth().frame(height: 40).transition("fade").animation(duration: 0.3).keyframes(opacity: [0, 1], duration: 0.2).id("bar")
         """), frame: root.bounds)
         view.autoresizingMask = [.width, .height]
@@ -160,9 +161,10 @@ final class InterfaceScaleTests: XCTestCase {
             }
             XCTAssertEqual(window.frame, frame)
             XCTAssertEqual(view.renderPasses, before + 1)
+            _ = view.readElements()
             XCTAssertEqual(bar.frame.width, 800 / (percent == 0 ? 2 : CGFloat(percent) / 100), accuracy: 1)
             XCTAssertNil(root.layer?.animation(forKey: "interfaceScale"))
-            let layer = try XCTUnwrap(bar.renderObject as? CALayer)
+            let layer = try XCTUnwrap(view.attachmentLayer(id: "bar"))
             XCTAssertEqual(layer.animationKeys() ?? [], [])
             XCTAssertEqual(layer.bounds.width, bar.frame.width, accuracy: 1)
         }
@@ -194,8 +196,7 @@ final class InterfaceScaleTests: XCTestCase {
                 }.fillWidth()
             }.id("scroll")
             """, libraries: libraries, trust: .app)
-            let view = LoomView(document: document, context: context, frame: root.bounds)
-            view.trust = .app
+            let view = openPage(document: document, context: context, frame: root.bounds, trust: .app)
             if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
             view.autoresizingMask = [.width, .height]
             root.addSubview(view)
@@ -219,8 +220,8 @@ final class InterfaceScaleTests: XCTestCase {
             XCTAssertGreaterThan(scroll.scrollOffset.y, 0)
             let slider = try XCTUnwrap(view.element(id: "scale"))
             XCTAssertEqual(view.rect(of: slider).midY * 2, rect.midY, accuracy: 1)
-            let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-            XCTAssertEqual(layer.content.animationKeys() ?? [], [])
+            let layer = try XCTUnwrap(view.attachmentLayers(id: "scroll").first)
+            XCTAssertEqual(layer.animationKeys() ?? [], [])
             view.mouseDragged(with: try event(.leftMouseDragged, 0.15))
             view.mouseUp(with: try event(.leftMouseUp, 0.15))
             view.updateNow()
@@ -235,7 +236,7 @@ final class InterfaceScaleTests: XCTestCase {
         let root = try XCTUnwrap(window.contentView)
         let split = LoomSplit(frame: root.bounds)
         split.collapseToSingle = true
-        split.setProportion(LoomSplitProportion(min: 650, max: 1250), state: .dual)
+        split.setRange(min: 650, max: 1250, state: .dual)
         root.addSubview(split.view)
         split.layout()
         let original = window.frame
@@ -243,7 +244,7 @@ final class InterfaceScaleTests: XCTestCase {
         window.maxSize = maximum
         let controller = LoomWindowScale()
         controller.install(on: window, percent: 100) { _ in CGRect(origin: .zero, size: maximum) }
-        controller.attach(split.view, to: window)
+        controller.attach(try XCTUnwrap(split.view as? LoomMacPageView), to: window)
         let token = NotificationCenter.default.addObserver(forName: LoomWindowScale.didLayout, object: window, queue: nil) { _ in
             let frame = window.frame
             if split.state == .single {
@@ -330,19 +331,19 @@ final class InterfaceScaleTests: XCTestCase {
             window.isReleasedWhenClosed = false
             let root = try XCTUnwrap(window.contentView)
             root.autoresizesSubviews = true
-            let view = LoomView(document: doc, frame: root.bounds)
+            let view = openPage(document: doc, frame: root.bounds)
             view.autoresizingMask = [.width, .height]
             root.addSubview(view)
             controller.attach(view, to: window)
             controller.setMinimum(CGSize(width: 380, height: 400), for: window)
             view.updateNow()
-            let field = try XCTUnwrap(view.textField(for: XCTUnwrap(view.element(id: "editor"))))
-            return (field, field.convert(field.bounds, to: nil).height)
+            let field = try XCTUnwrap(view.pageRect(id: "editor"))
+            return (view, view.convert(field, to: nil).height)
         }
         controller.setPercent(200)
         for (field, height) in fields {
-            XCTAssertEqual(field.stringValue, "Retained")
-            XCTAssertEqual(field.convert(field.bounds, to: nil).height, height * 2, accuracy: 1)
+            XCTAssertEqual(field.value(of: "draft"), .string("Retained"))
+            XCTAssertEqual(field.convert(try XCTUnwrap(field.pageRect(id: "editor")), to: nil).height, height * 2, accuracy: 1)
             XCTAssertEqual(field.window?.minSize, CGSize(width: 380, height: 400))
             XCTAssertEqual(field.window?.frame, frame)
         }

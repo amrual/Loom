@@ -2,9 +2,9 @@ mod menu_panel;
 mod navigation;
 mod stack;
 
-use super::{Number, guard, lend, lend_mut, lend_optional, lend_written};
+use super::{Number, guard, lend, lend_mut, lend_written};
 use loom_animation_clock::{
-    self as clock, display, FramePacer, RatePreference, ResidualCurve, ResidualMotion,
+    self as clock, display, FramePacer, RatePreference,
 };
 use loom_motion::{Rect, modal};
 
@@ -73,97 +73,7 @@ control_calls! {
         }));
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ResidualTrack {
-    path_start: usize,
-    path_length: usize,
-    begin: f64,
-    duration: f64,
-    speed: f64,
-    first: f64,
-    second: f64,
-    a: f64,
-    b: f64,
-    c: f64,
-    d: f64,
-    residual: bool,
-    has_point: bool,
-    spring: bool,
-    eased: bool,
-}
-
-impl Number for ResidualTrack {}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ResidualShift {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    starts: bool,
-    moves: bool,
-    changes_height: bool,
-    changes_width: bool,
-    folded: bool,
-}
-
-impl ResidualShift {
-    fn of(motion: ResidualMotion, starts: bool, folded: bool) -> Self {
-        Self {
-            x: motion.x,
-            y: motion.y,
-            width: motion.width,
-            height: motion.height,
-            starts,
-            moves: motion.moves(),
-            changes_height: motion.changes_height(),
-            changes_width: motion.changes_width(),
-            folded,
-        }
-    }
-}
-
 control_calls! {
-    fn loom_residual_motion(
-        fx:f64, fy:f64, tx:f64, ty:f64, ow:f64, oh:f64, nw:f64, nh:f64,
-        now:f64, tracks:*const ResidualTrack, count:usize, paths:*const u8, paths_length:usize
-    ) -> ResidualShift = ResidualShift::default(), {
-        let Some(mut motion) = ResidualMotion::new((fx, fy), (tx, ty), (ow, oh), (nw, nh)) else {
-            return ResidualShift::default();
-        };
-        let folded = lend_optional(tracks, count, |tracks| {
-            lend_optional(paths, paths_length, |paths| {
-                let (Some(tracks), Some(paths)) = (tracks, paths) else { return false };
-                let Some(decoded) = tracks.iter().map(|track| {
-                    let end = track.path_start.checked_add(track.path_length)?;
-                    let slice = paths.get(track.path_start..end)?;
-                    let path = (!slice.is_empty()).then_some(slice);
-                    let curve = if track.spring {
-                        ResidualCurve::Spring { mass: track.a, stiffness: track.b, damping: track.c, velocity: track.d }
-                    } else if track.eased {
-                        ResidualCurve::Bezier(track.a, track.b, track.c, track.d)
-                    } else {
-                        ResidualCurve::Linear
-                    };
-                    Some(clock::ResidualTrack {
-                        path,
-                        residual: track.residual,
-                        has_point: track.has_point,
-                        first: track.first,
-                        second: track.second,
-                        begin: track.begin,
-                        duration: track.duration,
-                        speed: track.speed,
-                        curve,
-                    })
-                }).collect::<Option<Vec<_>>>() else { return false };
-                motion.fold_tracks(&decoded, now)
-            })
-        });
-        ResidualShift::of(motion, true, folded)
-    };
     fn loom_clock_bezier(a:f64, b:f64, c:f64, d:f64, progress:f64) -> f64 = 0., clock::bezier(a, b, c, d, progress);
 }
 
@@ -420,109 +330,4 @@ fn a_window_without_links_answers_through_the_border() {
     let mut links: [display::Link; 0] = [];
     let frame = loom_clock_window(&mut window, links.as_mut_ptr(), 0, 0., 0., false);
     assert_eq!((window.rate, frame.wait, frame.grace), (60, 0., 0.02));
-}
-
-#[cfg(test)]
-#[test]
-fn residual_motion_folds_tracks_and_guards_boundaries() {
-    let mut paths = Vec::new();
-    let mut add_path = |bytes: &[u8]| {
-        let start = paths.len();
-        paths.extend_from_slice(bytes);
-        (start, bytes.len())
-    };
-    let pos = add_path(b"position");
-    let height = add_path(b"bounds.size.height");
-    let width = add_path(b"bounds.size.width");
-    let opacity = add_path(b"opacity");
-    let foreign_bounds = add_path(b"bounds.origin");
-
-    let track = |(path_start, path_length), residual, has_point, first, second, begin, duration, speed| ResidualTrack {
-        path_start,
-        path_length,
-        begin,
-        duration,
-        speed,
-        first,
-        second,
-        a: 0.,
-        b: 0.,
-        c: 0.,
-        d: 0.,
-        residual,
-        has_point,
-        spring: false,
-        eased: false,
-    };
-
-    let idle = loom_residual_motion(0., 0., 0., 0., 10., 10., 10., 10., 12., std::ptr::null(), 0, std::ptr::null(), 0);
-    assert!(!idle.starts && !idle.folded && !idle.moves);
-
-    let plain = loom_residual_motion(4., 10., 4., 30., 10., 10., 10., 10., 12., std::ptr::null(), 0, std::ptr::null(), 0);
-    assert!(plain.starts && plain.moves && !plain.folded);
-    assert_eq!((plain.x, plain.y), (0., -20.));
-
-    let one = [track(pos, true, true, 8., 12., 10., 4., 1.)];
-    let unfolded = loom_residual_motion(0., 0., 0., 10., 10., 10., 10., 10., 11., one.as_ptr(), one.len(), paths.as_ptr(), paths.len());
-    assert!(unfolded.starts && !unfolded.folded && unfolded.y == -10.);
-
-    let disturbed = [
-        track(pos, true, true, 8., 12., 10., 4., 1.),
-        track(height, true, false, 6., 0., 10., 4., 1.),
-        track(foreign_bounds, false, false, 0., 0., 10., 4., 1.),
-    ];
-    let blocked = loom_residual_motion(0., 0., 0., 10., 10., 10., 10., 10., 11., disturbed.as_ptr(), disturbed.len(), paths.as_ptr(), paths.len());
-    assert!(blocked.starts && !blocked.folded && blocked.x == 0. && blocked.y == -10. && blocked.height == 0.);
-
-    let ease_out = ResidualTrack {
-        a: 0.,
-        b: 0.,
-        c: 0.58,
-        d: 1.,
-        eased: true,
-        ..track(height, true, false, 10., 0., 10., 2., 1.)
-    };
-    let spring = ResidualTrack {
-        a: 1.,
-        b: 100.,
-        c: 12.,
-        d: 0.,
-        spring: true,
-        ..track(width, true, false, -20., 0., 10., 2., 1.)
-    };
-    let combined = [
-        track(pos, true, true, 8., 40., 10., 4., 1.),
-        ease_out,
-        spring,
-        track(opacity, false, false, 1., 0., 10., 4., 1.),
-        track((0, 0), false, false, 0., 0., 10., 4., 1.),
-    ];
-    let folded = loom_residual_motion(0., 0., 0., 30., 100., 50., 100., 50., 11., combined.as_ptr(), combined.len(), paths.as_ptr(), paths.len());
-    let expected_height = 10. * (1. - clock::bezier(0., 0., 0.58, 1., 0.5));
-    let expected_width = -20. * (1. - clock::residual_spring(1., 100., 12., 0., 1.));
-    assert!(folded.starts && folded.folded && folded.moves && folded.changes_height && folded.changes_width);
-    assert!((folded.x - 6.).abs() <= 1e-12);
-    assert!(folded.y.abs() <= 1e-12);
-    assert!((folded.height - expected_height).abs() <= 1e-12);
-    assert!((folded.width - expected_width).abs() <= 1e-12);
-
-    let cancel = [
-        track(pos, true, true, 0., 20., 0., 4., 1.),
-        track(pos, true, true, 0., 10., 0., 4., 1.),
-    ];
-    let settled = loom_residual_motion(0., 0., 0., 30., 10., 10., 10., 10., 11., cancel.as_ptr(), cancel.len(), paths.as_ptr(), paths.len());
-    assert!(settled.starts && settled.folded && !settled.moves && !settled.changes_height && !settled.changes_width);
-
-    let bad_offset = [
-        track((paths.len(), 1), true, true, 8., 12., 10., 4., 1.),
-        track((usize::MAX, 2), true, true, 8., 12., 10., 4., 1.),
-    ];
-    let safe_bad = loom_residual_motion(0., 0., 0., 10., 10., 10., 10., 10., 11., bad_offset.as_ptr(), bad_offset.len(), paths.as_ptr(), paths.len());
-    assert!(safe_bad.starts && !safe_bad.folded && safe_bad.y == -10.);
-
-    let null_tracks = loom_residual_motion(0., 0., 0., 10., 10., 10., 10., 10., 11., std::ptr::null(), 2, paths.as_ptr(), paths.len());
-    assert!(null_tracks.starts && !null_tracks.folded && null_tracks.y == -10.);
-
-    let null_paths = loom_residual_motion(0., 0., 0., 10., 10., 10., 10., 10., 11., combined.as_ptr(), combined.len(), std::ptr::null(), 4);
-    assert!(null_paths.starts && !null_paths.folded && null_paths.y == -10.);
 }

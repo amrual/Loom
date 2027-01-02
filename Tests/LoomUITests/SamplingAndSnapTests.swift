@@ -31,10 +31,10 @@ final class SamplingAndSnapTests: LoomUITestCase {
         }.frame(width: 40, height: 4)
         """).encoded())
         let size = CGSize(width: 40, height: 4)
-        let view = LoomView(document: document, theme: theme, frame: CGRect(origin: .zero, size: size))
+        let view = openPage(document: document, theme: theme, frame: CGRect(origin: .zero, size: size))
         view.backgroundToken = "clear"
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "ramp")?.renderObject as? CALayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "ramp"))
         let probe = try SurfacePixelProbe(size: size, scale: 1)
         probe.root.addSublayer(try XCTUnwrap(view.layer))
         func row() throws -> [UInt8] {
@@ -74,7 +74,7 @@ final class SamplingAndSnapTests: LoomUITestCase {
             if shown { Media("paint:ramp").frame(width: 40, height: 20).sampling("nearest").id("media") }
         }.frame(width: 40, height: 20)
         """).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 40, height: 20), layers: { _ in host }, trust: .app)
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 40, height: 20), layers: { _ in host }, trust: .app)
         keepWindow(view, deferred: true)
         view.updateNow()
         XCTAssertNotNil(host.layer.superlayer)
@@ -88,7 +88,7 @@ final class SamplingAndSnapTests: LoomUITestCase {
     }
 
     func testPixelSnapFalseKeepsFractionalFramesAndExactCentring() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state snap = false
         VStack(spacing: 0) {
             ZStack { Rect().fill("blue").frame(width: 82.796, height: 52.5).pixelSnap(snap).id("card") }.frame(width: 120, height: 80)
@@ -100,18 +100,18 @@ final class SamplingAndSnapTests: LoomUITestCase {
         let card = try XCTUnwrap(view.element(id: "card"))
         let row = try XCTUnwrap(view.element(id: "row"))
         for scale: CGFloat in [1, 2] {
-            view.setDeveloperRasterScale(scale)
+            _ = view.prepareScale(.init(percent: 100, backing: scale))
             view.runtime.set("snap", .bool(false))
-            view.renderDeveloperFrame()
-            var layer = try XCTUnwrap(card.renderObject as? CALayer)
+            view.updateNow()
+            var layer = try XCTUnwrap(view.attachmentLayer(id: "card"))
             XCTAssertEqual(layer.bounds.width, 82.796, accuracy: 0.0001)
             XCTAssertEqual(layer.bounds.height, 52.5, accuracy: 0.0001)
             XCTAssertEqual(view.rect(of: card).minX, (120 - 82.796) / 2, accuracy: 0.0001)
             XCTAssertEqual(view.rect(of: card).minY, (80 - 52.5) / 2, accuracy: 0.0001)
             XCTAssertEqual(view.rect(of: row).minY - 80, (10 - 7.3) / 2, accuracy: 0.0001)
             view.runtime.set("snap", .bool(true))
-            view.renderDeveloperFrame()
-            layer = try XCTUnwrap(card.renderObject as? CALayer)
+            view.updateNow()
+            layer = try XCTUnwrap(view.attachmentLayer(id: "card"))
             XCTAssertEqual(layer.bounds.width, 83, accuracy: 0.0001)
             XCTAssertEqual(view.rect(of: card).minX, 18, accuracy: 0.0001)
             XCTAssertEqual(view.rect(of: row).minY - 80, 1, accuracy: 0.0001)

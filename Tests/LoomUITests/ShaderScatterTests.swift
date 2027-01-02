@@ -81,16 +81,19 @@ final class ShaderScatterTests: XCTestCase {
     @MainActor func testAnElementCountsTheShaderFramesItShows() throws {
         guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let document = try LoomCompiler.compile(##"Rect().fill("#FF0000").frame(width: 8, height: 4).layerEffect("scatter", [2], [0.5], animated: true).id("target")"##, trust: .app)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        clock.advance()
-        let target = try XCTUnwrap(view.element(id: "target"))
-        let before = target.shownShaderFrames
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
+        view.updateNow()
+        let target = try XCTUnwrap(view.mountedLayer("target")?.shader)
+        target.useManualTime(clock)
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
+        let before = target.shown
         for _ in 0..<4 {
-            clock.advance()
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
-        XCTAssertGreaterThan(target.shownShaderFrames, before)
+        XCTAssertGreaterThan(target.shown, before)
     }
     #endif
 }

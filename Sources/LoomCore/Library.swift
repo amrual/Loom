@@ -107,10 +107,6 @@ public final class LoomFunction: Equatable {
                   example: examples?.first, sensitive: input.text().flatMap(LoomSensitivity.init(named:)), summary: summary)
     }
 
-    public func withAccess(_ access: LoomAccess) -> LoomFunction {
-        LoomFunction(name, parameters, parameterTypes: parameterTypes, optional: optional, kind: kind, access: access, returnType: returnType, permission: permission, example: example, sensitive: sensitive, summary: summary)
-    }
-
     public func renamed(_ name: String, sensitive: LoomSensitivity?) -> LoomFunction {
         LoomFunction(name, parameters, parameterTypes: parameterTypes, optional: optional, kind: kind, access: access, returnType: returnType, permission: permission, example: example, sensitive: self.sensitive ?? sensitive, summary: summary)
     }
@@ -196,13 +192,12 @@ public final class LoomCallToken {
         lock.unlock()
     }
 
-    @discardableResult
-    public func claimTimeout() -> Bool {
+    public func cancel() {
         let handlers: [() -> Void]
         lock.lock()
         if completed {
             lock.unlock()
-            return false
+            return
         }
         completed = true
         cancelled = true
@@ -210,11 +205,6 @@ public final class LoomCallToken {
         cancelHandlers = []
         lock.unlock()
         for h in handlers { h() }
-        return true
-    }
-
-    public func cancel() {
-        _ = claimTimeout()
     }
 
     public func onCancel(_ handler: @escaping () -> Void) {

@@ -314,11 +314,11 @@ impl Editor {
                     }
                 }
             } else {
-                let mut at = 0;
-                table.rows.retain(|_| {
-                    at += 1;
-                    !(first..=last).contains(&(at - 1))
-                });
+                for row in (first..=last.min(count - 1)).rev() {
+                    if table.rows.len() > 1 {
+                        remove_row(&mut table, row);
+                    }
+                }
                 if let Some(top) = table.rows.first_mut()
                     && !header(top)
                 {
@@ -499,5 +499,37 @@ fn remove_column(table: &mut Table, column: usize) {
     gone.sort_unstable();
     for (row, index) in gone.into_iter().rev() {
         table.rows[row].cells.remove(index);
+    }
+}
+
+fn remove_row(table: &mut Table, row: usize) {
+    let map = Map::new(table);
+    let mut moved = Vec::new();
+    for anchor in map.covering(|anchor| (anchor.row..anchor.row + anchor.row_span).contains(&row)) {
+        if anchor.row < row {
+            table.rows[anchor.at.0].cells[anchor.at.1].row_span = (anchor.row_span - 1) as u32;
+        } else if anchor.row_span > 1 {
+            moved.push((anchor.column, anchor.at.1, (anchor.row_span - 1) as u32));
+        }
+    }
+    let removed = table.rows.remove(row);
+    if !moved.is_empty() {
+        let mut removed: Vec<Option<Cell>> = removed.cells.into_iter().map(Some).collect();
+        let mut existing: Vec<Option<Cell>> =
+            std::mem::take(&mut table.rows[row].cells).into_iter().map(Some).collect();
+        let mut cells = Vec::new();
+        for anchor in map.anchors.iter().filter(|anchor| anchor.row == row + 1) {
+            if let Some(cell) = existing.get_mut(anchor.at.1).and_then(Option::take) {
+                cells.push((anchor.column, cell));
+            }
+        }
+        for (column, index, span) in moved {
+            if let Some(mut cell) = removed.get_mut(index).and_then(Option::take) {
+                cell.row_span = span;
+                cells.push((column, cell));
+            }
+        }
+        cells.sort_unstable_by_key(|(column, _)| *column);
+        table.rows[row].cells = cells.into_iter().map(|(_, cell)| cell).collect();
     }
 }

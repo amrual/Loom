@@ -1,8 +1,13 @@
+use std::cell::Cell;
 use super::{super::{access as screen_access, field, media::tests::exclusive}, *};
 use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Pixels, Point, point, px};
 use loom_compiler::{Options, libraries::{Libraries, Library}};
 
+mod text_menus;
+
 type Heard = Rc<RefCell<Vec<String>>>;
+
+mod switch;
 
 struct Told(Heard);
 
@@ -107,6 +112,21 @@ impl Program for Told {
 
 pub(super) fn film(source: &str, size: [f32; 2], step: impl FnMut(u32, &Page) -> bool) -> (Vec<String>, image::RgbaImage) {
     film_with(source, size, None, step)
+}
+
+pub(super) fn watched(source: &str, size: [f32; 2], mut step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<String> {
+    let _guard = exclusive();
+    let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let document = Document {
+        bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, background: None, glass: None,
+        state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(), pictures: Rc::new(|_| None),
+        models: Vec::new(), sounds: None, fonts: None, menu: None, is_fixture: false, checks_words: false,
+    };
+    let heard = Heard::default();
+    let told = heard.clone();
+    picture(document, size, 1., Told(heard.clone()), |index, page| step(index, page, &told)).unwrap();
+    heard.take()
 }
 
 fn film_with(source: &str, size: [f32; 2], menu: Option<MenuPage>, step: impl FnMut(u32, &Page) -> bool) -> (Vec<String>, image::RgbaImage) {
@@ -559,6 +579,25 @@ fn a_picture_leaves_out_a_page_that_holds_a_secret() {
     assert_eq!(colors(&[&secret]), 1);
     assert_eq!(colors(&[&secret, &letter, &name]), 1);
     assert!(colors(&[&secret, &name]) > 1);
+    let (_, picture) = film(source, [200., 120.], |_, page| {
+        assert!(page.with(|page| page.write_secret_text("password", "test").unwrap()).unwrap());
+        false
+    });
+    assert!(picture.pixels().all(|pixel| pixel == picture.get_pixel(0, 0)));
+}
+
+#[test]
+fn a_page_with_guarded_content_asks_for_the_shield_by_itself() {
+    for guarded in [false, true] {
+        let asked = std::cell::Cell::new(None);
+        film(&format!("Rect().fill(.blue).frame(width: 40, height: 40).preventsCapture({guarded})"), [40., 40.], |index, page| {
+            if index == 1 {
+                asked.set(Some(page.0.is_secret.get()));
+            }
+            index < 2
+        });
+        assert_eq!(asked.get(), Some(guarded));
+    }
 }
 
 #[test]
@@ -930,12 +969,26 @@ fn a_command_of_the_edit_menu_runs_once_and_the_menu_keeps_no_input_after_it() {
     assert_eq!(heard, [r#"typed Text("h")"#, r#"typed Text("hi")"#, r#"typed Text("hihi")"#, r#"typed Text("x")"#, "tapped", r#"typed Text("y")"#]);
 }
 
+mod copy_menu;
+mod file_drag;
+mod finger;
+mod held_keys;
+mod live_scroll;
+mod pinch;
+mod press;
+mod return_key;
+mod secret_dots;
+mod timers;
+
+#[cfg(feature = "desktop-tools")]
+mod document_menu;
+
 #[cfg(feature = "desktop-tools")]
 mod hovered_submenu {
     use super::*;
     use loom_tools::{json, runner::{menus::{self, Menu}, values::with_inputs}};
 
-    struct Real(Menu);
+    pub(super) struct Real(pub(super) Menu);
 
     impl MenuRows for Real {
         fn rows(&self, level: u64) -> Vec<MenuRow> {
@@ -957,7 +1010,7 @@ mod hovered_submenu {
 
     type Rect = [f64; 4];
 
-    fn part(page: &Page, level: usize, row: usize) -> Option<Rect> {
+    pub(super) fn part(page: &Page, level: usize, row: usize) -> Option<Rect> {
         let (page, [left, top]) = page.levels().get(level)?.clone();
         let frame = page.element_frame(&format!("menu.{row}"))?;
         Some([left + frame.x, top + frame.y, frame.width, frame.height])
@@ -1170,6 +1223,8 @@ fn a_page_gives_its_pointer_to_the_inner_page_under_it() {
 
 mod gestures;
 mod hosted_page;
+mod inner_hover;
+mod wheel_in_rows;
 
 const TYPES: &str = r#"
     state text = ""
@@ -1189,6 +1244,12 @@ const HOLDS_TWO: &str = r#"
         Media("two").frame(width: 200, height: 40)
     }.frame(width: 200, height: 120, alignment: .top)
 "#;
+
+mod field_menu;
+mod inner_menus;
+mod page_clock;
+mod page_rules;
+mod row_wheel;
 
 fn put_inside(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) -> Page {
     let bytes = loom_compiler::compile(source, &Options {
@@ -1940,22 +2001,26 @@ fn the_right_press_goes_to_the_inner_page_under_it() {
 }
 
 #[test]
-fn a_right_press_on_a_field_of_an_inner_page_takes_the_keys_there_and_opens_no_menu() {
+fn a_right_press_on_a_field_of_an_inner_page_takes_the_keys_there_and_opens_its_menu_outside() {
     let heard = Heard::default();
     let mut inside = None;
     let mut is_open = None;
-    let (outer, _) = film(HOLDS_TWO, [200., 120.], |index, page| {
+    let (outer, _) = film(HOLDS_TWO, [200., 300.], |index, page| {
         match index {
             0 => inside = Some(put_inside(page, "one", TYPES, &heard, "one")),
-            1 => click(page, 20., 20.),
-            2 => page.click([20., 55.], true),
-            3 => is_open = loom_bridge::with_page(inside.as_ref().unwrap().0.id, |page| page.edit_menus().open().is_some()),
+            1 => click(page, 20., 110.),
+            2 => page.click([20., 145.], true),
+            3 => {
+                let inner = loom_bridge::with_page(inside.as_ref().unwrap().0.id, |page| page.edit_menus().open().is_some());
+                is_open = Some((page.shows_menu(), inner));
+                press(page, "escape");
+            }
             4 => press(page, "a"),
             _ => return false,
         }
         true
     });
-    assert_eq!((outer, heard.take(), is_open), (Vec::new(), vec![r#"one typed Text("a")"#.to_owned()], Some(false)));
+    assert_eq!((outer, heard.take(), is_open), (Vec::new(), vec![r#"one typed Text("a")"#.to_owned()], Some((true, Some(false)))));
 }
 
 #[test]
@@ -2345,3 +2410,4 @@ fn only_an_app_document_turns_full_screen() {
 
 #[cfg(test)]
 mod keys;
+mod rules;

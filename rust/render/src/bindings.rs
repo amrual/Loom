@@ -453,6 +453,11 @@ impl HostedRevisions {
         self.children != children
     }
 
+    pub fn same_child_instances(&self, children: &[(u32, crate::list::Revision)]) -> bool {
+        self.children.len() == children.len()
+            && self.children.iter().zip(children).all(|((a, _), (b, _))| a == b)
+    }
+
     pub fn apply(
         &mut self,
         root: crate::list::Revision,

@@ -148,8 +148,8 @@ final class PointerGestureTests: XCTestCase {
         """)
         XCTAssertTrue(host.gestureMagnify(at: inside, phase: .began, magnification: 1))
         XCTAssertTrue(host.gestureRotate(at: inside, phase: .began, degrees: 30))
-        host.cancelScrollGestures()
-        host.cancelScrollGestures()
+        host.cancelPinches()
+        host.cancelPinches()
         XCTAssertEqual(host.list("log"), [
             .list([.double(1), .bool(false), .double(30), .double(20), .bool(false)]),
             .list([.double(30), .bool(false), .double(30), .double(20), .bool(false)]),
@@ -158,6 +158,8 @@ final class PointerGestureTests: XCTestCase {
         ])
         XCTAssertNil(host.gestures.magnifyTarget)
         XCTAssertNil(host.gestures.rotateTarget)
+        XCTAssertFalse(host.gestures.magnifyResolved)
+        XCTAssertFalse(host.gestures.rotateResolved)
     }
 
     func testPinchesAreNotMonitoredWithoutAWindow() throws {
@@ -172,41 +174,6 @@ final class PointerGestureTests: XCTestCase {
         XCTAssertFalse(host.gestureMagnify(at: inside, phase: .ended, magnification: 0))
         XCTAssertTrue(host.gestureMagnify(at: inside, phase: .began, magnification: 1))
         XCTAssertEqual(host.number("scale"), 2)
-    }
-
-    func testAScrollKeepsItsTargetThroughItsPhasesAndMomentum() throws {
-        let host = try surface(".onScroll { log = log + [[phase, momentumPhase, dy, x, modifiers]] }")
-        func scroll(_ p: CGPoint, _ phase: LoomEventPhase, momentum: LoomEventPhase = [], dy: CGFloat, modifiers: LoomModifierFlags = []) -> Bool {
-            host.gestureScroll(at: p, phase: phase, momentum: momentum, dx: 0, dy: dy, timestamp: 1, modifiers: modifiers)
-        }
-        XCTAssertFalse(scroll(inside, .mayBegin, dy: 0))
-        XCTAssertTrue(scroll(inside, .began, dy: 1, modifiers: .shift))
-        XCTAssertTrue(scroll(outside, .changed, dy: 2))
-        XCTAssertTrue(scroll(outside, .ended, dy: 3))
-        XCTAssertNil(host.gestures.scroll.target)
-        XCTAssertTrue(scroll(outside, [], momentum: .began, dy: 4))
-        XCTAssertTrue(scroll(outside, [], momentum: .changed, dy: 5))
-        XCTAssertTrue(scroll(outside, [], momentum: .ended, dy: 6))
-        XCTAssertFalse(scroll(inside, [], momentum: .changed, dy: 7))
-        XCTAssertFalse(scroll(outside, [], dy: 8))
-        let rows = host.list("log").compactMap { row -> [Value]? in
-            if case let .list(items) = row { return items }
-            return nil
-        }
-        XCTAssertEqual(rows.map { $0[0] }, ["began", "changed", "ended", "", "", ""])
-        XCTAssertEqual(rows.map { $0[1] }, ["", "", "", "began", "changed", "ended"])
-        XCTAssertEqual(rows.map { $0[2].asDouble }, [1, 2, 3, 4, 5, 6])
-        XCTAssertEqual(rows.map { $0[3].asDouble }, [30, 250, 250, 250, 250, 250])
-        XCTAssertEqual(rows.map { $0[4] }, [["shift"], [], [], [], [], []])
-    }
-
-    func testCancellingReportsTheUnfinishedScrollOnce() throws {
-        let host = try surface(".onScroll { log = log + [phase] }")
-        XCTAssertTrue(host.gestureScroll(at: inside, phase: .began, momentum: [], dx: 0, dy: 1, timestamp: 1))
-        host.cancelScrollGestures()
-        host.cancelScrollGestures()
-        XCTAssertEqual(host.list("log"), ["began", "cancelled"])
-        XCTAssertFalse(host.gestures.scroll.isResolved)
     }
 
     func testASurfaceYieldsToTheControlsAboveIt() throws {
@@ -227,10 +194,10 @@ final class PointerGestureTests: XCTestCase {
         XCTAssertNil(host.gestures.drag)
         host.pressBegin(at: inside)
         XCTAssertNil(host.gestures.press)
-        XCTAssertTrue(host.gestureScroll(at: inside, phase: [], momentum: [], dx: 0, dy: 1, timestamp: 1))
+        XCTAssertNotNil(host.scrollHandler(at: inside))
         host.gestureMouseDown(list)
         XCTAssertNil(host.gestures.drag)
-        XCTAssertFalse(host.gestureScroll(at: list, phase: [], momentum: [], dx: 0, dy: 1, timestamp: 1))
+        XCTAssertNil(host.scrollHandler(at: list))
         host.gestureMouseDown(outside)
         XCTAssertNotNil(host.gestures.drag)
         host.pressBegin(at: outside)
@@ -244,10 +211,10 @@ final class PointerGestureTests: XCTestCase {
         host.pressBegin(at: a)
         host.gestureMouseDown(a)
         XCTAssertTrue(host.gestureMouseDragged(CGPoint(x: 70, y: 50)))
-        XCTAssertTrue(host.gestureScroll(at: a, phase: .began, momentum: [], dx: 0, dy: 1, timestamp: 1))
+        XCTAssertNotNil(host.scrollHandler(at: a))
         host.runtime.set("locked", .bool(true))
         host.updateNow()
-        XCTAssertFalse(host.gestureScroll(at: a, phase: .changed, momentum: [], dx: 0, dy: 2, timestamp: 2))
+        XCTAssertNil(host.scrollHandler(at: a))
         XCTAssertTrue(host.gestureMagnify(at: b, phase: .began, magnification: 0.1))
         XCTAssertTrue(host.gestureMagnify(at: b, phase: .cancelled, magnification: 0))
         XCTAssertFalse(host.gestureMagnify(at: b, phase: .changed, magnification: 0.2))
@@ -257,6 +224,6 @@ final class PointerGestureTests: XCTestCase {
         XCTAssertFalse(host.gestureMouseUp(CGPoint(x: 80, y: 50)))
         host.pressEnd(at: b)
         XCTAssertNil(host.gestures.press)
-        XCTAssertEqual(host.list("log"), ["p", "d", "s", "other", "other"])
+        XCTAssertEqual(host.list("log"), ["p", "d", "other", "other"])
     }
 }

@@ -2,7 +2,6 @@ import LoomGeometry
 
 extension Element {
     var passesRowModifiers: Bool { kind.isTransparent && kind != .forEach }
-    public var hasPinnedHeaders: Bool { isLazy && lazyState.pinsHeaders }
 
     public var pinnedHeader: (row: Element, dy: CGFloat)? {
         guard let pin = headerPin, pin.dy > 0, let row = lazyRows?[pin.index] else { return nil }

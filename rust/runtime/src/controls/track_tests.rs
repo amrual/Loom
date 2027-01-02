@@ -381,3 +381,38 @@ fn reversed_pin_checks_start_before_end() {
     assert_eq!(track.offset(1.5), 8.);
     assert_eq!(track.offset(2.), 6.);
 }
+
+#[test]
+fn glide_project_rejects_non_positive_or_non_finite_span() {
+    for (initial_times, hold) in [
+        (vec![10., 1.], 0.),
+        (vec![10., 10., 1.], 0.),
+        (vec![10., 11., 1.], -1.),
+        (vec![10., 11., 1.], -2.),
+        (vec![10., f64::INFINITY, 1.], 0.5),
+        (vec![10., f64::NAN, 1.], 0.5),
+        (vec![f64::NAN, 11., 1.], 0.5),
+        (vec![10., 11., 1.], f64::NAN),
+        (vec![10., 11., 1.], f64::INFINITY),
+        (vec![-f64::MAX, f64::MAX, 1.], 0.),
+    ] {
+        let mut times = initial_times.clone();
+        let mut offsets = vec![10., 20.];
+        assert_eq!(
+            GlideTrack::project(&mut times, &mut offsets, 5., hold),
+            None,
+            "{initial_times:?} hold={hold}"
+        );
+        assert_eq!(times.len(), initial_times.len());
+        assert_eq!(offsets, [10., 20.]);
+        for (got, expected) in times.iter().zip(&initial_times) {
+            assert_eq!(got.to_bits(), expected.to_bits());
+        }
+    }
+
+    let mut times = vec![10., 10., 1.];
+    let mut offsets = vec![0., 25.];
+    assert_eq!(GlideTrack::project(&mut times, &mut offsets, -100., 0.5), Some(0.5));
+    assert_eq!(times, [0., 0., 1.]);
+    assert_eq!(offsets, [100., 75.]);
+}

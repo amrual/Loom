@@ -17,13 +17,13 @@ final class OpeningPressTests: XCTestCase {
         }
     }
 
-    private func opener(action: String, present: @escaping (LoomView) -> Void) throws -> (Window, LoomView, NSPoint) {
+    private func opener(action: String, present: @escaping (LoomMacPageView) -> Void) throws -> (Window, LoomMacPageView, NSPoint) {
         _ = NSApplication.shared
         let libraries = LoomLibraries([LoomLibrary(name: "ui", summary: "Presentation", functions: [
             LoomFunction(action, kind: .action, access: .app, summary: "Show the overlay")
         ])])
         libraries.implementAction("ui.\(action)") { _, call in
-            if let view = call.origin as? LoomView { present(view) }
+            if let view = call.origin as? LoomMacPageView { present(view) }
         }
         let document = try LoomCompiler.compile("""
         import ui
@@ -41,7 +41,7 @@ final class OpeningPressTests: XCTestCase {
         context.libraries = libraries
         let frame = NSRect(x: 200, y: 200, width: 360, height: 240)
         let window = Window(frame: frame)
-        let view = LoomView(document: document, context: context, frame: NSRect(origin: .zero, size: frame.size), trust: .app)
+        let view = openPage(document: document, context: context, frame: NSRect(origin: .zero, size: frame.size), trust: .app)
         window.contentView = view
         window.orderFront(nil)
         view.updateNow()
@@ -61,7 +61,7 @@ final class OpeningPressTests: XCTestCase {
         }
         """)
         return LoomMenuPresenter(entries: [LoomMenuEntry(title: "First"), LoomMenuEntry(title: "Second")], style: .init(backdrop: .veil, dark: false, fill: CGColor(gray: 1, alpha: 1), consumeOutsideClick: consumeOutsideClick)) { _ in
-            LoomView(document: document)
+            openPage(document: document)
         }
     }
 
@@ -213,7 +213,7 @@ final class OpeningPressTests: XCTestCase {
         popover.contentViewController = controller
         let anchor = NSView()
         let (window, view, point) = try opener(action: "popover") { view in
-            LoomView.protectOpeningPress(in: view.window)
+            LoomPlatformView.protectOpeningPress(in: view.window)
             guard let element = view.element(id: "opener") else { return }
             anchor.frame = view.rect(of: element)
             view.addSubview(anchor)

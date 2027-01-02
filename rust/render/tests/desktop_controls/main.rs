@@ -27,6 +27,7 @@ mod perspective;
 mod picture;
 mod pins;
 mod pointer;
+mod repeats;
 mod press;
 mod press_scale;
 mod radial;

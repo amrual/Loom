@@ -38,8 +38,7 @@ final class SwipedRowPressTests: RustPageTestCase {
     }
 
     /// Two fingers along the row at `point`, then off the trackpad. The speed is the events', however long the machine takes between them.
-    private func swipe(_ view: LoomView, by step: CGFloat, steps: Int, at point: CGPoint) {
-        view.revealSampleClock = { Double(Self.clock) / 1e9 }
+    private func swipe(_ view: LoomMacPageView, by step: CGFloat, steps: Int, at point: CGPoint) {
         func wheel(_ finger: CGFloat, _ phase: Int64) {
             Self.clock += 50_000_000
             view.scrollWheel(with: fingerWheel(finger, phase: phase, at: Self.clock), at: point)
@@ -51,7 +50,7 @@ final class SwipedRowPressTests: RustPageTestCase {
         Self.clock += 10_000_000_000
     }
 
-    private func openFirstRow(_ view: LoomView) {
+    private func openFirstRow(_ view: LoomMacPageView) {
         swipe(view, by: -30, steps: 3, at: CGPoint(x: 200, y: 61))
         RunLoop.main.run(until: Date().addingTimeInterval(1))
         view.updateNow()
@@ -61,7 +60,7 @@ final class SwipedRowPressTests: RustPageTestCase {
     /// A click, and whether the page took its press.
     @discardableResult private func click(_ hand: RustPageTestCase.Hand, _ x: CGFloat, _ y: CGFloat) throws -> Bool {
         try hand.send(.leftMouseDown, x, y)
-        let tookIt = hand.view.rustPress
+        let tookIt = hand.view.windowPress != nil
         try hand.send(.leftMouseUp, x, y)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         hand.view.updateNow()
@@ -138,7 +137,7 @@ final class SwipedRowPressTests: RustPageTestCase {
             let typing = window.firstResponder
             openFirstRow(view)
             XCTAssertTrue(window.firstResponder === typing, "the swipe leaves the field its focus")
-            XCTAssertEqual(view.rustPage?.liesOnOpenRow(CGPoint(x: 362, y: 61)), true, "the button is on the open row")
+            XCTAssertEqual(view.session.handle?.observe([.string("onOpenRow"), .double(362), .double(61), .null, .null])?.firstFlag, true, "the button is on the open row")
             XCTAssertTrue(try click(hand, 362, 61), "the page takes the press")
             XCTAssertEqual(emitted.actions, ["delete"])
             XCTAssertTrue(window.firstResponder === typing, "the field keeps the focus")
@@ -169,7 +168,7 @@ final class SwipedRowPressTests: RustPageTestCase {
             }
         }.fillWidth().fillHeight()
         """
-        let view = try loomView(source, width: 400, height: 330, trust: .app, encoded: true)
+        let view = try openPage(source, width: 400, height: 330, trust: .app, encoded: true)
         let window = makeWindow(view)
         window.orderFrontRegardless()
         defer { window.close() }
@@ -194,10 +193,8 @@ final class SwipedRowPressTests: RustPageTestCase {
         LoomAccessibilityDisplay.reduceMotion = { false }
         defer { LoomAccessibilityDisplay.reduceMotion = reduceMotion }
         try play { hand, _ in
-            let view = hand.view, page = try XCTUnwrap(view.rustPage), root = try XCTUnwrap(view.layer)
+            let view = hand.view, root = try XCTUnwrap(view.layer)
             var now = Date().timeIntervalSince1970
-            page.clock = { now }
-            view.revealSampleClock = { now }
             func tracks(_ layer: CALayer) -> [CAKeyframeAnimation] {
                 let own = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CAKeyframeAnimation }
                 return own + (layer.sublayers ?? []).flatMap(tracks) + (layer.mask.map(tracks) ?? [])
@@ -205,7 +202,8 @@ final class SwipedRowPressTests: RustPageTestCase {
             func wheel(_ dx: CGFloat, _ phase: Int64) {
                 now += 0.01
                 view.scrollWheel(with: fingerWheel(dx, phase: phase, at: Self.clock), at: CGPoint(x: 200, y: 61))
-                page.flushPendingSync()
+                _ = view.display.advance(to: now)
+                view.updateNow()
             }
             wheel(0, 1)
             for _ in 0..<6 {
@@ -213,11 +211,11 @@ final class SwipedRowPressTests: RustPageTestCase {
                 XCTAssertTrue(tracks(root).isEmpty)
             }
             XCTAssertTrue(view.isTrackingReveal)
-            let motion = try XCTUnwrap(view.runtime.pageSession?.handle?.motion)
+            let motion = try XCTUnwrap(view.runtime.handle?.motion)
             XCTAssertEqual(motion.flags & (128 | 1), 128)
             now += 0.04
-            page.sync(.motion)
-            page.flushPendingSync()
+            _ = view.display.advance(to: now)
+            view.updateNow()
             let animation = try XCTUnwrap(tracks(root).first { $0.keyPath == "opacity" || $0.keyPath == "transform.scale" })
             XCTAssertGreaterThan(animation.duration, 0)
             XCTAssertEqual(animation.values?.count, animation.keyTimes?.count)
@@ -238,12 +236,12 @@ final class SwipedRowPressTests: RustPageTestCase {
             }
         }.fillWidth().fillHeight()
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 400, height: 330), trust: .app, rendersInitially: false)
+        let view = openPage(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 400, height: 330), trust: .app, rendersInitially: false)
         view.effectBudget = .plugin
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
-        XCTAssertNil(view.rustPage)
+        XCTAssertEqual(view.effectBudget, .plugin)
         let row = try XCTUnwrap(view.element(id: "row"))
         let frame = view.rect(of: row), point = CGPoint(x: frame.midX, y: frame.midY)
         swipe(view, by: -30, steps: 3, at: point)

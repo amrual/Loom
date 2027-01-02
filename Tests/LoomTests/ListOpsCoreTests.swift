@@ -27,29 +27,6 @@ final class ListOpsCoreTests: XCTestCase {
         XCTAssertEqual(list.rowHeights, [56, 39])
     }
 
-    func testAChangedRowKeepsItsMeasuredHeightInsteadOfItsHint() throws {
-        let document = try LoomCompiler.compile("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id { Rect().frame(height: 30).id(row.id) }.rowHeight(20)
-            }
-        }
-        """)
-        var rows: [Value] = (0..<6).map { ["id": .string("row\($0)"), "read": false] }
-        let runtime = LoomRustSession(document: document, initialState: ["rows": .list(rows)])
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        for index in rows.indices { runtime.realize(list, row: index) }
-        let engine = LoomHostLayout(measurer: FixedMeasurer())
-        engine.placePage(runtime, in: CGSize(width: 320, height: 480))
-        rows[1] = ["id": "row1", "read": true]
-        runtime.set("rows", .list(rows))
-        _ = runtime.flush()
-        engine.placePage(runtime, in: CGSize(width: 320, height: 480))
-        XCTAssertEqual(list.rowHeights, [30, 30, 30, 30, 30, 30])
-        XCTAssertEqual(list.lazyRows?.compactMap { $0?.children.first?.frame.minY }, [0, 30, 60, 90, 120, 150])
-    }
-
     func testListEditsChangeTheRowTablesInPlace() throws {
         let runtime = try loomRuntime("state rows = range(200)\nList { for row in rows key row { Text(str(row)).frame(height: 20) } }", trust: .app)
         let list = try XCTUnwrap(runtime.lazyForEaches.first)

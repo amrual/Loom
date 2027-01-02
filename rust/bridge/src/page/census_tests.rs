@@ -265,6 +265,27 @@ fn spans_and_a_step_slider_count() {
 }
 
 #[test]
+fn the_cursor_changes_at_the_same_point_as_pointer_content_appears_and_leaves() {
+    let source = include_str!("../../../../Tests/Fixtures/pointer-live-content.loom");
+    let host = PointerPage::at_size(source, 0, [300, 200], 1., 0);
+    let mut page = Page { host, list: None, revision: None, flags: 0 };
+    let cursor = |page: &Page, x, y| {
+        queries::query(page.host.0, &[Input::Text("cursor"), Input::Int(x), Input::Int(y),
+            Input::Bool(true), Input::Bool(false), Input::Null, Input::Bool(false),
+            Input::Bool(false), Input::Bool(false)]).map(|answer| answer[4..].to_vec())
+    };
+    assert_eq!(page.census(), 0);
+    assert_eq!(cursor(&page, 120, 110), None);
+    page.set("extras", Input::Bool(true));
+    assert_eq!(page.census(), CURSOR | HOVER_COLOR | SELECTABLE);
+    assert_eq!(cursor(&page, 120, 110).as_deref(), Some(&b"pointingHand"[..]));
+    assert_eq!(cursor(&page, 20, 20), None);
+    page.set("extras", Input::Bool(false));
+    assert_eq!(page.census(), 0);
+    assert_eq!(cursor(&page, 120, 110), None);
+}
+
+#[test]
 fn rows_of_a_long_list_count_only_while_they_are_built() {
     let mut page = Page::open(r##"
         ScrollView {
@@ -331,6 +352,24 @@ fn a_row_counts_what_its_own_item_has() {
         page.realize(rows);
         assert_eq!((page.built(), page.census()), (rows.to_vec(), census));
     }
+}
+
+#[test]
+fn the_census_switches_between_behaviors_inside_and_outside_keyed_rows() {
+    let mut page = Page::open(include_str!("../../../../Tests/Fixtures/pointer-realized-behaviors.loom"));
+    page.set("tint", Input::Text("#00ff00"));
+    for (shown, expected) in [
+        ("cursor", CURSOR), ("hover", HOVER_COLOR), ("markdown", MARKUP), ("spans", MARKUP),
+        ("selectable", SELECTABLE), ("action", TEXT_ACTIONS), ("slider", CURSOR), ("", 0),
+    ] {
+        page.set("shown", Input::Text(shown));
+        assert_eq!(page.census(), expected, "{shown}");
+    }
+    page.set("names", Input::List(&[]));
+    page.set("shown", Input::Text("cursor"));
+    assert_eq!(page.census(), 0);
+    page.set("names", Input::List(&[Input::Text("c")]));
+    assert_eq!(page.census(), CURSOR);
 }
 
 #[test]

@@ -16,6 +16,16 @@ impl List {
         viewport.is_contained_within(outer)
             .then(|| Self { items: first + self.items.start..first + self.items.end, viewport, scroll: self.scroll })
     }
+
+    #[cfg(feature = "redraw_log")]
+    pub(super) fn contains(&self, index: usize) -> bool {
+        self.items.contains(&index)
+    }
+
+    #[cfg(feature = "redraw_log")]
+    pub(super) fn scroll_y(&self) -> f64 {
+        self.scroll[1]
+    }
 }
 
 #[derive(Clone)]
@@ -30,6 +40,13 @@ pub(super) struct Strip {
 }
 
 impl super::Stage {
+    pub(super) fn begin_strip_edge(&mut self, top: f64, bottom: f64, at_start: bool, at_end: bool) -> Option<Strip> {
+        let viewport = *self.clips.last()?;
+        let top = if at_start { top.min(f64::from(f32::from(viewport.top()))) } else { top };
+        let bottom = if at_end { bottom.max(f64::from(f32::from(viewport.bottom()))) } else { bottom };
+        self.begin_strip(top, bottom)
+    }
+
     pub(super) fn begin_strip(&mut self, top: f64, bottom: f64) -> Option<Strip> {
         let viewport = *self.clips.last()?;
         let above = f64::from(f32::from(viewport.top())) - top;
@@ -163,15 +180,27 @@ pub struct ScrollBand {
 
 #[derive(Clone)]
 pub(super) struct Scroll {
-    pub layer: Option<Rc<gpui::SystemLayer>>,
-    pub band: Arc<ScrollBand>,
+    content: Rc<ScrollContent>,
     pub sample: Sample,
-    pub panels: std::rc::Rc<[Panel]>,
-    pub(super) thumb: Option<Arc<TimedQuad>>,
-    tail: usize,
     held: Option<(f64, f64)>,
     is_refilled: bool,
+}
+
+pub(super) struct ScrollContent {
+    pub layer: Option<Rc<gpui::SystemLayer>>,
+    pub band: ScrollBand,
+    pub panels: Box<[Panel]>,
+    pub(super) thumb: Option<Arc<TimedQuad>>,
+    tail: usize,
     is_list: bool,
+}
+
+impl std::ops::Deref for Scroll {
+    type Target = ScrollContent;
+
+    fn deref(&self) -> &Self::Target {
+        &self.content
+    }
 }
 
 impl super::Item {
@@ -206,7 +235,7 @@ impl Scroll {
     }
 
     pub(super) fn repeats_at(&self, time: f64, previous: &Self, before: f64, window: &Window) -> bool {
-        if !Arc::ptr_eq(&self.band, &previous.band) { return false; }
+        if !Rc::ptr_eq(&self.content, &previous.content) { return false; }
         let scale = window.scale_factor();
         if self.translation(scale) != previous.translation(scale) { return false; }
         if self.tail > self.band.items.end + usize::from(self.thumb.is_some()) && self.sample.position != previous.sample.position { return false; }
@@ -241,7 +270,7 @@ impl Scene {
     }
 
     pub(in crate::desktop) fn shares_strip(&self, other: &Self) -> bool {
-        self.scroll.as_ref().zip(other.scroll.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(&a.band, &b.band))
+        self.scroll.as_ref().zip(other.scroll.as_ref()).is_some_and(|(a, b)| Rc::ptr_eq(&a.content, &b.content))
             && self.shares_items(other)
             && self.parts.len() == other.parts.len()
             && self.parts.iter().zip(other.parts.iter()).all(|(a, b)| a.items == b.items && a.shown.is_some() == b.shown.is_some())
@@ -282,6 +311,36 @@ impl Scene {
     pub(in crate::desktop) fn indicator_offset(&self) -> Option<f64> {
         if let Some(scroll) = &self.scroll { return Some(scroll.sample.position); }
         self.indicator()?.scroll_offset()
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(in crate::desktop) fn page_handles(&self) -> Vec<u64> {
+        let Some(frame) = &self.frame else { return Vec::new() };
+        let mut handles = Vec::new();
+        for page in &frame.pages {
+            if !handles.contains(&page.handle) { handles.push(page.handle); }
+            for &(_, _, child, _) in &page.children {
+                if !handles.contains(&child) { handles.push(child); }
+            }
+        }
+        handles
+    }
+
+    pub(in crate::desktop) fn bounce_strip(&self, generation: u64, offset: f64, limit: f64, motion: Motion) -> Option<(Point<Pixels>, ScrollBand)> {
+        let frame = self.frame.as_ref()?;
+        let list = frame.lists.iter().rev().find(|list| {
+            (list.scroll[0] - offset).abs() <= 1. && (list.scroll[1] - limit).abs() <= 1.
+        })?;
+        let at = list.viewport.center();
+        let origin = list.scroll[0];
+        let end = self.indicator().filter(|bar| bar.items.start == list.items.end)
+            .map_or(list.items.end, |bar| bar.items.start);
+        let mut band = self.rows(at, generation, end, origin, |_| Some(motion))?;
+        let span = f64::from(f32::from(band.viewport.size.height)).max(1.);
+        let start = if *band.prepared.start() <= 0.5 { -span } else { *band.prepared.start() };
+        let finish = if *band.prepared.end() >= limit - 0.5 { limit + span } else { *band.prepared.end() };
+        band.prepared = start..=finish;
+        band.prepared.contains(&band.motion.target()).then_some((at, band))
     }
 
     pub(in crate::desktop) fn strip(&self, at: Point<Pixels>, generation: u64, launch: impl FnOnce(f64) -> Option<Motion>) -> Option<ScrollBand> {
@@ -495,7 +554,8 @@ impl Scene {
         let is_list = thumb.is_some()
             || self.frame.as_ref().is_some_and(|frame| frame.lists.iter().any(|list| list.items.end == band.items.end));
         let is_refilled = self.scroll.as_ref().is_some_and(|old| old.is_refilled);
-        self.scroll = Some(Scroll { band: Arc::new(band), sample, thumb, panels, tail, held: None, is_refilled, is_list, layer });
+        let content = Rc::new(ScrollContent { band, thumb, panels, tail, is_list, layer });
+        self.scroll = Some(Scroll { content, sample, held: None, is_refilled });
         Some(())
     }
 
@@ -509,7 +569,7 @@ impl Scene {
 
     pub(super) fn scroll_alike(&self, other: &Self) -> bool {
         match (&self.scroll, &other.scroll) {
-            (Some(a), Some(b)) => Arc::ptr_eq(&a.band, &b.band) && a.sample == b.sample && (a.thumb.is_none() || self.time == other.time),
+            (Some(a), Some(b)) => Rc::ptr_eq(&a.content, &b.content) && a.sample == b.sample && (a.thumb.is_none() || self.time == other.time),
             (None, None) => true,
             _ => false,
         }
@@ -636,8 +696,11 @@ impl Scene {
                 }
                 let band = &scroll.band;
                 let mut extent = viewport;
-                let above = px((band.origin - *band.prepared.start()).ceil() as f32 + 1.);
-                let below = px((*band.prepared.end() - band.origin).ceil() as f32 + 1.);
+                let (above, below) = if let Some(strip) = strip {
+                    (px(strip.above.ceil() as f32 + 1.), px(strip.below.ceil() as f32 + 1.))
+                } else {
+                    (px((band.origin - *band.prepared.start()).ceil() as f32 + 1.), px((*band.prepared.end() - band.origin).ceil() as f32 + 1.))
+                };
                 extent.origin.y -= above;
                 extent.size.height += above + below;
                 if window.paint_scroll_band(viewport, extent, by.y, |window| {
@@ -710,4 +773,31 @@ impl Scene {
         }
         PAINTED.set(PAINTED.get() + painted);
     }
+}
+
+#[test]
+fn a_held_strip_shares_its_content_but_not_its_position() {
+    use super::{begin, end, loom_quad, rect};
+
+    let _guard = crate::desktop::media::tests::exclusive();
+    let viewport = rect(0., 0., 100., 60.);
+    begin(viewport, 1.);
+    loom_quad(0., 10., 40., 20., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+    let mut scene = end();
+    let time = scene.time;
+    let motion = Motion::hold(time, 0.).unwrap();
+    let band = || ScrollBand { generation: 1, items: 0..1, viewport, prepared: 0. ..=20., origin: 0., motion };
+    scene.hold(band(), time).unwrap();
+    let mut next = scene.clone();
+    assert!(scene.scroll_alike(&next));
+    next.shift_by(point(px(5.), px(5.)), time + 0.1, -10.).unwrap();
+    next.refilled();
+    assert!(scene.shares_strip(&next));
+    assert!(!scene.scroll_alike(&next));
+    assert_eq!(scene.indicator_offset(), Some(0.));
+    assert_eq!(next.indicator_offset(), Some(10.));
+    assert!(!scene.scroll.as_ref().unwrap().is_refilled);
+    next.release(band()).unwrap();
+    assert_eq!(next.indicator_offset(), Some(0.));
+    assert!(!scene.shares_strip(&next));
 }

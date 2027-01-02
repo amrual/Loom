@@ -4,7 +4,7 @@ import XCTest
 import LoomCompiler
 import LoomCore
 import LoomTools
-import LoomUI
+@testable import LoomUI
 
 final class LiveStubsBuildTests: XCTestCase {
     func testStubsExistOnlyInDebugBuilds() {
@@ -147,18 +147,16 @@ final class LiveStubsTests: XCTestCase {
         LoomLiveStubs(registry: registry, screenID: { [weak self] _ in self?.screen }, report: { [weak self] event, _ in self?.events.append(event) })
     }
 
-    private func stubbed(_ registry: LoomLiveRegistry) throws -> (LoomLiveStubs, LoomView) {
+    private func stubbed(_ registry: LoomLiveRegistry) throws -> (LoomLiveStubs, LoomMacPageView) {
         let stubs = makeStubs(registry), libraries = LoomLibraries.standard.merged(with: LoomLibraries())
         libraries.stubs = { stubs.libraries }
         return (stubs, view(try XCTUnwrap(publishedDocument(registry)), libraries: libraries))
     }
 
-    private func view(_ document: Document, libraries: LoomLibraries, trust: LoomTrust = .app) -> LoomView {
+    private func view(_ document: Document, libraries: LoomLibraries, trust: LoomTrust = .app) -> LoomMacPageView {
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = libraries
-        let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: trust, startsSources: true)
-        view.updateNow()
-        return view
+        return openPage(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: trust, startsSources: true)
     }
 
     private func publishedDocument(_ registry: LoomLiveRegistry) -> Document? {
@@ -303,7 +301,7 @@ final class LiveStubsTests: XCTestCase {
             return {}
         }
         events.removeAll()
-        stubbed.install(libraries: base.merged(with: implemented))
+        stubbed.session.libraries = base.merged(with: implemented)
         stubbed.updateNow()
         XCTAssertTrue(waitUntil { stubbed.runtime.value(of: "greeting") == .string("Hello, Ann") })
 

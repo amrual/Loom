@@ -95,88 +95,8 @@ struct LoomCapturedProperties {
 }
 
 enum LoomElementCapture {
-    static func contains(_ layer: LoomHostLayer, in view: LoomView) -> Bool {
-        guard let native = layer.appKitLayer else { return false }
-        return native === view.contentLayer || native.isDescendant(of: view.contentLayer)
-    }
-
-    static func contentsScale(of layer: LoomHostLayer) -> CGFloat? { layer.appKitLayer?.contentsScale }
-
-    struct BackingLayers {
-        private let layers: [CALayer]
-        private let pageCount: Int?
-        var onPage: Bool { pageCount != nil }
-        private let key = "loom.elementBacking." + UUID().uuidString
-
-        init(_ parts: some Sequence<LoomHostLayer>, of element: Element, in view: any LoomPageView, withHosted: Bool) {
-            guard let view = view as? LoomView else {
-                let shown = (view as? LoomMacPageView)?.layers(of: [element])(element)
-                (layers, pageCount) = ((shown?.drawn ?? []) + (withHosted ? shown?.natives ?? [] : []), shown?.drawn?.count ?? 0)
-                return
-            }
-            let page = view.captureLayers(of: element)
-            pageCount = page?.count
-            var layers = page ?? parts.compactMap { $0.appKitLayer }
-            if withHosted, page != nil, let live = view.rustPage {
-                layers += live.mediaLayers(in: live.mediaTarget(element), outside: layers)
-            } else if withHosted {
-                let hosted = LoomRowMotion.nativeLayers(in: element, view: view, rowLayers: layers)
-                layers.append(contentsOf: hosted)
-                if element.kind == .media, let own = view.nativeView(for: element)?.layer, own.superlayer != nil,
-                   !hosted.contains(where: { $0 === own }) { layers.append(own) }
-            }
-            self.layers = layers
-        }
-
-        func isAttached(_ element: Element, in view: any LoomPageView) -> Bool {
-            guard let view = view as? LoomView else {
-                let shown = (view as? LoomMacPageView)?.layers(of: [element])(element).drawn
-                return shown?.isEmpty == false && shown.map { layers.prefix(pageCount ?? 0).elementsEqual($0, by: ===) } == true
-            }
-            guard let count = pageCount, !layers.isEmpty, let root = view.layer, var current = view.captureLayers(of: element), current.count == count else { return false }
-            if count < layers.count, let page = view.rustPage { current += page.mediaLayers(in: page.mediaTarget(element), outside: current) }
-            return layers.elementsEqual(current, by: ===) && current.allSatisfy { $0.isDescendant(of: root) }
-        }
-
-        func picture(_ element: Element, in view: any LoomPageView, frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
-            guard let root = view.layer, isAttached(element, in: view) else { return nil }
-            return LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: root, scale: scale)
-        }
-
-        func displayed(in frame: CGRect, view: any LoomPageView) -> (frame: CGRect, image: LoomPixelImage)? {
-            guard let window = view.window, let root = view.layer,
-                  let reference = layers.first(where: { LoomLayerSnapshot.opacity(of: $0, relativeTo: root) > 0 }) else { return nil }
-            let model = reference.convert(reference.bounds, to: root), shown = LoomLayerSnapshot.frame(of: reference, relativeTo: root)
-            let area = LoomElementPicturePlan.displayedArea(frame, model: model, shown: shown, visible: view.bounds.intersection(view.visibleRect))
-            return LoomLayerSnapshot.image(of: layers, in: area, relativeTo: root, scale: window.backingScaleFactor).map { (area, $0) }
-        }
-
-        func conceal(_ hidden: Bool, for seconds: TimeInterval?) {
-            if hidden { LoomLayerConceal.hide(layers, key: key, safety: seconds) }
-            else { LoomLayerConceal.show(layers, key: key) }
-        }
-    }
-
-    static func picture(of layer: LoomHostLayer, in bounds: CGRect, scale: CGFloat) -> LoomPixelImage? {
-        guard let own = layer.appKitLayer else { return nil }
-        let flipped = own.contentsAreFlipped() || own.isGeometryFlipped || own.superlayer?.contentsAreFlipped() == true
-        return LoomRaster.image(in: bounds, scale: scale, flipped: flipped) { own.render(in: $0) }
-    }
-
-    static func picture(of parts: [(LoomHostLayer, CGRect)], in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
-        parts.isEmpty ? nil : LoomRaster.image(in: frame, scale: scale) { context in
-            for (layer, child) in parts {
-                context.saveGState()
-                context.translateBy(x: child.minX - layer.bounds.minX, y: child.minY - layer.bounds.minY)
-                layer.appKitLayer?.render(in: context)
-                context.restoreGState()
-            }
-        }
-    }
-
     static let idle = LoomCaptureRendererCache<CARenderer>.idle
-    private static var cache = LoomCaptureRendererCache<CARenderer>()
-    static var renderersMade: Int { cache.renderersMade }
+    private(set) static var cache = LoomCaptureRendererCache<CARenderer>()
 
     private static func renderer(_ texture: MTLTexture, device: MTLDevice, queue: MTLCommandQueue) -> CARenderer {
         guard #available(macOS 10.14, *) else { return CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB]) }
@@ -311,7 +231,6 @@ public enum LoomLayerSnapshot {
         guard !LoomCaptureMask.blocks(layer) else { return }
         let document = documentOrigin != nil
         guard document || containsMask(layer) else { return renderAlone(layer, in: context) }
-        if let text = layer as? TextLayer, text.showingOneImage({ draw(text, in: context, scale: scale, documentOrigin: documentOrigin) }) { return }
         context.saveGState()
         if layer.masksToBounds {
             if layer.cornerRadius > 0 {
@@ -322,13 +241,6 @@ public enum LoomLayerSnapshot {
             }
         }
         if let mask = layer.mask, let image = maskImage(mask, owner: layer, scale: scale) { context.clip(to: layer.bounds, mask: image) }
-        if let documentOrigin, let text = layer as? TextLayer, let box = text.box, let layout = text.snapshotParagraph {
-            let origin = TextLayer.origin(box, bounds: text.bounds, inset: text.inset, align: text.align)
-            context.translateBy(x: -documentOrigin.x, y: -documentOrigin.y)
-            layout.draw(in: context, at: CGPoint(x: origin.x + documentOrigin.x, y: origin.y + documentOrigin.y))
-            context.restoreGState()
-            return
-        }
         let shown = (layer.sublayers ?? []).filter { !$0.isHidden }
         shown.forEach { $0.isHidden = true }
         context.saveGState()
@@ -353,7 +265,6 @@ public enum LoomLayerSnapshot {
 
     static func renderWithoutMask(_ layer: CALayer, in context: CGContext) {
         guard let mask = layer.mask else { return layer.render(in: context) }
-        if let layer = layer as? LoomLayer { return layer.renderWithoutMask(in: context) }
         layer.mask = nil
         layer.render(in: context)
         layer.mask = mask
@@ -377,7 +288,7 @@ public enum LoomLayerSnapshot {
             let offset = CGSize(width: layer.shadowOffset.width * scale, height: -layer.shadowOffset.height * scale)
             context.setShadow(offset: offset, blur: 2 * layer.shadowRadius * scale, color: color.copy(alpha: color.alpha * CGFloat(layer.shadowOpacity)))
         }
-        let grouped = layer.opacity < 1 || (shadow && (layer as? TextLayer)?.snapshotParagraph == nil)
+        let grouped = layer.opacity < 1 || shadow
         if grouped {
             context.setAlpha(CGFloat(layer.opacity))
             context.beginTransparencyLayer(auxiliaryInfo: nil)
@@ -425,13 +336,5 @@ public extension LoomLayerSnapshot {
         draw(host.layer, in: context, scale: host.scale, documentOrigin: origin)
         context.restoreGState()
         LoomLayerTransaction.commit()
-    }
-}
-
-private extension TextLayer {
-    var snapshotParagraph: LoomTextKitParagraph? {
-        guard let box, let paragraph = box.nativeParagraph, box.hostContentFilter == nil, box.hostDecoration == nil,
-              box.spoilers.isEmpty, box.emojis.isEmpty, selection == nil else { return nil }
-        return paragraph
     }
 }

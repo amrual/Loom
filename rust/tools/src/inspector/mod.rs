@@ -7,4 +7,4 @@ pub mod protocol;
 pub mod server;
 
 pub use protocol::{Command, Error, Request, Response, generate_token, matches_token};
-pub use server::{Incoming, Server};
+pub use server::{Incoming, Reply, Server};

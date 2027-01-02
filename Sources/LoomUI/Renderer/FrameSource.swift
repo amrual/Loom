@@ -43,10 +43,8 @@ extension LoomFrames {
         source?.open(key) { info in
             DispatchQueue.main.async {
                 let bytes = Array(key.utf8)
-                guard let info, let width = UInt32(exactly: info.width), let height = UInt32(exactly: info.height),
-                      let frames = UInt32(exactly: info.frames), let rate = UInt32(exactly: info.rate)
-                else { return loom_frames_source_failed(bytes, bytes.count) }
-                loom_frames_source_opened(bytes, bytes.count, width, height, frames, rate, info.tintable)
+                loom_frames_source_opened(bytes, bytes.count, UInt32(clamping: info?.width ?? 0), UInt32(clamping: info?.height ?? 0),
+                                          UInt32(clamping: info?.frames ?? 0), UInt32(clamping: info?.rate ?? 0), info?.tintable ?? false)
             }
         }
     }
@@ -54,8 +52,8 @@ extension LoomFrames {
     private static func frames(_ key: String, _ ask: LoomFrameAsk) {
         source?.frames(key, first: Int(ask.first), count: Int(ask.count), step: Int(ask.step), width: Int(ask.width), height: Int(ask.height)) { frames in
             DispatchQueue.main.async {
-                guard let frames, !frames.data.isEmpty, let rowBytes = UInt32(exactly: frames.rowBytes) else { return loom_frames_failed(ask.request) }
-                if loom_frames_answer(ask, rowBytes, frames.data, frames.data.count) { pump() }
+                let bytes = frames?.data ?? []
+                if loom_frames_answer(ask, UInt32(clamping: frames?.rowBytes ?? 0), bytes, bytes.count) { pump() }
             }
         }
     }

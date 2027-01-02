@@ -13,11 +13,6 @@ final class MenuNavigationTests: XCTestCase {
         XCTAssertEqual(submenu.first?.submenu.map(\.title), ["Copy"])
     }
 
-    func testAKeyEquivalentRunsTheLastMatchingRow() {
-        let entries = [LoomMenuEntry(title: "Copy", key: "⌘C"), LoomMenuEntry(title: "Copy link", key: "⌘C")]
-        XCTAssertEqual(LoomMenuNavigation.keyEquivalent(entries, key: "⌘C"), 1)
-    }
-
     func testAReturnKeyIsNamedWithItsModifiers() {
         let key = LoomMenuNavigation.ReturnKey(control: true, option: true, shift: true, command: true)
         XCTAssertEqual(key.label(for: "\r"), "⌃⌥⇧⌘↩")

@@ -22,9 +22,8 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
         .list(keys.map { .record(["k": .int($0), "h": .double(ChatHistoryScrollOwnerTests.height($0))]) })
     }
 
-    private func make(keys: ClosedRange<Int>, show: Bool = true, before: ((LoomView) -> Void)? = nil) throws -> (LoomView, NSWindow) {
-        let view = try loomView(Self.fixture("history-scroll-owner"), width: 300, height: 400, encoded: true)
-        view.hostedViewsFollowScroll = true
+    private func make(keys: ClosedRange<Int>, show: Bool = true, before: ((LoomMacPageView) -> Void)? = nil) throws -> (LoomMacPageView, NSWindow) {
+        let view = try openPage(Self.fixture("history-scroll-owner") + ".id(\"history\")", width: 300, height: 400, encoded: true)
         view.runtime.rowHeightHint = { _, item in
             guard case let .record(r) = item, let h = r["h"]?.asDouble else { return nil }
             return CGFloat(h)
@@ -67,7 +66,7 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
         view.scroll(scroll, toOffset: scroll.maxScrollOffset - 900, animated: false)
         let start = scroll.scrollOffset.y
         for y in [CGFloat(380), 300, 200, 100, 20] {
-            view.autoscroll(scroll, with: try drag(window, NSMakePoint(150, y)))
+            view.autoscroll(in: scroll.style.id, with: try drag(window, NSMakePoint(150, y)))
             XCTAssertEqual(scroll.scrollOffset.y, start, "a pointer inside the viewport (window y \(y)) must not move the history")
         }
     }
@@ -80,7 +79,7 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
         var previous = scroll.scrollOffset.y
         var steps: [CGFloat] = []
         for _ in 0..<5 {
-            view.autoscroll(scroll, with: try drag(window, NSMakePoint(150, 410)))
+            view.autoscroll(in: scroll.style.id, with: try drag(window, NSMakePoint(150, 410)))
             steps.append(previous - scroll.scrollOffset.y)
             previous = scroll.scrollOffset.y
         }
@@ -91,7 +90,7 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
         previous = scroll.scrollOffset.y
         steps = []
         for _ in 0..<3 {
-            view.autoscroll(scroll, with: try drag(window, NSMakePoint(150, -10)))
+            view.autoscroll(in: scroll.style.id, with: try drag(window, NSMakePoint(150, -10)))
             steps.append(scroll.scrollOffset.y - previous)
             previous = scroll.scrollOffset.y
         }
@@ -119,45 +118,43 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
     func testAnAnimatedScrollReportsWhenItLands() throws {
         try requireDisplay()
         let (view, _) = try make(keys: 1...200)
-        var scheduled: (duration: Double, work: () -> Void)?
-        view.scheduleScrollCompletion = { duration, work in
-            scheduled = (duration, work)
-        }
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
         let scroll = try XCTUnwrap(view.firstScroll())
         let target = scroll.maxScrollOffset - 700
         var landed: Bool?
-        view.scroll(scroll, toOffset: target, animated: true, duration: 0.2, completion: { landed = $0 })
+        view.jumpRows(in: scroll.style.id, to: target, duration: 0.2) { landed = $0 }
         XCTAssertNil(landed, "not before the animation ends")
-        let pending = try XCTUnwrap(scheduled)
-        XCTAssertEqual(pending.duration, 0.2, accuracy: 1e-9)
-        pending.work()
+        view.updateNow()
+        let start = clock.frameTarget
+        clock.advanceManual(to: start + 0.2 - 1e-9)
+        XCTAssertNil(landed)
+        clock.advanceManual(to: start + 0.2)
         XCTAssertEqual(landed, true)
         XCTAssertEqual(scroll.scrollOffset.y, target)
         var immediate: Bool?
-        view.scroll(scroll, toOffset: 100, animated: false, completion: { immediate = $0 })
+        view.jumpRows(in: scroll.style.id, to: 100, duration: 0) { immediate = $0 }
         XCTAssertEqual(immediate, true, "a jump completes at once")
         XCTAssertEqual(scroll.scrollOffset.y, 100)
     }
 
     func testAJumpDuringAnAnimatedScrollStopsIt() throws {
         let (view, _) = try make(keys: 1...200)
-        var scheduled: (duration: Double, work: () -> Void)?
-        view.scheduleScrollCompletion = { duration, work in
-            scheduled = (duration, work)
-        }
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
         let scroll = try XCTUnwrap(view.firstScroll())
         let start = scroll.maxScrollOffset - 2000
         view.scroll(scroll, toOffset: start, animated: false)
         var landed: Bool?
-        view.scroll(scroll, toOffset: start + 700, animated: true, duration: 0.4, completion: { landed = $0 })
-        let pending = try XCTUnwrap(scheduled)
-        XCTAssertEqual(pending.duration, 0.4, accuracy: 1e-9)
+        view.jumpRows(in: scroll.style.id, to: start + 700, duration: 0.4) { landed = $0 }
+        view.updateNow()
+        XCTAssertEqual(view.shownScroll(in: scroll.style.id)?.rest, start + 700)
         drainMainQueue()
-        view.scroll(scroll, toOffset: start - 300, animated: false)
+        view.jumpRows(in: scroll.style.id, to: start - 300, duration: 0)
         XCTAssertEqual(scroll.scrollOffset.y, start - 300)
         CATransaction.flush()
         drainMainQueue()
-        pending.work()
+        clock.advanceManual(to: clock.frameTarget + 0.4)
         XCTAssertEqual(scroll.scrollOffset.y, start - 300, "a jump (a merge adopting the table's position, a cancelled table scroll) stops the running animation instead of being overwritten by its next frame")
         XCTAssertEqual(landed, false, "the interrupted animation reports that it did not land")
     }
@@ -182,15 +179,14 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
     }
 
     func testStagedOpenKeepsVisibleEmojiReactionsAndPhotosMounted() throws {
-        let view = try loomView(Self.fixture("history-scroll-media"), width: 300, height: 400)
-        view.hostedViewsFollowScroll = true
+        let view = try openPage(Self.fixture("history-scroll-media") + ".id(\"history\")", width: 300, height: 400)
         view.renderMargins = (0, 0)
         view.structuralAnimation = 0
         let images = StagedImages()
         view.images = images
         view.media = { _, _ in EmptyControl() }
 
-        let anchor = LoomView.LoomScrollPosition(key: .int(106), offset: 0)
+        let anchor = LoomScrollPosition(key: .int(106), offset: 0)
         var staged = try XCTUnwrap(rows(101...125).asList)
         staged[5] = .record(["k": .int(106), "staged": .bool(true)])
         view.setScrollPosition(anchor, updateImmediately: false)
@@ -200,14 +196,14 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
         XCTAssertEqual(view.scrollPosition()?.key, anchor.key)
 
         let emoji = try XCTUnwrap(images.emoji["107"])
-        let reaction = try XCTUnwrap(view.nativeControl(for: XCTUnwrap(view.element(id: "reaction107"))))
-        let photo = try XCTUnwrap(view.element(id: "photo107")?.renderObject as? CALayer)
+        let reaction = try XCTUnwrap(view.nativeView(id: "reaction107"))
+        let photo = try XCTUnwrap(view.attachmentLayer(id: "photo107"))
         XCTAssertNotNil(photo.contents)
         let photoLoads = images.loads["photo:107"]
 
         var renderedRowCounts: [Int] = []
         view.onUpdate = { [weak view] _ in
-            if let count = view?.runtime.lazyForEaches.first?.rowCount { renderedRowCounts.append(count) }
+            if let count = view?.rowLayout(in: "history")?.count { renderedRowCounts.append(count) }
         }
         view.runtime.set("stagedExpansion", .int(400))
         view.setScrollPosition(anchor, updateImmediately: false)
@@ -219,8 +215,8 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
         XCTAssertEqual(view.scrollPosition()?.key, anchor.key)
         XCTAssertTrue(images.emoji["107"] === emoji)
         XCTAssertNotNil(emoji.layer.superlayer)
-        XCTAssertTrue(view.nativeControl(for: try XCTUnwrap(view.element(id: "reaction107"))) === reaction)
-        XCTAssertTrue(view.element(id: "photo107")?.renderObject === photo)
+        XCTAssertTrue(view.nativeView(id: "reaction107") === reaction)
+        XCTAssertTrue(view.attachmentLayer(id: "photo107") === photo)
         XCTAssertNotNil(photo.contents)
         XCTAssertEqual(images.loads["photo:107"], photoLoads)
     }

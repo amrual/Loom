@@ -17,26 +17,19 @@ final class RustBlurLayerTests: XCTestCase {
             \(inside.isEmpty ? blur : "ZStack { " + blur + " }" + inside)
         }.frame(width: 160, height: 120)
         """
-        return try layers(open(source).view)
+        return try layers(open(source))
     }
 
-    private func open(_ source: String) throws -> (view: LoomView, page: LoomRustPage) {
-        if !LoomRustPage.isOn {
-            LoomRustPage.isOn = true
-            addTeardownBlock { LoomRustPage.isOn = false }
-        }
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 160, height: 120), trust: .app)
-        view.updateNow()
-        let page = try XCTUnwrap(view.rustPage)
-        XCTAssertTrue(page.isLive)
-        kept += [view, page]
-        return (view, page)
+    private func open(_ source: String) throws -> LoomMacPageView {
+        let view = openPage(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 160, height: 120), trust: .app)
+        XCTAssertTrue(view.isLive)
+        kept.append(view)
+        return view
     }
 
-    private func layers(_ view: LoomView) throws -> [CALayer] {
+    private func layers(_ view: LoomMacPageView) throws -> [CALayer] {
         func all(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(all) }
-        let swift = Set(all(view.content).map(ObjectIdentifier.init))
-        return all(try XCTUnwrap(view.layer)).filter { !swift.contains(ObjectIdentifier($0)) }
+        return all(view.content)
     }
 
     private func blurs(_ style: String, inside: String = "") throws -> [CALayer] {
@@ -60,7 +53,7 @@ final class RustBlurLayerTests: XCTestCase {
         XCTAssertEqual(parent.bounds.size, CGSize(width: 100, height: 60))
         XCTAssertNotNil(parent.backgroundColor)
         XCTAssertFalse(parent.masksToBounds)
-        XCTAssertEqual(try layers(open("Text(\"Header\").blur(6)").view).flatMap { $0.filters ?? [] }.map { "\(type(of: $0))" }, ["CAFilter"]); XCTAssertEqual(try layers(open("ZStack { Text(\"Header\").shadow(radius: 4, y: 3) }").view).filter { $0.shadowOpacity > 0 }.count, 1, "shadow"); for moved in ["", ".offset(x: 20)", ".rotation(8)", ".scale(1.2)", ".rotation(8).offset(x: 20)"] { let found = try layers(open("ZStack { Rect().fill(\"#ff8800\").frame(width: 80, height: 50); Rect().fill(\"#0088ff\").frame(width: 80, height: 50)" + moved + ".blend(\"multiply\") }.frame(width: 160, height: 120)").view).filter { $0.compositingFilter != nil }; XCTAssertEqual(found.count, 1, moved); XCTAssertEqual(found.first.flatMap { blend in blend.superlayer?.sublayers?.prefix { $0 !== blend }.isEmpty }, false, moved) }
+        XCTAssertEqual(try layers(open("Text(\"Header\").blur(6)")).flatMap { $0.filters ?? [] }.map { "\(type(of: $0))" }, ["CAFilter"]); XCTAssertEqual(try layers(open("ZStack { Text(\"Header\").shadow(radius: 4, y: 3) }")).filter { $0.shadowOpacity > 0 }.count, 1, "shadow"); for moved in ["", ".offset(x: 20)", ".rotation(8)", ".scale(1.2)", ".rotation(8).offset(x: 20)"] { let found = try layers(open("ZStack { Rect().fill(\"#ff8800\").frame(width: 80, height: 50); Rect().fill(\"#0088ff\").frame(width: 80, height: 50)" + moved + ".blend(\"multiply\") }.frame(width: 160, height: 120)")).filter { $0.compositingFilter != nil }; XCTAssertEqual(found.count, 1, moved); XCTAssertEqual(found.first.flatMap { blend in blend.superlayer?.sublayers?.prefix { $0 !== blend }.isEmpty }, false, moved) }
     }
 
     func testAFadingBlurIsTheOneOfSwift() throws {
@@ -88,12 +81,11 @@ final class RustBlurLayerTests: XCTestCase {
             let rest: [Any] = [layer.opacity, layer.masksToBounds, layer.mask == nil, layer.contents == nil, layer.shadowOpacity, layer.filters?.count ?? 0, layer.backgroundFilters?.count ?? 0]
             return "\(type(of: layer)) \(color) \(shape) \(rest)"
         }
-        func shown(_ mode: Int, in opened: (view: LoomView, page: LoomRustPage)) throws -> [CALayer] {
-            opened.view.runtime.set("mode", .int(mode))
-            opened.view.updateNow()
-            opened.page.sync(.open)
-            XCTAssertTrue(opened.page.isLive)
-            return try layers(opened.view)
+        func shown(_ mode: Int, in opened: LoomMacPageView) throws -> [CALayer] {
+            opened.runtime.set("mode", .int(mode))
+            opened.updateNow()
+            XCTAssertTrue(opened.isLive)
+            return try layers(opened)
         }
         let used = try open(source)
         for (first, second) in [(2, 1), (1, 2)] {

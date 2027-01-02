@@ -7,7 +7,7 @@ import XCTest
 final class KeyframeTrackTests: XCTestCase {
     func testPairedScaleTracksKeepTheTwoPixelAxesIndependent() throws {
         for (x, y) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
-            let view = try loomView("""
+            let view = try openPage("""
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     Rect().fill("#ff0000").frame(width: 16, height: 16)
@@ -24,7 +24,7 @@ final class KeyframeTrackTests: XCTestCase {
             parent.wantsLayer = true
             parent.addSubview(view)
             view.updateNow()
-            view.rustPage?.flushPendingSync()
+            view.updateNow()
             CATransaction.flush()
             let root = try XCTUnwrap(parent.layer)
             if root.presentation() == nil { _ = try? coreAnimationImage(of: root) }
@@ -90,7 +90,7 @@ final class KeyframeTrackTests: XCTestCase {
                 .keyframes(maskWidth: on ? [20, 100] : [], maskHeight: on ? [10, 60] : [], maskRadius: on ? [5, 0] : [], maskY: on ? [-10, 0] : [], opacity: [1, 1], duration: 0.3).id("b")
         }
         """, width: 200, height: 200)
-        let a = try XCTUnwrap(view.element(id: "a")?.renderObject as? CALayer)
+        let a = try XCTUnwrap(view.attachmentLayer(id: "a"))
         let radius = try XCTUnwrap(a.animation(forKey: "loom.kf.cornerRadius") as? CAKeyframeAnimation)
         XCTAssertEqual(radius.values?.count, 300)
         XCTAssertEqual((radius.values?.last as? NSNumber)?.doubleValue ?? 0, 299.0 / 30, accuracy: 1e-9)
@@ -99,7 +99,7 @@ final class KeyframeTrackTests: XCTestCase {
         let firstPath = (shadow.values?.first as! CGPath).boundingBox
         XCTAssertEqual(firstPath.width, 40, accuracy: 1e-9)
         XCTAssertEqual(firstPath.height, 60, accuracy: 1e-9)
-        let b = try XCTUnwrap(view.element(id: "b")?.renderObject as? CALayer)
+        let b = try XCTUnwrap(view.attachmentLayer(id: "b"))
         let mask = try XCTUnwrap(b.mask)
         XCTAssertEqual(mask.name, "loom.kf.mask")
         XCTAssertEqual(mask.bounds.size, CGSize(width: 100, height: 60))
@@ -124,7 +124,7 @@ final class KeyframeTrackTests: XCTestCase {
                 .keyframes(maskWidth: [24, 300], maskHeight: [24, 300], maskRadius: [12, 150], duration: 0.5).id("c")
         }
         """, width: 300, height: 300)
-        let b = try XCTUnwrap(view.element(id: "b")?.renderObject as? CALayer)
+        let b = try XCTUnwrap(view.attachmentLayer(id: "b"))
         let mask = try XCTUnwrap(b.mask)
         let ring: CGFloat = 200 + 100 + 2 * 60
         XCTAssertNil(mask.backgroundColor)
@@ -145,7 +145,7 @@ final class KeyframeTrackTests: XCTestCase {
         XCTAssertEqual(widths.timingFunctions?.map(\.description), [CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1).description])
         let radii = try XCTUnwrap(mask.animation(forKey: "loom.kf.maskRadius") as? CAKeyframeAnimation)
         XCTAssertEqual(radii.values?.compactMap { ($0 as? NSNumber)?.doubleValue }, [12 + Double(ring), 150 + Double(ring)])
-        let c = try XCTUnwrap(view.element(id: "c")?.renderObject as? CALayer)
+        let c = try XCTUnwrap(view.attachmentLayer(id: "c"))
         let plain = try XCTUnwrap(c.mask)
         XCTAssertNotNil(plain.backgroundColor)
         XCTAssertEqual(plain.borderWidth, 0)
@@ -153,9 +153,9 @@ final class KeyframeTrackTests: XCTestCase {
 
         let target = NSView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
         target.wantsLayer = true
-        XCTAssertTrue(view.mirrorKeyframes(of: "b", onto: target, holdsLastFrame: true))
+        XCTAssertTrue(view.playKeyframes(of: "b", onto: target, holdsLastFrame: true))
         if #available(macOS 10.15, *) { target.layer?.cornerCurve = .continuous }
-        XCTAssertTrue(view.mirrorKeyframes(of: "b", onto: target, holdsLastFrame: true))
+        XCTAssertTrue(view.playKeyframes(of: "b", onto: target, holdsLastFrame: true))
         let mirrored = try XCTUnwrap(target.layer?.mask)
         if #available(macOS 10.15, *) { XCTAssertEqual(mirrored.cornerCurve, .circular) }
         XCTAssertEqual(mirrored.borderWidth, ring)
@@ -163,7 +163,7 @@ final class KeyframeTrackTests: XCTestCase {
         XCTAssertEqual(mirrored.cornerRadius - mirrored.borderWidth, 150)
         let mirroredWidths = try XCTUnwrap(mirrored.animation(forKey: "loom.mirror.maskWidth") as? CAKeyframeAnimation)
         XCTAssertEqual(mirroredWidths.values?.compactMap { ($0 as? NSNumber)?.doubleValue }, [24 + 2 * Double(ring), 300 + 2 * Double(ring)])
-        view.stopMirroringKeyframes(onto: target)
+        target.removeKeyframes()
         XCTAssertNil(target.layer?.mask)
     }
     func testMirroredBlurTrackInstallsAGaussianFilterAndAnimatesItsRadius() throws {
@@ -172,15 +172,15 @@ final class KeyframeTrackTests: XCTestCase {
         """, width: 50, height: 20, trust: .app)
         let layer = CALayer()
         layer.frame = CGRect(x: 0, y: 0, width: 40, height: 20)
-        XCTAssertTrue(view.mirrorKeyframes(of: "dissolve", onto: layer))
+        XCTAssertTrue(view.playKeyframes(of: "dissolve", onto: layer))
         XCTAssertTrue(LoomKeyframeMirroring.hasBlurFilter(layer))
         let radii = try XCTUnwrap(layer.animation(forKey: "loom.mirror.blur") as? CAKeyframeAnimation)
         XCTAssertEqual(radii.keyPath, "filters.gaussianBlur.inputRadius")
         XCTAssertEqual(radii.values?.compactMap { ($0 as? NSNumber)?.doubleValue }, [0, 5, 200])
         XCTAssertEqual(radii.duration, 0.28, accuracy: 1e-9)
-        XCTAssertTrue(view.mirrorKeyframes(of: "dissolve", onto: layer))
+        XCTAssertTrue(view.playKeyframes(of: "dissolve", onto: layer))
         XCTAssertEqual(layer.filters?.count, 1)
-        view.stopMirroringKeyframes(onto: layer)
+        layer.removeKeyframes()
         XCTAssertNil(layer.animation(forKey: "loom.mirror.blur"))
     }
 
@@ -192,8 +192,8 @@ final class KeyframeTrackTests: XCTestCase {
         let cut = CALayer()
         var finished = 0
         var stopped = 0
-        XCTAssertTrue(view.mirrorKeyframes(of: "fade", onto: finishing, completion: { finished += 1 }))
-        XCTAssertTrue(view.mirrorKeyframes(of: "fade", onto: cut, completesWhenCut: true, completion: { stopped += 1 }))
+        XCTAssertTrue(view.playKeyframes(of: "fade", onto: finishing, completion: { finished += 1 }))
+        XCTAssertTrue(view.playKeyframes(of: "fade", onto: cut, completesWhenCut: true, completion: { stopped += 1 }))
         let finishingEnd = try XCTUnwrap(finishing.animation(forKey: "loom.mirror.opacity")?.delegate)
         let cutEnd = try XCTUnwrap(cut.animation(forKey: "loom.mirror.opacity")?.delegate)
         finishingEnd.animationDidStop?(CAAnimation(), finished: false)
@@ -212,12 +212,12 @@ final class KeyframeTrackTests: XCTestCase {
             (down, "scale: [1, 1.5, 1]", 1.5, -1.5, 0), (down, "scaleX: [1, 1.5, 1]", 1.5, -1, 0), (down, "scaleY: [-1, -1.5, -1]", 1, -1.5, 0), (down, "rotation: [0, 30, 0]", 1, -1, 30),
             (left + "." + right, "scale: [1, 1.5, 1]", 1.5, 1.5, 0),
         ] as [(String, String, CGFloat, CGFloat, CGFloat)] {
-            let view = try loomView("""
+            let view = try openPage("""
             Rect().\(mirror).frame(width: 40, height: 20).keyframes(\(track), duration: 1).id("icon")
             """, width: 80, height: 40, trust: .app)
             view.userInterfaceLayoutDirection = .rightToLeft
             view.updateNow()
-            let icon = try XCTUnwrap(view.element(id: "icon")?.renderObject as? CALayer), name = "\(mirror) \(track)"
+            let icon = try XCTUnwrap(view.attachmentLayer(id: "icon")), name = "\(mirror) \(track)"
             let frames = try XCTUnwrap(icon.animation(forKey: "loom.kf." + track.prefix { $0 != ":" }) as? CAKeyframeAnimation)
             let shown = CALayer(), pose = CATransform3DRotate(CATransform3DMakeScale(x, y, 1), turn * .pi / 180, 0, 0, 1)
             shown.transform = icon.transform

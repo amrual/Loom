@@ -112,7 +112,7 @@ final class CoreTextBackendTests: XCTestCase {
             return [
                 ("lines", "\(lines.map(box.lineRange))"),
                 ("hits", "\(points.map { box.findCharacterIndex($0) }) \(points.map { box.findCharacterIndex($0, underPoint: true) })"),
-                ("words", "\(points.map { box.wordRange(at: $0) })"),
+                ("words", "\(points.map { box.selectedRange(start: $0, current: $0, byWord: true, page: page) })"),
                 ("drags", "\(zip(points, points.dropFirst(9)).map { box.selectedRange(start: $0, current: $1, byWord: true, page: page) })"),
                 ("links", "\(points.map { box.linkHit(at: $0) })"),
                 ("selection", "\(ranges.map { box.selectionRects($0) })"),

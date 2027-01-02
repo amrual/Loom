@@ -535,7 +535,7 @@ fn direct_fling_travels_as_far_as_the_layer_host() {
         let display = std::cell::Cell::new(0);
         let scroll = named(direct.0, "list") as usize;
         let offset = || crate::with_page_snapshot(direct.0, |s| s.layout.layout.offset(s.layout.element(scroll).unwrap()).y).unwrap();
-        let show = |time| crate::border::loom_ca_present(&display, direct.0, 2., false, 0, Some(accept), time);
+        let show = |time| crate::border::loom_ca_present(&display, direct.0, 2., false, 0, Some(accept), time, std::ptr::null(), 0);
         show(0.);
         for (dy, phase, momentum) in lift.into_iter().chain(tail.iter().copied()) {
             old.advance();
@@ -575,7 +575,7 @@ fn direct_fling_goes_on_when_the_list_changes_under_it() {
             let display = std::cell::Cell::new(0);
             let scroll = named(direct.0, "list") as usize;
             let offset = || crate::with_page_snapshot(direct.0, |s| s.layout.layout.offset(s.layout.element(scroll).unwrap()).y).unwrap();
-            let show = |time| crate::border::loom_ca_present(&display, direct.0, 2., false, 0, Some(accept), time);
+            let show = |time| crate::border::loom_ca_present(&display, direct.0, 2., false, 0, Some(accept), time, std::ptr::null(), 0);
             show(0.);
             for (dy, phase) in [(pull, 1), (pull * 1.5, 4), (pull * 2., 4), (pull * 2., 4), (0., 8)] {
                 old.advance();

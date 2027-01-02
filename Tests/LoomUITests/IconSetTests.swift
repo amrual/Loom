@@ -91,8 +91,8 @@ final class IconSetTests: XCTestCase {
         XCTAssertThrowsError(try LoomIconSet(bytes: Array("LVT2".utf8) + [1, 0, 0, 0]))
     }
 
-    private func coverage(_ view: LoomView, _ id: String) throws -> CGFloat {
-        let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? ImageLayer)
+    private func coverage(_ view: LoomMacPageView, _ id: String) throws -> CGFloat {
+        let layer = try XCTUnwrap(view.attachmentLayer(id: id))
         let image = try XCTUnwrap(layer.contents as! CGImage?)
         let rep = NSBitmapImageRep(cgImage: image)
         var covered = 0
@@ -122,15 +122,15 @@ final class IconSetTests: XCTestCase {
         let other = try rendered(source, width: 100, height: 100, theme: plain)
         XCTAssertLessThan(try coverage(other, "icon"), 0.2)
 
-        view.theme = plain
+        view.replaceTheme(plain)
         view.updateNow()
         XCTAssertLessThan(try coverage(view, "icon"), 0.2)
         theme.icons = try set([name: corner])
-        view.theme = theme
+        view.replaceTheme(theme)
         view.updateNow()
         XCTAssertLessThan(try coverage(view, "icon"), 0.2)
         XCTAssertGreaterThan(try coverage(view, "icon"), 0.01)
-        view.theme = LoomTheme.light.withIcons(skinned)
+        view.replaceTheme(LoomTheme.light.withIcons(skinned))
         view.updateNow()
         XCTAssertGreaterThan(try coverage(view, "icon"), 0.9)
     }

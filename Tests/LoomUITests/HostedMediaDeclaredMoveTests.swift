@@ -12,33 +12,33 @@ private final class FramedMedia: LoomHostFramedControl {
 
 @MainActor
 final class HostedMediaDeclaredMoveTests: LoomUITestCase {
-    private func host(_ source: String, media: @escaping () -> LoomNativeControl) throws -> (LoomView, LoomTestAnimationClock) {
+    private func host(_ source: String, media: @escaping () -> LoomNativeControl) throws -> (LoomMacPageView, LoomFrameClock) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 360, height: 520), media: { _, _ in media() }, rendersInitially: false)
-        view.hostedViewsFollowScroll = true
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 360, height: 520), media: { _, _ in media() }, rendersInitially: false)
         let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
-        view.adoptBacking(of: window)
+        view.renderer.space = LoomRasterSpace.of(window)
         window.contentView = view
         windows.append(window)
-        return (view, try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120)))
+        view.frameClock.useManualTime(period: 1.0 / Double(120))
+        return (view, view.frameClock)
     }
 
-    private func shown(_ layer: CALayer, in view: LoomView) throws -> CGPoint {
+    private func shown(_ layer: CALayer, in view: LoomMacPageView) throws -> CGPoint {
         let root = try XCTUnwrap(view.layer?.presentation())
         let presented = try XCTUnwrap(layer.presentation())
         let frame = presented.convert(presented.bounds, to: root)
         return CGPoint(x: frame.minX, y: frame.minY)
     }
 
-    private func layer(_ id: String, _ view: LoomView) throws -> CALayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer, id)
+    private func layer(_ id: String, _ view: LoomMacPageView) throws -> CALayer {
+        try XCTUnwrap(view.attachmentLayer(id: id), id)
     }
 
-    private func native(_ id: String, _ view: LoomView) throws -> CALayer {
-        try XCTUnwrap(view.nativeView(for: try XCTUnwrap(view.element(id: id), id))?.layer, id)
+    private func native(_ id: String, _ view: LoomMacPageView) throws -> CALayer {
+        try XCTUnwrap(view.nativeView(id: id)?.layer, id)
     }
 
-    private func drift(_ view: LoomView, _ clock: LoomTestAnimationClock, pairs: [(CALayer, CALayer)], frames: Int, change: () -> Void) throws -> [[CGFloat]] {
+    private func drift(_ view: LoomMacPageView, _ clock: LoomFrameClock, pairs: [(CALayer, CALayer)], frames: Int, change: () -> Void) throws -> [[CGFloat]] {
         change()
         let root = try XCTUnwrap(view.layer)
         let rest = pairs.map { owner, media -> CGPoint in
@@ -47,7 +47,7 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
         }
         var result = Array(repeating: [CGFloat](), count: pairs.count)
         for _ in 0..<frames {
-            clock.advance()
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
             for (i, pair) in pairs.enumerated() {
                 let o = try shown(pair.0, in: view), m = try shown(pair.1, in: view)
                 result[i].append(max(abs(m.x - o.x - rest[i].x), abs(m.y - o.y - rest[i].y)).rounded())
@@ -90,7 +90,7 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
         }
         XCTAssertEqual(settle[0].max() ?? 0, 0, "emoji offset from its row per frame through the spring: \(settle[0])")
         XCTAssertEqual(settle[1].max() ?? 0, 0)
-        XCTAssertFalse(view.renderer.followHub.active, "following a move doesn't switch on opacity tracking for views that never asked for it")
+        XCTAssertTrue(natives(view).allSatisfy { $0.layer?.animation(forKey: "opacity") == nil })
     }
 
     func testMediaMovingOnItsOwnAnimationKeepsItsCentreOnItsLayer() throws {
@@ -123,7 +123,7 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
         XCTAssertNotNil(drawn.animation(forKey: "position"))
         var offsets: [CGFloat] = []
         for _ in 0..<40 {
-            clock.advance()
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
             let a = try centre(drawn), b = try centre(emoji)
             offsets.append(max(abs(a.x - b.x), abs(a.y - b.y)).rounded())
         }
@@ -132,9 +132,8 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
 
     func testAPooledViewLeavesItsMirrorsBehind() throws {
         let (view, clock) = try host(Self.fixture("hosted-media-pooled-mirrors"), media: { EmptyControl(layerBacked: true) })
-        view.mediaFollowsScroll = true
         view.updateNow()
-        clock.advance()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         let emoji = try native("emoji_2", view)
         view.runtime.set("tall", .bool(true))
         view.updateNow()
@@ -159,15 +158,14 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
         let (plain, plainClock) = try host(still, media: { EmptyControl(layerBacked: true) })
         plain.runtime.set("label", .string("a longer label"))
         plain.updateNow()
-        plainClock.advance()
-        XCTAssertFalse(plain.renderer.followHub.active)
-        XCTAssertEqual(plain.renderer.followHub.walks, 0)
+        plainClock.advanceManual(to: plainClock.frameTarget + plainClock.framePeriod)
+        XCTAssertTrue(natives(plain).allSatisfy { ($0.layer?.animationKeys() ?? []).allSatisfy { !$0.hasPrefix(LoomNativeFollow.keyPrefix) } })
 
         let (framed, framedClock) = try host(Self.fixture("hosted-media-rows"), media: { FramedMedia() })
         let emoji = try native("emoji_2", framed)
         framed.runtime.set("tall", .bool(true))
         framed.updateNow()
-        framedClock.advance()
+        framedClock.advanceManual(to: framedClock.frameTarget + framedClock.framePeriod)
         XCTAssertTrue((emoji.animationKeys() ?? []).allSatisfy { !$0.hasPrefix(LoomNativeFollow.keyPrefix) }, "a host-framed view keeps the frame its host gives it")
     }
 }

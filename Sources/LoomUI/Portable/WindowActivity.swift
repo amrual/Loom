@@ -11,6 +11,7 @@ public enum LoomLiveResizeEvent {
     case ended
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     func notifyWindowAttachment() { windowAttachment &+= 1; onWindowChange?(.attachment(window)) }
 
@@ -20,6 +21,7 @@ extension LoomView {
 
     func notifyLiveResize(_ resizing: Bool) { onLiveResize?(resizing ? .began : .ended) }
 }
+#endif
 
 final class LoomWindowActivityObserver<Window: AnyObject, View: AnyObject> {
     enum Change {

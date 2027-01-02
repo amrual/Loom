@@ -10,18 +10,18 @@ final class PageTests: XCTestCase, PageEvents {
     var tickets: [Ticket] = [], releases: [Ticket] = []
     var failures: [PageFailure] = []
     var slices: [(String, RowID?, Int)] = []
-    var view: LoomView!
+    var view: LoomChromePage!
     var onCall: ((Page) -> Void)?
 
     func ready(_ page: Page) { readyCount += 1 }
     func action(_ page: Page, name: String, arguments: [LoomApp.Value]) { actions.append((name, arguments)) }
     func needRows(_ page: Page, list: String, after: RowID?, limit: Int) { slices.append((list, after, limit)) }
     func call(_ page: Page, request: Request, library: String, function: String, arguments: [LoomApp.Value]) {
-        XCTAssertFalse(view.runtime.answering)
+        XCTAssertFalse(view.rowSession!.answering)
         requests.append(request)
         onCall?(page)
     }
-    func cancel(_ page: Page, request: Request) { XCTAssertFalse(view.runtime.answering); cancellations.append(request) }
+    func cancel(_ page: Page, request: Request) { XCTAssertFalse(view.rowSession!.answering); cancellations.append(request) }
     func mediaNeeded(_ page: Page, ticket: Ticket, source: String, request: MediaRequest) { tickets.append(ticket) }
     func mediaReleased(_ page: Page, ticket: Ticket) { releases.append(ticket) }
     func failed(_ page: Page, failure: PageFailure) { failures.append(failure) }
@@ -30,9 +30,9 @@ final class PageTests: XCTestCase, PageEvents {
         let document = try LoomCompiler.compile(source, libraries: libraries, trust: .app)
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = libraries
-        let destination = LoomView.destination(id: "test", document: document, context: context,
+        let destination = LoomPlatformView.destination(id: "test", document: document, context: context,
                                                frame: CGRect(x: 0, y: 0, width: 300, height: 240), trust: trust,
-                                               mediaVersion: { _ in 7 }) { (view: LoomView) in self.view = view }
+                                               mediaVersion: { _ in 7 }) { (view: LoomPlatformView) in self.view = view as? LoomChromePage }
         return try LoomApp.open(document: "test", in: destination, values: values, environment: .init(), events: self)
     }
 
@@ -95,9 +95,9 @@ final class PageTests: XCTestCase, PageEvents {
         drain()
         XCTAssertEqual(readyCount, 1)
         XCTAssertEqual(view.value(of: "first"), .int(8))
-        let revision = view.runtime.changeCount
+        let revision = view.rowSession!.changeCount
         try page.set(["first": encoded, "second": .null])
-        XCTAssertEqual(view.runtime.changeCount, revision + 1)
+        XCTAssertEqual(view.rowSession!.changeCount, revision + 1)
         XCTAssertTrue(view.handle("show"))
         XCTAssertEqual(actions.first?.0, "show")
         XCTAssertEqual(actions.first?.1, [encoded, .null])
@@ -253,11 +253,26 @@ final class PageTests: XCTestCase, PageEvents {
         active = nil
     }
 
+    #if !LOOM_PORTABLE
+    func testDirectPagesRequireAppTrust() throws {
+        let document = try LoomCompiler.compile("Text(\"test\")")
+        for trust in [LoomTrust.app, .user, .untrusted] {
+            let host = LoomApplicationPage(id: "test", document: document, context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: .zero, trust: trust)
+            XCTAssertEqual(host.platformView != nil, trust == .app)
+            XCTAssertEqual(host.page != nil, trust == .app)
+        }
+    }
+    #endif
+
     func testCloseBeforePresentation() throws {
         let doc = try LoomCompiler.compile("Text(\"test\")")
         let destination = Destination { page, _, _, _ in
+            #if LOOM_PORTABLE
             self.view = LoomView(document: doc, context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app, startsSources: false, rendersInitially: false)
-            try page.attach(self.view.runtime)
+            #else
+            self.view = LoomMacPageView(page: page, document: doc, context: .init(theme: .light, localize: { $0 }), values: [:], frame: CGRect(x: 0, y: 0, width: 100, height: 100), images: nil)
+            #endif
+            try page.attach(self.view.rowSession!)
         }
         let page = try LoomApp.open(document: "pending", in: destination, values: [:], environment: .init(), events: self)
         page.close()
@@ -292,15 +307,15 @@ final class PageTests: XCTestCase, PageEvents {
         let host = try host(bindings)
         var seen: [LoomApp.Value] = [], demands: [[LoomApp.Value]] = []
         host.onEvent = { name, args in if name == "needRows" { demands.append(args) } else { seen += args } }
-        host.view.startSources()
-        host.view.updateNow()
-        host.view.handle("show")
+        host.startSources()
+        host.platformView.updateNow()
+        host.handle("show")
         let page = try XCTUnwrap(host.page)
         try page.set(["key": .int(4)])
-        host.view.handle("show")
+        host.handle("show")
         XCTAssertEqual(seen, [.int(3), .int(4)])
-        host.view.handle("load")
-        host.view.handle("load")
+        host.handle("load")
+        host.handle("load")
         XCTAssertEqual(demands, [[.string("live"), .null, .int(8)]])
         page.close()
         page.close()
@@ -309,13 +324,13 @@ final class PageTests: XCTestCase, PageEvents {
 
     func testSharedHostDeliversTypedRequestsAndCancelsOnlyLiveCalls() throws {
         var host: LoomApplicationPage! = try self.host(library)
-        view = host.view
+        view = try XCTUnwrap(host.platformView as? LoomChromePage)
         let page = try XCTUnwrap(host.page)
         host.startSources()
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = library
         host.update(context: context)
-        host.reload(context: context, document: view.pageDocument)
+        host.reload(context: context, document: view.rowSession!.document)
         try page.update(.init(language: "ar"))
         let source = try XCTUnwrap(requests.first)
         try page.reply(to: source, result: .success(1))

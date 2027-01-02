@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 public final class LoomOverlayWindow: LoomOverlayPanel {
-    public let view: LoomView
+    public let view: LoomChromePage
 
     public static func spanning(_ rects: [CGRect]) -> CGRect { LoomOverlayFrame.span(rects).integral }
 
@@ -17,11 +17,11 @@ public final class LoomOverlayWindow: LoomOverlayPanel {
 
     public static func beforeNextWait(_ body: @escaping () -> Void) { LoomHostCommit.after(order: 1_999_999, body) }
 
-    public init(document: Document, screenFrame: CGRect, level: Level = .normal, theme: LoomTheme = .light,
+    public init?(document: Document, screenFrame: CGRect, level: Level = .normal, theme: LoomTheme = .light,
                 initialState: [String: Value] = [:], images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil,
                 layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .user) {
-        view = LoomView(document: document, theme: theme, initialState: initialState, frame: CGRect(origin: .zero, size: screenFrame.size),
-                        images: images, media: media, layers: layers, trust: trust)
+        guard trust == .app else { return nil }
+        view = LoomMacPageView.chrome(document, context: LoomUIContext(theme: theme, localize: { $0 }), state: initialState, frame: CGRect(origin: .zero, size: screenFrame.size), images: images, media: media, layers: layers)
         view.hostHitTest = { _, _ in nil }
         view.backgroundToken = "clear"
         view.acceptsFocus = false
@@ -30,7 +30,9 @@ public final class LoomOverlayWindow: LoomOverlayPanel {
 
     public override func update() { view.updateNow() }
 
-    public override func stopFollowing(_ hosted: LoomKeyframeTarget) { view.stopMirroringKeyframes(onto: hosted) }
+    private var followers = LoomWeakSet<AnyObject>()
+
+    public override func stopFollowing(_ hosted: LoomKeyframeTarget) { hosted.removeKeyframes() }
 
     public func rect(ofElement id: String) -> CGRect? {
         view.pageRect(id: id)
@@ -39,24 +41,24 @@ public final class LoomOverlayWindow: LoomOverlayPanel {
     public func borrow(_ hosted: LoomHost & LoomKeyframeTarget, into id: String, completion: (() -> Void)? = nil) {
         view.updateNow()
         borrow(hosted, at: rect(ofElement: id) ?? hosted.frame)
-        view.mirrorKeyframes(of: id, onto: hosted, holdsLastFrame: true, completion: completion)
+        followers.insert(hosted)
+        view.playKeyframes(of: id, onto: hosted, holdsLastFrame: true, completion: completion)
     }
 
     public func mirror(_ id: String, onto target: LoomKeyframeTarget, completion: (() -> Void)? = nil) {
-        view.mirrorKeyframes(of: id, onto: target, completion: completion)
+        followers.insert(target)
+        view.playKeyframes(of: id, onto: target, completion: completion)
     }
 
     public func finish() {
         giveBackAll()
-        view.forgetKeyframeMirrors()
+        followers = .init()
         takeDown()
     }
 
     public func close() {
         giveBackAll()
-        for mirror in view.keyframeMirrors {
-            if let target = mirror.target { view.stopMirroringKeyframes(onto: target) }
-        }
+        for case let target as LoomKeyframeTarget in followers.live { target.removeKeyframes() }
         takeDown()
     }
 }
@@ -76,31 +78,6 @@ extension LoomSnapshotImages {
 }
 
 final class LoomOverlayLayer: LoomActionlessCALayer {}
-
-extension LoomView {
-    var effectsHost: CALayer? { layer }
-
-    func finishOverlay(after duration: Double, _ work: @escaping () -> Void) {
-        #if DEBUG || LOOM_TEST_CLOCK
-        if frameClock?.manual == true {
-            var elapsed = 0.0
-            var cancel: (() -> Void)?
-            var done = false
-            cancel = loomFrames(maxFps: 0) { dt in
-                guard !done else { return }
-                elapsed += dt
-                if elapsed >= duration - 1e-6 {
-                    done = true
-                    cancel?()
-                    work()
-                }
-            }
-            return
-        }
-        #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
-    }
-}
 
 extension LoomParabola {
     static func hold(_ layer: CALayer, on flight: OverlayEffectPlan.Flight, for duration: Double, in container: CALayer) {

@@ -137,6 +137,71 @@ fn a_document_says_which_properties_it_sets_and_which_text_has_its_own_font() {
 }
 
 #[test]
+fn a_pager_document_keeps_and_reports_only_its_own_wheel_guards() {
+    use crate::page::{app_tests::{measure, sent}, host, motion_tests, open_with_facts};
+    use loom_runtime::{model::Value as RuntimeValue, session::Input::{Bool, Int, List, Null, Record, Text}};
+    use PropKey::{BlocksPaging, Id, SwallowsScroll};
+    let keys = [BlocksPaging, SwallowsScroll];
+    let surface = [Int(0), Int(0), Int(0), Int(1), Int(1), Int(0), Null, Int(0)];
+    let config = [List(&surface), List(&[]), List(&[]), Record(&[]), Null, Bool(true), Text("drawsPins")];
+    for (overlay, expected) in [
+        ("Rect().frame(height: 40).fillWidth()", [false, false]),
+        ("Rect().frame(height: 40).fillWidth().blocksPaging()", [true, false]),
+        ("Rect().frame(height: 40).fillWidth().swallowsScroll()", [false, true]),
+        (r#"Rect().frame(height: 40).fillWidth().blocksPaging().swallowsScroll().id("strip")"#, [true, true]),
+    ] {
+        let source = format!(r#"
+            state page = 0
+            ZStack(alignment: .top) {{
+                Pager(selection: $page) {{
+                    ScrollView {{ VStack(spacing: 0) {{ for i in range(30) {{ Text("a\(i)").frame(height: 40) }} }} }}.id("p0")
+                    ScrollView {{ VStack(spacing: 0) {{ for i in range(30) {{ Text("b\(i)").frame(height: 40) }} }} }}.id("p1")
+                }}.fillWidth().fillHeight().id("pager")
+                {overlay}
+            }}.fillWidth().fillHeight()
+        "#);
+        let document = motion_tests::compiled(&source);
+        let bytes = document.encoded().unwrap();
+        let decoded = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        assert_eq!(keys.map(|key| document.nodes.iter().any(|node| node.prop(key).is_some())), expected, "{overlay}");
+        let words = super::tables::tail(&decoded);
+        assert_eq!(keys.map(|key| {
+            let key = key as usize;
+            words[2 + key / 32] & 1 << (key % 32) != 0
+        }), expected, "{overlay}");
+        let opened = open_with_facts(Some(&bytes), 2, Some(&sent("LPI1", &config)), host::Asker::new(1, measure));
+        assert_eq!(opened.answer.state, crate::DONE, "{overlay}");
+        assert!(crate::free(opened.answer.id));
+        assert_eq!([opened.facts & (1 << 5) != 0, opened.facts & (1 << 6) != 0], expected, "{overlay}");
+        assert_eq!(decoded.root.0 as i32, document.root);
+        assert_eq!(decoded.tree.nodes.len(), document.nodes.len());
+        for (original, restored) in document.nodes.iter().zip(&decoded.tree.nodes) {
+            let props = restored.properties.slice(&decoded.tree.properties).unwrap();
+            assert_eq!(restored.kind, original.kind as u8);
+            assert_eq!(restored.locals, original.locals);
+            assert_eq!(restored.children.slice(&decoded.tree.children).unwrap().iter().map(|id| id.0 as i32).collect::<Vec<_>>(), original.children);
+            assert_eq!(props.iter().map(|prop| prop.key).collect::<Vec<_>>(), original.props.iter().map(|prop| prop.key as u16).collect::<Vec<_>>());
+            for key in keys {
+                let expected = original.prop(key).map(|prop| {
+                    assert_eq!(*prop, PropValue::Constant(Value::Bool(true)));
+                    PropertyValue::Constant(RuntimeValue::Bool(true))
+                });
+                assert_eq!(props.iter().find(|prop| prop.key == key as u16).map(|prop| prop.value), expected);
+            }
+        }
+        if expected == [true, true] {
+            for (name, flags) in [("strip", [true, true]), ("pager", [false, false])] {
+                let node = decoded.tree.nodes.iter().find(|node| node.properties.slice(&decoded.tree.properties).unwrap().iter().any(|prop| {
+                    prop.key == Id as u16 && matches!(prop.value, PropertyValue::Constant(RuntimeValue::String(id)) if decoded.constants.string(id) == Some(name))
+                })).unwrap();
+                let props = node.properties.slice(&decoded.tree.properties).unwrap();
+                assert_eq!(keys.map(|key| props.iter().any(|prop| prop.key == key as u16)), flags, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_secure_field_marks_the_slot_it_writes() {
     let document = compiled(concat!(
         "state password = \"\"\nstate name = \"\"\nstate hidden = true\n",
@@ -226,6 +291,33 @@ fn nodes_tell_what_lists_and_scroll_areas_need_from_a_host() {
         list(&format!("{items}ScrollView {{ LazyVStack {{ for i in items key i {{ Text(i) }}.rowHeight(20) }} }}")),
         Some(ROWS_SIZED | ROW_KEY_IS_LOCAL)
     );
+}
+
+#[test]
+fn a_node_outside_the_page_takes_no_child_from_it() {
+    use super::node_facts::{HOLDS_SCROLLS, HOLDS_TOOLTIP};
+    let tip = Prop { key: PropKey::Tooltip, value: PropValue::Constant(Value::string("tip")) };
+    let nodes = [
+        node(NodeKind::Text, vec![tip], &[]),
+        node(NodeKind::Scroll, vec![], &[0]),
+        node(NodeKind::List, vec![], &[1]),
+        node(NodeKind::Vstack, vec![], &[0, 1]),
+    ];
+    let flags = counted(&nodes, 2);
+    let holding = |fact| (0..flags.len()).filter(|&at| flags[at] & fact != 0).collect::<Vec<_>>();
+    assert_eq!(holding(HOLDS_TOOLTIP), [0, 1, 2]);
+    assert_eq!(holding(HOLDS_SCROLLS), [2]);
+}
+
+#[test]
+fn nodes_outside_the_page_hold_nothing_of_it() {
+    let tip = Prop { key: PropKey::Tooltip, value: PropValue::Constant(Value::string("tip")) };
+    let nodes = [
+        node(NodeKind::Vstack, vec![tip], &[1]),
+        node(NodeKind::Vstack, vec![], &[0]),
+        node(NodeKind::Spacer, vec![], &[]),
+    ];
+    assert_eq!(answers(&nodes, 2).tooltips, BTreeSet::new());
 }
 
 #[test]
@@ -391,6 +483,27 @@ fn a_plan_is_the_list_of_the_only_binding_of_a_stack() {
 }
 
 #[test]
+fn nested_fields_and_single_event_actions_keep_document_order() {
+    use super::host_lists::{fields, sole_events};
+    let source = r#"
+        state peer = [:]
+        VStack {
+            Text("\(peer.title) \(peer.photo.width)").onTap { emit("menu", 1) }
+            Text("two").onTap { emit("open") emit("close") }
+        }
+    "#;
+    assert_eq!(named(source, fields), ["title", "photo", "width"]);
+    let bytes = compiled(source).encoded().unwrap();
+    let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let events = sole_events(&document);
+    let event = |index| {
+        let id = *events.get(usize::try_from(index).ok()?)?;
+        document.constants.string(loom_runtime::model::StringId(id))
+    };
+    assert_eq!([-1, 0, 1, 2].map(event), [None, Some("menu"), None, None]);
+}
+
+#[test]
 fn a_document_names_its_calls_fields_and_the_actions_that_only_send_an_event() {
     use super::host_lists::{calls, fields, sole_events, source_calls};
     let mut source = compiled("Text(\"a\")");
@@ -474,4 +587,28 @@ fn a_binary_prefix_stops_at_the_header_and_preserves_function_order() {
         let read: Vec<&str> = table.functions.iter().map(|id| table.constants.string(*id).unwrap()).collect();
         assert_eq!(read, functions);
     }
+}
+
+#[test]
+fn keyed_list_rows_keep_their_reveal_actions_in_the_encoded_document() {
+    let source = r#"state rows = [1, 2, 3]
+state text = ""
+state actions = [["id": "delete", "title": "Delete", "destructive": true]]
+VStack(spacing: 0) {
+    TextField("Search", text: $text).frame(height: 30).fillWidth().id("search")
+    ScrollView {
+        List(spacing: 0) {
+            for r in rows key r {
+                Rect().fill(.card).frame(height: 62).fillWidth()
+                    .reveal(trailing: actions) { emit("reveal", action) }
+            }
+        }
+    }.fillHeight()
+}.fillWidth().fillHeight()"#;
+    let bytes = crate::page::motion_tests::test_document(source);
+    let doc = decode(&bytes, DecodeProfile::Standard).unwrap();
+    assert!(doc.tree.nodes.iter().any(|node| {
+        let props = node.properties.slice(&doc.tree.properties).unwrap();
+        [PropKey::Reveal, PropKey::OnReveal].iter().all(|key| props.iter().any(|p| p.key == *key as u16))
+    }));
 }

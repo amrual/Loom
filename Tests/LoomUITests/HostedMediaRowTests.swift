@@ -12,8 +12,8 @@ private final class HostedRow: EmptyControl {
 }
 
 final class HostedMediaRowTests: LoomUITestCase {
-    private func makeView(_ source: String, state: [String: Value] = [:], heights: @escaping (String, CGFloat) -> CGFloat, made: @escaping (HostedRow) -> Void = { _ in }) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 400, state: state, encoded: true)
+    private func makeView(_ source: String, state: [String: Value] = [:], heights: @escaping (String, CGFloat) -> CGFloat, made: @escaping (HostedRow) -> Void = { _ in }) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 400, state: state, encoded: true)
         view.media = { e, _ in
             let row = HostedRow(e.style.image)
             made(row)
@@ -25,7 +25,7 @@ final class HostedMediaRowTests: LoomUITestCase {
         return view
     }
 
-    private func media(_ view: LoomView) -> [Element] {
+    private func media(_ view: LoomMacPageView) -> [Element] {
         view.elements(where: { $0.kind == .media })
     }
 
@@ -88,7 +88,7 @@ final class HostedMediaRowTests: LoomUITestCase {
         XCTAssertNil(inner.view.layer?.mask, "media away from the corners is not masked")
     }
 
-    private func shownPart(_ row: HostedRow, in view: LoomView) throws -> CGRect {
+    private func shownPart(_ row: HostedRow, in view: LoomMacPageView) throws -> CGRect {
         guard let mask = row.view.layer?.mask as? CAShapeLayer else { return row.view.convert(row.view.bounds, to: view) }
         let part = try XCTUnwrap(mask.path).boundingBoxOfPath.intersection(row.view.bounds)
         return part.isNull || part.isEmpty ? .null : row.view.convert(part, to: view)
@@ -137,8 +137,12 @@ final class HostedMediaRowTests: LoomUITestCase {
         for offset in stride(from: 0, through: 1200, by: 97) {
             view.scroll(try XCTUnwrap(view.element(id: "feed")), toOffset: CGFloat(offset), animated: false)
             view.updateNow()
-            let bar = try XCTUnwrap(view.raisedView), above = view.subviews.drop { $0 !== bar }.dropFirst()
-            XCTAssertFalse(above.contains { view in rows.contains { $0.view === view } }, "at \(offset) a hosted view stands over the bar")
+            let bar = view.display.upperRoot
+            XCTAssertTrue(view.display.hasUpperContent)
+            for row in rows where row.view.superview === view {
+                let layer = try XCTUnwrap(row.view.layer)
+                XCTAssertLessThan(layer.zPosition, bar.zPosition, "at \(offset) a hosted view stands over the bar")
+            }
         }
     }
 }

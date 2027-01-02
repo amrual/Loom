@@ -39,8 +39,7 @@ public final class LoomInteractionView: LoomPlatformView, LoomInteractionProxy {
         let view = NSView(frame: bounds)
         view.wantsLayer = true
         if let layer = view.layer { (layer.contents, layer.contentsGravity, layer.masksToBounds) = (elementSnapshot, .resize, true) }
-        if let host = host as? LoomView { if let element = host.element(id: elementId) { view.layer?.cornerRadius = host.interactionRadius(element) } }
-        else { view.layer?.cornerRadius = layer?.cornerRadius ?? 0 }
+        view.layer?.cornerRadius = layer?.cornerRadius ?? 0
         return view
     }
     #endif
@@ -56,10 +55,11 @@ public final class LoomInteractionView: LoomPlatformView, LoomInteractionProxy {
         let opacity = layer?.opacity
         #endif
         guard let held = hold.change(isHidden: isHidden, opacity: opacity, isAttached: host != nil) else { return }
-        #if !LOOM_PORTABLE
-        if let page = host as? LoomMacPageView { return page.conceal(held, id: elementId) }
-        #endif
+        #if LOOM_PORTABLE
         (host as? LoomView)?.holdInteraction(held, id: elementId)
+        #else
+        (host as? LoomMacPageView)?.conceal(held, id: elementId)
+        #endif
     }
 
     func place(_ frame: CGRect, cornerRadius: CGFloat) {

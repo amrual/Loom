@@ -11,4 +11,3 @@
 @_exported import struct LoomCore.LoomEventPhase
 @_exported import protocol LoomCore.LoomInputEvent
 @_exported import struct LoomCore.LoomModifierFlags
-@_exported import struct LoomCore.LoomTimeValue

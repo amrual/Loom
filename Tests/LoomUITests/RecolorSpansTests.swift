@@ -15,15 +15,15 @@ final class RecolorSpansTests: XCTestCase {
         return theme
     }
 
-    private func stage(_ spans: String, _ modifiers: String, dark: Bool, opacity: Double = 1, width: Int = 220) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("state op = \(opacity)\nVStack(align: .leading) { Text(spans: \(spans))\(modifiers).frame(width: \(width), height: 40, alignment: .topLeading).opacity(op).id(\"t\") }"), theme: try theme(dark), frame: NSRect(x: 0, y: 0, width: 240, height: 60), trust: .app)
+    private func stage(_ spans: String, _ modifiers: String, dark: Bool, opacity: Double = 1, width: Int = 220) throws -> LoomMacPageView {
+        let view = openPage(document: try LoomCompiler.compile("state op = \(opacity)\nVStack(align: .leading) { Text(spans: \(spans))\(modifiers).frame(width: \(width), height: 40, alignment: .topLeading).opacity(op).id(\"t\") }"), theme: try theme(dark), frame: NSRect(x: 0, y: 0, width: 240, height: 60), trust: .app)
         let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         return view
     }
 
-    private func pixels(_ view: LoomView) throws -> [UInt8] {
+    private func pixels(_ view: LoomMacPageView) throws -> [UInt8] {
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 480, height: 120, bitsPerComponent: 8, bytesPerRow: 1920, space: LoomRasterSpace.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.scaleBy(x: 2, y: 2)
         try XCTUnwrap(view.layer).render(in: ctx)
@@ -45,11 +45,11 @@ final class RecolorSpansTests: XCTestCase {
                     for width in [220, 90] {
                         let label = "\(name) \(font) \(motion) \(width)"
                         let view = try stage(spans, font + motion, dark: false, width: width), before = try pixels(view)
-                        view.theme = try theme(true)
+                        view.replaceTheme(try theme(true))
                         let after = try pixels(view), fresh = try pixels(stage(spans, font + motion, dark: true, width: width))
                         XCTAssertEqual(after == before, after == fresh && before == fresh, label)
                         XCTAssertEqual(after, fresh, label)
-                        view.theme = try theme(false)
+                        view.replaceTheme(try theme(false))
                         XCTAssertEqual(try pixels(view), before, "back to light: " + label)
                     }
                 }
@@ -76,7 +76,7 @@ final class RecolorSpansTests: XCTestCase {
                 layer.sublayers?.forEach { $0.displayIfNeeded() }
                 let box = target.textLayout, before = pictures(layer)
                 XCTAssertFalse(before.isEmpty, font)
-                view.theme = try theme(true)
+                view.replaceTheme(try theme(true))
                 layer.sublayers?.forEach { $0.displayIfNeeded() }
                 XCTAssertEqual(pictures(target.renderObject as? CALayer) != before, redraws, "\(font) redraws \(redraws)")
                 if !redraws { XCTAssertTrue(target.textLayout === box, font) }

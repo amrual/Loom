@@ -480,10 +480,27 @@ fn scroll_bars_report_and_step_from_the_leading_edge() {
             .map(|(i, _)| i as u32).collect();
         for (row, up, down) in [(bars[4], [76., 100., 100.], [24., 0., 0.]), (0, [42., 84., 100.], [58., 16., 0.])] {
             let read = |page: &Page<'_>| page.snapshot().unwrap().access[row as usize].number.unwrap();
-            for (percent, expected) in [(100., 100.), (0., 0.), (20., 20.), (60., 60.), (90., 90.), (-10., 0.), (110., 100.), (0., 0.)] {
+            let raw = |page: &Page<'_>| {
+                let view = page.snapshot().unwrap();
+                view.access[row as usize].scroll_bar(view.layout).unwrap().value
+            };
+            for (percent, expected) in [(100., 100.), (0., 0.), (20., 20.), (80., 80.), (20., 20.), (60., 60.), (40., 40.), (90., 90.), (-10., 0.), (110., 100.), (0., 0.)] {
                 assert!(scroll_action(&mut page, row, ScrollTo(percent)));
                 assert_eq!(read(&page), expected, "{right_to_left} {row} set {percent}");
             }
+            for (near, told) in [(0.6, 1.), (99.4, 99.)] {
+                assert!(scroll_action(&mut page, row, ScrollTo(near)));
+                page.step(&[], &[], surface, &mut Lines).unwrap();
+                let before = raw(&page);
+                assert_eq!(read(&page), told, "{right_to_left} {row} near {near}");
+                assert!(scroll_action(&mut page, row, ScrollTo(told)));
+                assert!((raw(&page) - before).abs() < 1e-9, "{right_to_left} {row} write back {told}: {before} {}", raw(&page));
+                let other = 100. - told;
+                assert!(scroll_action(&mut page, row, ScrollTo(other)));
+                let target = if right_to_left && row == bars[4] { 100. - other } else { other };
+                assert!((raw(&page) - page.snapshot().unwrap().access[row as usize].scroll_bar(page.snapshot().unwrap().layout).unwrap().at_percent(target)).abs() < 1e-9, "{right_to_left} {row} opposite {other}");
+            }
+            assert!(scroll_action(&mut page, row, ScrollTo(0.)));
             for (action, expected) in up.map(|n| (Increment, n)).into_iter().chain(down.map(|n| (Decrement, n))) {
                 assert!(scroll_action(&mut page, row, action));
                 assert_eq!(read(&page), expected, "{right_to_left} {row} {action:?}");

@@ -254,37 +254,6 @@ fn sources<'a, 'b>(
     (needed, spare, compressed)
 }
 
-pub(super) fn ask_ahead(
-    root: &Object<'_>,
-    bin: Option<&[u8]>,
-    options: Options,
-    resolve: ResourceSource<'_>,
-) -> Result<()> {
-    let list = root.list("buffers", options.buffers)?;
-    let entries = root.list("bufferViews", options.views)?;
-    let (needed, spare, _) = sources(root, bin, &list, &entries);
-    let mut room = options.buffer_bytes;
-    for (i, b) in list.iter().enumerate() {
-        let Some(len) = b.index("byteLength").filter(|&n| n > 0) else {
-            break;
-        };
-        if !needed.contains(&i)
-            && (spare.contains(&i) || meshopt(b).and_then(|v| v.boolean("fallback")) == Some(true))
-        {
-            continue;
-        }
-        if len > room {
-            break;
-        }
-        if let Some(uri) = b.get("uri") {
-            let Some(uri) = uri.string() else { break };
-            load(uri, room, Some(resolve))?;
-        }
-        room -= len;
-    }
-    Ok(())
-}
-
 impl<'a> Store<'a> {
     pub(super) fn new(
         root: &Object<'_>,

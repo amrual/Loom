@@ -126,33 +126,32 @@ final class NativeSoftTransitionTests: HostedTransitionTestCase {
     func testAViewIsHandedItsMotionOnceInEveryPageAndNothingIsComputedWhileItPlays() throws {
         for list in ["", "ScrollView { List(spacing: 0) { for row in [1, 2] key row { Text(\"row\") } } }.frame(width: 300, height: 100)"] {
             for follows in [false, true] {
-                let view = try loomView("""
+                let view = try openPage("""
                 state open = false
                 ZStack(alignment: .topLeading) {
                     \(list)
                     if open { VStack { Media("page").frame(width: 50, height: 20) }.transition("slideRightFade@40/0.4/spring|slideBottomFade@60/0.4/spring") }
                 }.frame(width: 300, height: 300)
                 """, width: 300, height: 300), hosted = CountedView(frame: NSRect(x: 0, y: 0, width: 50, height: 20)), name = "\(list) \(follows)"
-                var asked = 0
                 keepWindow(view, frame: NSRect(x: -20000, y: -20000, width: 300, height: 300)).orderBack(nil)
                 hosted.wantsLayer = true
                 let layer = try XCTUnwrap(hosted.layer as? CountedView.Layer)
                 view.media = { _, _ in LoomHostedControl(hosted, opacity: follows, motion: follows, transforms: follows, keepsSize: true) }
-                view.rustPage?.clock = { asked += 1; return Date().timeIntervalSince1970 }
                 view.updateNow()
                 for (step, keys, ends) in [(open, ["loom.appear", "loom.appearOpacity"], [40.0, 0]), (close, ["loom.retire", "loom.retireSlide"], [0, 60])] {
                     layer.added = []
+                    let before = view.renderPasses
                     step(view)
-                    XCTAssertGreaterThan(asked, 0, name)
-                    asked = 0
+                    XCTAssertGreaterThan(view.renderPasses, before, name)
+                    let after = view.renderPasses
                     let slide = try rows(keys.first { $0 != "loom.retire" }!, layer, name)
                     XCTAssertEqual([slide.at(0), slide.at(1)], ends, name)
                     RunLoop.main.run(until: Date().addingTimeInterval(0.1))
                     XCTAssertTrue(hosted.superview === view, name)
                     RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-                    XCTAssertEqual(asked, 0, name)
-                    XCTAssertFalse(view.frameClockRunning, name)
-                    view.syncNativesAfterPluginMove()
+                    XCTAssertEqual(view.renderPasses, after, name)
+                    XCTAssertFalse(view.frameClock.isRunning, name)
+                    view.updateNow()
                     XCTAssertEqual(layer.added.sorted(), keys, name)
                     XCTAssertEqual(hosted.superview === view, keys[0] == "loom.appear", name)
                 }

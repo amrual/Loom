@@ -26,7 +26,7 @@ public final class LinuxPlatform: HostServices {
     public var searchIndex: PlatformSearchIndex { searchLock.withLock { search ?? fallbackSearchIndex } }
     public let location: PlatformLocation
     public let network: PlatformNetwork
-    public let systemProxy: PlatformSystemProxy
+    public let systemProxy: PlatformSystemProxy = HostProxy.system
     public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
     private let devices: PlatformCaptureDevices
@@ -46,14 +46,14 @@ public final class LinuxPlatform: HostServices {
     public let fonts: PlatformFonts = LinuxFonts()
     public var biometricsAvailable: Bool { fprintVerification?.biometry.isAvailable ?? base.biometricsAvailable }
 
-    init(portal: PortalProxyBus?, notifications: PlatformNotifications?, monitors: PlatformScreens?, idle: @escaping () -> TimeInterval, media: PlatformMediaControls? = nil, statusItem: (() -> PlatformStatusItem)? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: (() -> (all: [String], selected: String?)?)? = nil, previewer: LinuxPreviewerBus? = nil, pasteboard: PlatformPasteboard? = nil, workspaceHost: PlatformWorkspace? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: HostSession? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, accessibility: HostAccessibility? = nil, screenCast: PortalScreenCastBus? = nil, appearance: HostAppearance? = nil, environment: [String: String] = ProcessInfo.processInfo.environment, devices: PlatformCaptureDevices = HostCaptureDevices(), camera: ((String, @escaping (PlatformCameraEvent) -> Void) -> PlatformObservation?)? = nil, permissions: PlatformCapturePermissions? = nil, address: @escaping () -> Data? = HostAddress.current, awake: PortalInhibitBus = HostDisplayAwake()) {
+    init(portal: HostPortalBus?, notifications: PlatformNotifications?, monitors: PlatformScreens?, idle: @escaping () -> TimeInterval, media: PlatformMediaControls? = nil, statusItem: (() -> PlatformStatusItem)? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: (() -> (all: [String], selected: String?)?)? = nil, previewer: LinuxPreviewerBus? = nil, pasteboard: PlatformPasteboard? = nil, workspaceHost: PlatformWorkspace? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: HostSession? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, accessibility: HostAccessibility? = nil, screenCast: PortalScreenCastBus? = nil, appearance: HostAppearance? = nil, environment: [String: String] = ProcessInfo.processInfo.environment, devices: PlatformCaptureDevices = HostCaptureDevices(), camera: ((String, @escaping (PlatformCameraEvent) -> Void) -> PlatformObservation?)? = nil, permissions: PlatformCapturePermissions? = nil, address: @escaping () -> Data? = HostAddress.current, awake: PortalInhibitBus = HostDisplayAwake()) {
         base = Platform.current
         self.web = web
         fprintVerification = fprint.map { FprintUserVerification(bus: $0, deliver: HostMainQueue.async) }
         cursor = HostCursor(over: base.cursor)
         self.pasteboard = pasteboard ?? base.pasteboard
         workspace = workspaceHost
-            ?? (portal as? HostPortalBus).map { [base] _ in
+            ?? portal.map { [base] _ in
                 HostWorkspace(
                     base: PortalWorkspace(bus: HostFileBus.shared, base: base.workspace, deliver: HostMainQueue.async),
                     sessionEvents: session,
@@ -62,12 +62,11 @@ public final class LinuxPlatform: HostServices {
             }
             ?? base.workspace
         filePreviews = previewer.map { [workspace] in LinuxFilePreviews(bus: $0, workspace: workspace, deliver: HostMainQueue.async) } ?? base.filePreviews
-        filePanels = (portal as? HostPortalBus).map { HostFilePanels.make(bus: $0) } ?? base.filePanels
-        location = (portal as? HostPortalBus).map { HostLocation(bus: $0) } ?? base.location
-        network = (portal as? HostPortalBus).map { HostNetwork(bus: $0, address: address) } ?? base.network
-        systemProxy = LinuxSystemProxy(bus: portal)
+        filePanels = portal.map { HostFilePanels.make(bus: $0) } ?? base.filePanels
+        location = portal.map { HostLocation(bus: $0) } ?? base.location
+        network = portal.map { HostNetwork(bus: $0, address: address) } ?? base.network
         capturePermissions = permissions
-            ?? (portal as? HostPortalBus).map { HostCapturePermissions(bus: $0) }
+            ?? portal.map { HostCapturePermissions(bus: $0) }
             ?? base.capturePermissions
         self.devices = devices
         self.camera = camera ?? { device, receive in CameraFrames.observe(receive) { loom_camera_start($0, device, CameraFrames.frame, CameraFrames.finish) } }

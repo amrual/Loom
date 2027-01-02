@@ -874,3 +874,36 @@ fn random_offset_scrolls_and_updates_match_fresh() {
         "expected >25% kept across 2000 random offset steps, got {scroll_kept} of {scroll_cmds}"
     );
 }
+
+#[test]
+fn vertical_flip_transform_does_not_block_fractional_keep() {
+    use crate::display::paint::Pose;
+    let bytes = hex_bytes(OFFSET_ROWS_PAGE);
+    let mut shown = Shown::open(&bytes, false);
+    shown.draw(0.0);
+    let leaf = (0..shown.session.instances().len())
+        .filter_map(|i| shown.page.element(i))
+        .find(|&e| shown.page.layout.tree.n(e).kids.count == 0)
+        .unwrap();
+    let flip = Affine { a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: 16.0 };
+    let flip_cmd = Command {
+        element: leaf,
+        instance: 0,
+        step: Step::Group { effect: Effect::Transform(flip), end: 1 },
+    };
+    shown.page.poses.insert(leaf, Pose { scale: [1.0, 1.0, -1.0], ..Pose::default() });
+    assert!(!super::keep::turn_blocks_move(&shown.page, &flip_cmd, false));
+    assert!(!super::keep::turn_blocks_move(&shown.page, &flip_cmd, true));
+    shown.page.poses.insert(leaf, Pose { scale: [1.0, 1.0, 2.0], ..Pose::default() });
+    assert!(super::keep::turn_blocks_move(&shown.page, &flip_cmd, false));
+    shown.page.poses.insert(leaf, Pose { rotation: 12.0, scale: [1.0, 1.0, -1.0], ..Pose::default() });
+    assert!(super::keep::turn_blocks_move(&shown.page, &flip_cmd, false));
+    let zoom = Affine { a: 2.0, b: 0.0, c: 0.0, d: 2.0, tx: 0.0, ty: 0.0 };
+    let zoom_cmd = Command {
+        element: leaf,
+        instance: 0,
+        step: Step::Group { effect: Effect::Transform(zoom), end: 1 },
+    };
+    shown.page.poses.insert(leaf, Pose::default());
+    assert!(super::keep::turn_blocks_move(&shown.page, &zoom_cmd, false));
+}

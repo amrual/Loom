@@ -61,6 +61,7 @@ final class FileModuleCacheTests: XCTestCase {
             let fresh = try LoomCompiler.compileWithSourceMap("Caption()", prelude: prelude)
             XCTAssertEqual(cached.document.encoded(), fresh.document.encoded())
             XCTAssertEqual(cached.sourceMap, fresh.sourceMap)
+            XCTAssertEqual(try LoomCompiler.compile("func f(n) = n\nCaption()", prelude: prelude, preludeCache: cache, sourceID: "caption", prune: true).encoded(), try LoomCompiler.compileForBuild("func f(n) = n\nCaption()", prelude: .init(prelude), libraries: nil, resources: nil, modules: nil, sourceID: "caption").encoded())
             let runtime = LoomTestPage(document: cached.document)
             XCTAssertEqual(Array(runtime.root.style.text.utf8), Array(caption.utf8))
         }

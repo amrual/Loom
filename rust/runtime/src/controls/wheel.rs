@@ -61,6 +61,44 @@ mod tests {
     use super::{Axis::*, *};
 
     #[test]
+    fn resolution_is_lazy_and_lost_momentum_is_swallowed() {
+        use Phase::{Began, Changed, Ended, MayBegin};
+        use ScrollOutcome::{Deliver, Pass, Swallow};
+        let mut route = ScrollRoute::default();
+        assert_eq!(route.route(MayBegin, Phase::None, || unreachable!()), Pass);
+        assert!(route.needs_hit(Began, Phase::None));
+        assert_eq!(route.route(Began, Phase::None, || Some(3)), Deliver { instance: 3, phase: Began, momentum: Phase::None });
+        assert_eq!(route.bindings(), (Some(3), true, None, false));
+        assert_eq!(route.route(Ended, Phase::None, || unreachable!()), Deliver { instance: 3, phase: Ended, momentum: Phase::None });
+        assert_eq!(route.bindings(), (None, false, Some(3), true));
+        assert_eq!(route.route(Phase::None, Changed, || unreachable!()), Deliver { instance: 3, phase: Phase::None, momentum: Changed });
+        route.forget(3);
+        for phase in [Began, Changed, Ended] {
+            assert_eq!(route.route(Phase::None, phase, || unreachable!()), Swallow);
+        }
+        assert_eq!(route.bindings(), (None, false, None, false));
+        assert_eq!(route.route(Phase::None, Changed, || unreachable!()), Pass);
+    }
+
+    #[test]
+    fn cancellation_and_a_new_gesture_both_drop_the_momentum_owner() {
+        use Phase::{Began, Cancelled, Changed, Ended};
+        let mut route = ScrollRoute::default();
+        route.route(Began, Phase::None, || Some(1));
+        assert_eq!(route.cancel(), Some(1));
+        assert_eq!(route.cancel(), None);
+        assert_eq!(route.bindings(), (None, false, None, false));
+        route.route(Began, Phase::None, || Some(1));
+        route.route(Cancelled, Phase::None, || unreachable!());
+        assert_eq!(route.route(Phase::None, Began, || unreachable!()), ScrollOutcome::Pass);
+        route.route(Began, Phase::None, || Some(1));
+        route.route(Ended, Phase::None, || unreachable!());
+        route.route(Began, Phase::None, || Some(2));
+        assert_eq!(route.route(Phase::None, Changed, || unreachable!()), ScrollOutcome::Pass);
+        assert_eq!(route.bindings(), (Some(2), true, None, false));
+    }
+
+    #[test]
     fn waits_for_four_points_and_delivers_whole_distance() {
         let mut wheel = WheelAxis::default();
         assert_eq!(wheel.advance(-2., 1., false), None);
@@ -185,15 +223,11 @@ pub struct ScrollRoute {
 }
 
 impl ScrollRoute {
-    pub fn from_bindings(target: Option<u32>, resolved: bool, momentum_target: Option<u32>, claims_momentum: bool) -> Self {
-        Self { target, resolved, momentum_target, claims_momentum }
-    }
-
     pub fn bindings(self) -> (Option<u32>, bool, Option<u32>, bool) {
         (self.target, self.resolved, self.momentum_target, self.claims_momentum)
     }
 
-    pub fn needs_hit(self, phase: Phase, momentum: Phase) -> bool {
+    fn needs_hit(self, phase: Phase, momentum: Phase) -> bool {
         momentum == Phase::None && (phase == Phase::None ||
             (phase != Phase::MayBegin && !phase.ends() && (phase == Phase::Began || !self.resolved)))
     }

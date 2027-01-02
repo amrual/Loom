@@ -2,11 +2,11 @@ import Foundation
 import LoomCore
 
 public final class LoomWindowOverlay {
-    public let view: LoomView
+    public let view: LoomChromePage
     public private(set) weak var presenter: (any LoomPageView)?
     public private(set) var isClosed = false
 
-    init(view: LoomView, presenter: any LoomPageView) {
+    init(view: LoomChromePage, presenter: any LoomPageView) {
         self.view = view
         self.presenter = presenter
         view.hostHitTest = { _, _ in nil }
@@ -16,7 +16,7 @@ public final class LoomWindowOverlay {
 
     func attach() -> Bool {
         guard let presenter, let content = presenter.window?.contentView else { return false }
-        view.theme = presenter.theme
+        view.replaceTheme(presenter.theme)
         view.frame = content.bounds
         view.autoresizingMask = [.width, .height]
         content.addSubview(view, positioned: .above, relativeTo: nil)
@@ -28,11 +28,13 @@ public final class LoomWindowOverlay {
         source.pageRect(id: id).map { view.convert($0, from: source) }
     }
 
+#if LOOM_PORTABLE
     @discardableResult
-    public func handOff(elementId: String, to presenter: LoomView, elementId target: String) -> Bool {
+    public func handOff(elementId: String, to presenter: LoomChromePage, elementId target: String) -> Bool {
         guard let control = view.releaseNativeControl(id: elementId) else { return false }
         return presenter.adoptNative(control, forElementId: target)
     }
+#endif
 
     public func close() {
         guard !isClosed else { return }
@@ -48,8 +50,13 @@ extension LoomPageView {
                                      media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil,
                                      trust overlayTrust: LoomTrust? = nil) -> LoomWindowOverlay? {
         guard window != nil, let trust = rowSession?.trust else { return nil }
+#if LOOM_PORTABLE
         let view = LoomView(document: document, theme: theme, initialState: initialState, images: images, media: media, layers: layers,
                             trust: min(overlayTrust ?? trust, trust))
+#else
+        guard min(overlayTrust ?? trust, trust) == .app else { return nil }
+        let view = LoomMacPageView.chrome(document, context: LoomUIContext(theme: theme, localize: { $0 }), state: initialState, images: images, media: media, layers: layers)
+#endif
         let overlay = LoomWindowOverlay(view: view, presenter: self)
         guard overlay.attach() else { return nil }
         windowOverlays.append(overlay)

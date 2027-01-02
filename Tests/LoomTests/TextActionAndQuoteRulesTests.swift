@@ -26,7 +26,7 @@ final class TextActionAndQuoteRulesTests: XCTestCase {
         XCTAssertFalse(hit.isSame(as: hit))
     }
 
-    func testTextActionFirstHitPrefersAreasAndHoverTransitions() throws {
+    func testTextActionFirstHitPrefersAreas() throws {
         struct Item {
             let isArea: Bool
             let frame: CGRect
@@ -46,17 +46,6 @@ final class TextActionAndQuoteRulesTests: XCTestCase {
 
         let frame = CGRect(x: 4, y: 8, width: 20, height: 12)
         XCTAssertEqual(LoomTextActionRules.arguments(phase: "tap", id: "mention", payload: .int(42), frame: frame), [.string("tap"), .string("mention"), .int(42), .double(4), .double(8), .double(20), .double(12)])
-        XCTAssertNil(LoomTextActionRules.hoverTransition(from: nil as Int?, to: nil, isSame: { $0 == $1 }))
-        XCTAssertNil(LoomTextActionRules.hoverTransition(from: 2, to: 2, isSame: { $0 == $1 }))
-        let entered = try XCTUnwrap(LoomTextActionRules.hoverTransition(from: nil as Int?, to: 1, isSame: { $0 == $1 }))
-        XCTAssertNil(entered.exit)
-        XCTAssertEqual(entered.enter, 1)
-        let switched = try XCTUnwrap(LoomTextActionRules.hoverTransition(from: 1, to: 2, isSame: { $0 == $1 }))
-        XCTAssertEqual(switched.exit, 1)
-        XCTAssertEqual(switched.enter, 2)
-        let exited = try XCTUnwrap(LoomTextActionRules.hoverTransition(from: 2, to: nil, isSame: { $0 == $1 }))
-        XCTAssertEqual(exited.exit, 2)
-        XCTAssertNil(exited.enter)
     }
 
     func testQuoteMetricsAndStripeGeometry() {

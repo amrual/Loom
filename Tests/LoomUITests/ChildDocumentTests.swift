@@ -14,8 +14,8 @@ final class ChildDocumentTests: LoomUITestCase {
         """)
     }
 
-    private func makeParent(trust: LoomTrust = .app, childTrust: LoomTrust = .user) throws -> LoomView {
-        let view = try loomView("""
+    private func makeParent(trust: LoomTrust = .app, childTrust: LoomTrust = .app) throws -> LoomMacPageView {
+        let view = try openPage("""
         state name = "Alpha"
         state shown = true
         VStack {
@@ -43,8 +43,8 @@ final class ChildDocumentTests: LoomUITestCase {
     }
 
     func testTheChildNeverRunsAboveTheTrustItWasGivenOrTheParents() throws {
-        XCTAssertEqual(try makeParent(trust: .app, childTrust: .user).childView(id: "card")?.trust, .user)
-        XCTAssertEqual(try makeParent(trust: .user, childTrust: .app).childView(id: "card")?.trust, .user)
+        XCTAssertNil(try makeParent(trust: .app, childTrust: .user).childView(id: "card"))
+        XCTAssertNil(try makeParent(trust: .user, childTrust: .app).childView(id: "card"))
     }
 
     func testReassigningTheSameDocumentsPreservesChildState() throws {
@@ -75,7 +75,7 @@ final class ChildDocumentTests: LoomUITestCase {
                 Text(title).lineLimit(10).fillWidth()
                 Rect().fill(.accent).frame(width: 20, height: 20).offset(y: -40).onTap { taps += 1 }.id("handle")
             }.fillWidth().frame(height: title == "Beta" ? 90 : 60)
-            """), trust: .user)
+            """), trust: .app)
             child.drawsOutsideFrame = true
             return child
         }
@@ -83,17 +83,17 @@ final class ChildDocumentTests: LoomUITestCase {
         let app = LoomApplicationPage(id: "direct", document: document, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: [:], frame: frame, trust: .app)
         defer { app.page?.close() }
         let view = try XCTUnwrap(app.platformView)
-        XCTAssertNil(app.view)
+        XCTAssertTrue(app.platformView is LoomMacPageView)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView?.addSubview(view)
         app.startSources()
         view.childDocuments["wallet.card"] = try card()
         view.updateNow()
-        func children(_ host: NSView) -> [LoomView] { host.subviews.flatMap { ($0 as? LoomView).map { [$0] } ?? children($0) } }
+        func children(_ host: NSView) -> [LoomMacPageView] { host.subviews.flatMap { ($0 as? LoomMacPageView).map { [$0] } ?? children($0) } }
         let child = try XCTUnwrap(children(view).first)
         XCTAssertEqual(children(view).count, 1)
-        XCTAssertEqual(child.trust, .user)
+        XCTAssertEqual(child.trust, .app)
         XCTAssertEqual(child.runtime.value(of: "title"), .string("Alpha"))
         XCTAssertEqual(child.frame.size, CGSize(width: 200, height: 60))
         XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "below")).minY, try XCTUnwrap(view.pageRect(id: "card")).maxY, accuracy: 0.5)
@@ -134,7 +134,7 @@ final class ChildDocumentTests: LoomUITestCase {
         state title = ""
         state version = 2
         Text(title)
-        """))
+        """), trust: .app)
         view.updateNow()
         let child = try XCTUnwrap(view.childView(id: "card"))
         XCTAssertFalse(child === old)
@@ -155,7 +155,7 @@ final class ChildDocumentTests: LoomUITestCase {
         let view = try makeParent()
         let child = try XCTUnwrap(view.childView(id: "card"))
         XCTAssertTrue(child.runtime.handle("bump", [.int(2)]))
-        view.theme = .dark
+        view.replaceTheme(.dark)
         view.updateNow()
         XCTAssertTrue(view.childView(id: "card") === child)
         XCTAssertEqual(child.runtime.value(of: "taps"), .int(2))
@@ -175,13 +175,13 @@ final class ChildDocumentTests: LoomUITestCase {
     }
 
     func testAChildWithoutAHeightTakesItsDocumentsHeight() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         VStack(spacing: 0) { Media("wallet.card", state: ["title": "A"]).fillWidth().id("card"); Text("below").id("below") }
         """, width: 300, height: 400, trust: .app)
         view.childDocuments["wallet.card"] = LoomChildDocument(document: try LoomCompiler.compile("""
         state title = ""
         VStack(spacing: 0) { Text(title); Rect().frame(height: 120) }.fillWidth()
-        """))
+        """), trust: .app)
         shown(view)
         let child = try XCTUnwrap(view.childView(id: "card"))
         XCTAssertEqual(child.frame.width, 300)
@@ -190,36 +190,35 @@ final class ChildDocumentTests: LoomUITestCase {
     }
 
     func testAChildWithoutAHeightIsMeasuredAgainWhenItsStateChanges() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state name = "A"
         VStack(spacing: 0) { Media("wallet.card", state: ["title": name]).fillWidth().id("card"); Text("below").id("below") }
         """, width: 300, height: 400, trust: .app)
         view.childDocuments["wallet.card"] = LoomChildDocument(document: try LoomCompiler.compile("""
         state title = ""
         VStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()
-        """))
+        """), trust: .app)
         shown(view)
         let child = try XCTUnwrap(view.childView(id: "card"))
-        let below = try XCTUnwrap(view.element(id: "below"))
         let height = child.frame.height
         view.runtime.set("name", .string(String(repeating: "wrapping title ", count: 12)))
         view.updateNow()
         XCTAssertGreaterThan(child.frame.height, height)
-        XCTAssertEqual(view.unposedFrameInRoot(below).minY, child.convert(child.bounds, to: view).maxY, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(view.pageRect("below", skipHidden: false, layoutOnly: true)).minY, child.convert(child.bounds, to: view).maxY, accuracy: 0.5)
         view.runtime.set("name", .string("A"))
         view.updateNow()
         XCTAssertEqual(child.frame.height, height, accuracy: 0.5)
-        XCTAssertEqual(view.unposedFrameInRoot(below).minY, child.convert(child.bounds, to: view).maxY, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(view.pageRect("below", skipHidden: false, layoutOnly: true)).minY, child.convert(child.bounds, to: view).maxY, accuracy: 0.5)
     }
 
-    private func makeHost(_ source: String, configure: (LoomChildDocument) -> Void) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 200, trust: .app)
+    private func makeHost(_ source: String, configure: (LoomChildDocument) -> Void) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 200, trust: .app)
         let spec = LoomChildDocument(document: try LoomCompiler.compile("""
         state taps = 0
         ZStack {
             Rect().fill(.accent).frame(width: 20, height: 20).offset(y: -40).onTap { taps += 1 }.id("handle")
         }.frame(width: 100, height: 60)
-        """))
+        """), trust: .app)
         configure(spec)
         view.childDocuments["wallet.card"] = spec
         shown(view)
@@ -290,15 +289,13 @@ final class ChildDocumentTests: LoomUITestCase {
         let host = try XCTUnwrap(view.childView(id: "card")?.superview)
         let layer = try XCTUnwrap(host.layer)
         XCTAssertFalse(CATransform3DIsIdentity(layer.transform))
-        let total = CATransform3D(view.ancestorTransform(of: try XCTUnwrap(view.element(id: "card"))))
-        let frame = view.unposedFrameInRoot(try XCTUnwrap(view.element(id: "card")))
+        let frame = try XCTUnwrap(view.pageRect("card", skipHidden: false, layoutOnly: true))
         let root = try XCTUnwrap(view.layer)
         for corner in [CGPoint(x: 0, y: 0), CGPoint(x: 200, y: 0), CGPoint(x: 0, y: 120), CGPoint(x: 200, y: 120)] {
             let shown = root.convert(host.isFlipped == view.isFlipped ? corner : CGPoint(x: corner.x, y: 120 - corner.y), from: layer)
             let p = CGPoint(x: frame.minX + corner.x, y: frame.minY + corner.y)
-            let w = p.x * total.m14 + p.y * total.m24 + total.m44
-            XCTAssertEqual(shown.x, (p.x * total.m11 + p.y * total.m21 + total.m41) / w, accuracy: 1e-6)
-            XCTAssertEqual(shown.y, (p.x * total.m12 + p.y * total.m22 + total.m42) / w, accuracy: 1e-6)
+            XCTAssertEqual(shown.x, p.x * 0.75 + 25, accuracy: 1e-6)
+            XCTAssertEqual(shown.y, p.y * 0.75 + 15, accuracy: 1e-6)
         }
         let mask = try XCTUnwrap(layer.mask as? CAShapeLayer)
         XCTAssertEqual(try XCTUnwrap(mask.path).boundingBoxOfPath.width, 200, accuracy: 1e-6)

@@ -58,6 +58,9 @@ pub(super) struct Host {
     pub(super) waiting: Waiting,
 }
 
+const PASSES_THROUGH: u8 = 1;
+const READ_BY_HOST: u8 = 2;
+
 const LIFTED: u8 = 0;
 const VIEW: u8 = 1;
 const SCROLL: u8 = 2;
@@ -141,6 +144,10 @@ pub fn uninvite(window: u32) {
 
 pub fn enter(window: u32) {
     let mut page = INVITED.with_borrow_mut(|invited| invited.remove(&window));
+    #[cfg(feature = "capture")]
+    if window::CAPTURING.get() && let Some(guest) = &page {
+        guest.0.view.set(View { is_capturing: true, ..guest.0.view.get() });
+    }
     if page.is_some() {
         swap(&mut page);
     }
@@ -160,7 +167,7 @@ impl Page {
         let [reduces_transparency, blurs] = panels.drawn(false);
         let view = View {
             size: size.map(f64::from), scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: false, is_capturing: false,
-            is_active: true, is_key: true, reduces_transparency, blurs, is_spoken: false, reduces_motion: false,
+            is_active: true, is_key: true, reduces_transparency, blurs, is_spoken: false, reduces_motion: false, forbids_selection: false,
         };
         let own = Own { background: None, panels, menu: None, program: Box::new(Guest), is_inner };
         let page = Self::new((id, slots), view, own, true);
@@ -204,7 +211,7 @@ impl Page {
     }
 
     pub(super) fn describe_view(&self, slot: &str, [x, y, width, height]: [f64; 4], waits: bool) -> Vec<(u64, u32)> {
-        if !self.0.is_guest || !self.0.has_views.get() {
+        if !self.0.is_guest || !(self.0.has_views.get() || self.is_read_by_host(slot)) {
             return Vec::new();
         }
         let first = access::told();
@@ -379,7 +386,12 @@ impl Page {
 
     fn take_children(&self, mut answer: Reader<'_>) -> Option<bool> {
         let count = answer.count()?;
-        let children = (0..count).map(|_| Some((answer.text()?, answer.whole()? as u64, answer.flag()?))).collect::<Option<Vec<_>>>()?;
+        let child = |answer: &mut Reader<'_>| {
+            let (slot, id) = (answer.text()?, answer.whole()? as u64);
+            let kind @ 0..=3 = answer.byte()? else { return None };
+            Some((slot, id, kind))
+        };
+        let children = (0..count).map(|_| child(&mut answer)).collect::<Option<Vec<_>>>()?;
         let [flags @ 0..=11] = answer.take()? else { return None };
         let count = answer.count()?;
         let list = (0..count).map(|_| Some((answer.text()?, Plane::read(&mut answer)?))).collect::<Option<Vec<_>>>()?;
@@ -449,14 +461,18 @@ impl Page {
         }
     }
 
-    fn seat_children(&self, children: Vec<(String, u64, bool)>) {
+    fn seat_children(&self, children: Vec<(String, u64, u8)>) {
         let mut left = self.0.inner.take();
         let mut held = Vec::new();
-        for (slot, id, passes_through) in children {
+        for (slot, id, kind) in children {
             let old = left.iter().position(|old| old.page.0.id == id).map(|at| left.swap_remove(at).page);
             let size = self.0.view.get().size.map(|side| side as f32);
             if let Some(page) = old.or_else(|| Self::seat(id, size, true)) {
-                held.push(Embedded { slot, passes_through, closes_with_slot: false, page });
+                let [passes_through, is_read_by_host] = [PASSES_THROUGH, READ_BY_HOST].map(|told| kind & told != 0);
+                if is_read_by_host {
+                    page.tree().iter().for_each(|page| drop(page.0.described.take()));
+                }
+                held.push(Embedded { slot, passes_through, closes_with_slot: false, is_read_by_host, page });
             }
         }
         self.0.inner.replace(held);

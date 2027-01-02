@@ -19,7 +19,7 @@ public final class LoomViewLayer: SimpleLayer {
         cornerCurve = .continuous
         view.pose = { [weak self] in
             guard let self, self.slotPose != nil || self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || self.isBackfaceHidden || !self.placedTransform.isIdentity else { return nil }
-            let transforms = self.cullsBackface || self.runs?.pose.shows(.transform) == true
+            let transforms = self.followsProjectedSlot || self.runs?.pose.shows(.transform) == true
             let own = self.restingFrame, frame = self.runFrame, t = self.placedTransform
             let played = self.keyframes?.pose ?? .init(), pressed = self.press?.pose.transform ?? .identity
             let moved = Self.transformed(frame, anchor: transforms ? self.anchorPoint : .zero, t)

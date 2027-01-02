@@ -40,7 +40,7 @@ impl Row {
 
     fn item(&self) -> MenuEntry<'_> {
         MenuEntry {
-            searchable: &self.searchable,
+            searchable: if self.searchable.is_empty() { &self.title } else { &self.searchable },
             equivalent: &self.equivalent,
             enabled: self.flags & ENABLED != 0,
             separator: self.flags & SEPARATOR != 0,
@@ -392,6 +392,10 @@ impl MenuStack {
         } else if self.leaving.is_none() {
             self.leaving = Some(now + submenu::CLOSE_DELAY);
         }
+    }
+
+    pub fn equivalent(&self, level: usize, key: &str) -> Option<usize> {
+        self.levels.get(level)?.rows.iter().rposition(|row| row.item().matches_key(key))
     }
 
     /// The row of a key equivalent is lit for a moment before it is picked.

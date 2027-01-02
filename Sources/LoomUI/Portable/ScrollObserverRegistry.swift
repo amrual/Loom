@@ -21,6 +21,7 @@ struct LoomScrollObserverRegistry {
     mutating func removeLive(_ id: Int) { live.removeAll { $0.id == id } }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     @discardableResult
     public func addScrollObserver(strips: Bool = false, _ observer: @escaping (Element) -> Void) -> Int {
@@ -49,3 +50,4 @@ extension LoomView {
         for (_, observer) in scrollObservers.live { observer(element, started) }
     }
 }
+#endif

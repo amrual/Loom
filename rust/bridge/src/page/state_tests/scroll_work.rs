@@ -57,7 +57,7 @@ impl View {
         let surface = list(&[int(SIZE[0]), int(SIZE[1]), num(self.now), int(1), int(2), int(FLAGS), num(1.), int(0), vec![0], vec![0], list(&[]), list(&[num(8.), vec![1]]), vec![0], vec![0], bar]);
         ask(self.page.0, &[text("render"), surface, list(&[])]).unwrap();
         self.slots();
-        assert_ne!(loom_ca_present(&self.display, self.page.0, 2., false, self.context, Some(keep_layers), 0.), crate::FAILED);
+        assert_ne!(loom_ca_present(&self.display, self.page.0, 2., false, self.context, Some(keep_layers), 0., std::ptr::null(), 0), crate::FAILED);
     }
 
     fn slots(&mut self) {
@@ -109,7 +109,7 @@ impl View {
 
     fn agrees(&self, when: &str) {
         let fresh = std::cell::Cell::new(0);
-        assert_ne!(loom_ca_present(&fresh, self.page.0, 2., false, self.context + 1, Some(keep_layers), 0.), crate::FAILED);
+        assert_ne!(loom_ca_present(&fresh, self.page.0, 2., false, self.context + 1, Some(keep_layers), 0., std::ptr::null(), 0), crate::FAILED);
         let (shown, wanted) = (layers_on_page(self.display.get(), self.context), layers_on_page(fresh.get(), self.context + 1));
         let seen = |f: &[f64; 4]| f[1] < SIZE[1] as f64 && f[1] + f[3] > 40.;
         for (key, place) in wanted.iter().filter(|(_, place)| seen(place)) {
@@ -254,7 +254,7 @@ fn a_view_that_leaves_after_a_scroll_stays_where_it_stood() {
     for frame in 0..4 {
         for view in [&mut view, &mut twin] { view.wheel(-20., if frame == 0 { 1 } else { 4 }); }
         twin.render();
-        for raised in [true, false] { assert_ne!(loom_ca_present(&twin.display, twin.page.0, 2., raised, twin.context, Some(keep_layers), 0.), crate::FAILED); }
+        for raised in [true, false] { assert_ne!(loom_ca_present(&twin.display, twin.page.0, 2., raised, twin.context, Some(keep_layers), 0., std::ptr::null(), 0), crate::FAILED); }
     }
     COLLECTED.set(0);
     for view in [&mut view, &mut twin] { view.set(2, Input::Int(1)); }

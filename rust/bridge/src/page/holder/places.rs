@@ -1,4 +1,4 @@
-use super::{Held, Holder, Inner, Offer, Press, inner_slots};
+use super::{Held, Holder, Inner, Keys, Offer, Press, inner_slots};
 use loom_runtime::controls::Point;
 
 impl Holder {
@@ -6,6 +6,12 @@ impl Holder {
         match self.press {
             Some(Press::Inner(held)) => Some(held.page),
             _ => None,
+        }
+    }
+
+    pub fn type_in(&mut self, page: u64, inner: impl Fn(&str) -> Option<Held>) {
+        if let Some(slot) = inner_slots(self.page).into_iter().find(|slot| inner(&slot.name).is_some_and(|held| held.page == page)) {
+            self.keys = Keys::Inner(Inner { page, media: slot.media });
         }
     }
 

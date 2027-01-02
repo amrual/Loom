@@ -108,3 +108,46 @@ fn bounded_emission_of_repeated_operands() {
     assert!(p.metal_source("s").unwrap().len() < 500);
     assert_eq!(p.wgsl_source().unwrap_err(), "shader source is too large");
 }
+
+#[test]
+fn loop_bounds_spell_i32_min_safely() {
+    let loop_program = |start, count, step| Program {
+        kind: Kind::Fill,
+        globals: vec![],
+        global_values: vec![],
+        functions: vec![Function {
+            parameters: 0,
+            locals: vec![Type::INT],
+            returns: Type::FLOAT4,
+            body: vec![
+                Stmt::Loop { slot: 0, start, count, step, body: vec![] },
+                Stmt::Result(Some(Construct(
+                    Type::FLOAT4,
+                    vec![Convert(Scalar::Float, Box::new(Local(0)))],
+                ))),
+            ],
+        }],
+    };
+    let min_start = loop_program(i32::MIN, 1, 1);
+    assert!(min_start.validate().is_ok());
+    let wgsl_start = min_start.wgsl_source().unwrap();
+    assert!(!wgsl_start.contains("-2147483648i"), "{wgsl_start}");
+    assert!(wgsl_start.contains("v0 = i32(i32(-2147483648) + lk0 * 1i);"), "{wgsl_start}");
+    let metal_start = min_start.metal_source("loopmin").unwrap();
+    assert!(!metal_start.contains("-2147483648"), "{metal_start}");
+    assert!(metal_start.contains("v0 = int((-2147483647 - 1) + lk0 * 1);"), "{metal_start}");
+
+    let min_step = loop_program(0, 1, i32::MIN);
+    assert!(min_step.validate().is_ok());
+    let wgsl_step = min_step.wgsl_source().unwrap();
+    assert!(!wgsl_step.contains("-2147483648i"), "{wgsl_step}");
+    assert!(wgsl_step.contains("v0 = i32(0i + lk0 * i32(-2147483648));"), "{wgsl_step}");
+    let metal_step = min_step.metal_source("loopmin").unwrap();
+    assert!(!metal_step.contains("-2147483648"), "{metal_step}");
+    assert!(metal_step.contains("v0 = int(0 + lk0 * (-2147483647 - 1));"), "{metal_step}");
+
+    let ordinary = loop_program(-5, 3, -2);
+    assert!(ordinary.validate().is_ok());
+    assert!(ordinary.wgsl_source().unwrap().contains("v0 = i32(-5i + lk0 * -2i);"));
+    assert!(ordinary.metal_source("loopok").unwrap().contains("v0 = int(-5 + lk0 * -2);"));
+}

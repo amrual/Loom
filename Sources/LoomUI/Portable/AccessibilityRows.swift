@@ -11,6 +11,7 @@ public struct LoomHostedAccessibilityList {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     private var eligibleHostedAccessibilityList: LoomHostedAccessibilityList? { !usesAppKitAccessibility && trust == .app ? hostedAccessibilityList : nil }
 
@@ -83,3 +84,4 @@ extension LoomView {
         return visible
     }
 }
+#endif

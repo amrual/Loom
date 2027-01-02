@@ -5,8 +5,8 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class BelowNativesTests: LoomUITestCase {
-    private func makeView(_ source: String) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 200, trust: .app)
+    private func makeView(_ source: String) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 200, trust: .app)
         view.backgroundToken = "clear"
         view.media = { _, _ in EmptyControl() }
         keepWindow(view, deferred: true)
@@ -24,8 +24,8 @@ final class BelowNativesTests: LoomUITestCase {
     }
     """
 
-    private func lowerLayers(_ view: LoomView) throws -> Int {
-        try XCTUnwrap(view.rustPage?.snapshotPlanes?.lower).sublayers?.count ?? 0
+    private func lowerLayers(_ view: LoomMacPageView) throws -> Int {
+        view.display.lowerRoot.sublayers?.count ?? 0
     }
 
     func testContentOfAScrollStaysInItsPlaneOnBothPages() throws {
@@ -40,8 +40,8 @@ final class BelowNativesTests: LoomUITestCase {
                 keepWindow(app.platformView, deferred: true)
                 app.startSources()
                 app.platformView.updateNow()
-                let lower = (app.platformView as? LoomMacPageView)?.display.lowerRoot ?? app.view?.rustPage?.snapshotPlanes?.lower
-                XCTAssertEqual(lower?.sublayers?.isEmpty == false, lowers, "\(choice) \(source)")
+                let lower = try XCTUnwrap(app.platformView as? LoomMacPageView).display.lowerRoot
+                XCTAssertEqual(lower.sublayers?.isEmpty == false, lowers, "\(choice) \(source)")
             }
         }
     }
@@ -54,7 +54,7 @@ final class BelowNativesTests: LoomUITestCase {
         }
         """)
         XCTAssertEqual(try lowerLayers(view), 0)
-        XCTAssertNotNil(view.raisedView)
+        XCTAssertTrue(view.display.hasUpperContent)
     }
 
     func testTheSnapshotDrawsTheBelowPlane() throws {

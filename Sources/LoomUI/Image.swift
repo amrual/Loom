@@ -35,17 +35,17 @@ extension LoomCaptureMask {
     }
 }
 
-extension ImageLayer: LoomImageLoadDisplay {
+private final class MacImageLoadDisplay: LoomActionlessCALayer, LoomImageLoadDisplay {
     var displayLayer: CALayer { self }
     var displayedImage: CGImage? {
         get { contents as! CGImage? }
-        set { removeAnimation(forKey: "contents"); applyLoaded(newValue, animated: false) }
+        set { removeAnimation(forKey: "contents"); contents = newValue }
     }
     var offeredImage: CGImage? {
-        guard offersShown, let contents, CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return nil }
+        guard let contents, CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return nil }
         return (contents as! CGImage)
     }
-    var loadRasterSpace: CGColorSpace? { rasterSpace }
+    var loadRasterSpace: CGColorSpace? { nil }
 
     func setPreventsCapture(_ preventsCapture: Bool) {
         if preventsCapture { LoomCaptureMask.protect(self) } else { mask = nil }
@@ -54,13 +54,18 @@ extension ImageLayer: LoomImageLoadDisplay {
     func applyLoadedImage(_ image: CGImage?, animated: Bool) {
         let fades = image != nil && animated && contents != nil
         if !fades { removeAnimation(forKey: "contents") }
-        applyLoaded(image, animated: fades)
+        contents = image
+        if fades {
+            let fade = CABasicAnimation(keyPath: "contents")
+            fade.duration = LoomSourceImageState<CGImage>.arrivalFade
+            add(fade, forKey: "contents")
+        }
     }
 }
 
 extension LoomImageLoad {
     static func makeDisplay() -> any LoomImageLoadDisplay {
-        let layer = ImageLayer()
+        let layer = MacImageLoadDisplay()
         layer.anchorPoint = .zero
         return layer
     }

@@ -111,7 +111,7 @@ final class PagerStageTests: XCTestCase {
 
     private func swipe(_ stage: Stage, _ fingers: [CGFloat], at p: CGPoint = CGPoint(x: 100, y: 50), from time: Double = 0, ends: LoomEventPhase? = .ended) {
         func send(_ finger: CGFloat, _ phase: LoomEventPhase, _ time: Double) {
-            _ = stage.pagerScrollWheel(InputEventStub(dx: LoomView.isScrollInverted ? finger : -finger, phase: phase, at: time), at: p)
+            _ = stage.pagerScrollWheel(InputEventStub(dx: LoomPlatformView.isScrollInverted ? finger : -finger, phase: phase, at: time), at: p)
         }
         send(0, .began, time)
         for (index, finger) in fingers.enumerated() { send(finger, .changed, time + 0.01 * Double(index + 1)) }
@@ -205,7 +205,7 @@ final class PagerStageTests: XCTestCase {
         swipe(stage, [-30], ends: nil)
         stage.runtime.set("page", 1)
         stage.layOut()
-        _ = stage.pagerScrollWheel(InputEventStub(dx: LoomView.isScrollInverted ? -90 : 90, phase: .changed, at: 0.5), at: p)
+        _ = stage.pagerScrollWheel(InputEventStub(dx: LoomPlatformView.isScrollInverted ? -90 : 90, phase: .changed, at: 0.5), at: p)
         XCTAssertEqual(stage.pager.pagerOffset, -90)
         _ = stage.pagerScrollWheel(InputEventStub(phase: .ended, at: 2), at: p)
         XCTAssertEqual(stage.runtime.value(of: "page"), .int(1), "the swipe began on another page")

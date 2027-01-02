@@ -1,12 +1,8 @@
-#if !LOOM_PORTABLE
-import AppKit
-#endif
+#if LOOM_PORTABLE
 import Foundation
 import LoomCompiler
 import LoomCore
-#if LOOM_PORTABLE
 import LoomNavigation
-#endif
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
@@ -14,15 +10,8 @@ final class AccessibilityTreeTests: XCTestCase {
     private func moves(_ source: String, everywhere: Bool, mounted: Bool = true) throws -> [String: [CGFloat]] {
         let frame = CGRect(x: 0, y: 0, width: 400, height: 400)
         let view = LoomView(document: try LoomCompiler.compile("VStack { \(source) }"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, trust: .app)
-        #if LOOM_PORTABLE
         let window = LoomViewWindow(size: frame.size)
         if mounted { window.root.addSubview(view) }
-        #else
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        if mounted { window.contentView = view }
-        #endif
         view.updateNow()
         let row = try XCTUnwrap(view.element(id: "row"))
         let scrolls = try ["strip", "list", "page"].map { try XCTUnwrap(view.element(id: $0)) }
@@ -76,3 +65,4 @@ final class AccessibilityTreeTests: XCTestCase {
         XCTAssertEqual(try moves(row(above: 90, left: 90), everywhere: false, mounted: false), ["strip": [10], "list": [10]])
     }
 }
+#endif

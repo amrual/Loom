@@ -6,7 +6,7 @@ import XCTest
 
 final class HostedViewportTests: XCTestCase {
     private final class Row: NSObject, NSAccessibilityRow {
-        weak var host: LoomView?
+        weak var host: LoomMacPageView?
 
         func accessibilityIndex() -> Int { 0 }
         func accessibilityFrame() -> NSRect { .zero }
@@ -16,11 +16,11 @@ final class HostedViewportTests: XCTestCase {
     private func mount(_ source: String = """
     state label = "Before"
     VStack { Text(label).id("content") }
-    """, trust: LoomTrust = .app) throws -> (LoomView, NSView, NSWindow) {
+    """, trust: LoomTrust = .app) throws -> (LoomMacPageView, NSView, NSWindow) {
         _ = NSApplication.shared
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let frame = NSRect(x: 13, y: 27, width: 280, height: 180)
-        let view = LoomView(document: document, frame: frame, trust: trust)
+        let view = openPage(document: document, frame: frame, trust: trust)
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 380, height: 280), style: [.titled])
         let parent = try XCTUnwrap(window.contentView)
         parent.addSubview(view)
@@ -149,7 +149,7 @@ final class HostedViewportTests: XCTestCase {
         XCTAssertEqual(view.accessibilityRows()?.count, 2)
         XCTAssertEqual(view.accessibilityVisibleRows()?.count, 2)
         XCTAssertEqual(view.accessibilitySelectedRows()?.count, 0)
-        XCTAssertTrue(before.accessibilityParent() as? LoomView === view)
+        XCTAssertTrue(before.accessibilityParent() as? LoomMacPageView === view)
         let rect = overlay.accessibilityFrame()
         let point = NSPoint(x: rect.midX, y: rect.midY)
         let hit = try XCTUnwrap(view.accessibilityHitTest(point))

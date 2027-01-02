@@ -39,8 +39,8 @@ final class ScrollFrameCommitTests: LoomUITestCase {
         super.tearDown()
     }
 
-    private func makeView(rows: Int, make: @escaping () -> ProbeRow) throws -> (LoomView, Element) {
-        let view = try loomView("""
+    private func makeView(rows: Int, make: @escaping () -> ProbeRow) throws -> (LoomMacPageView, Element) {
+        let view = try openPage("""
         state rows = []
         state rowHeight = 50
         ScrollView {
@@ -59,10 +59,10 @@ final class ScrollFrameCommitTests: LoomUITestCase {
         return (view, scroll)
     }
 
-    private func nativeCount(_ view: LoomView) -> Int {
+    private func nativeCount(_ view: LoomMacPageView) -> Int {
         var count = 0
-        view.runtime.root.forEachDescendant { e in
-            if e.kind == .media, view.nativeView(for: e) != nil { count += 1 }
+        view.tree.forEachDescendant { e in
+            if e.kind == .media, view.nativeView(id: e.style.id) != nil { count += 1 }
         }
         return count
     }
@@ -111,7 +111,7 @@ final class ScrollFrameCommitTests: LoomUITestCase {
     func testJoiningFrameRunsDeferredWorkInTheRunLoopCommit() {
         let probe = CommitProbe()
         LoomFrameCommit.beginFrames()
-        XCTAssertTrue(LoomFrameCommit.deferWork { probe.mark() })
+        LoomFrameCommit.perform { probe.mark() }
         CATransaction.flush()
         LoomFrameCommit.frame { probe.mark() }
         LoomFrameCommit.endFrames()
@@ -128,7 +128,7 @@ final class ScrollFrameCommitTests: LoomUITestCase {
             let window = keepWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
             controller.install(on: window, percent: 100) { _ in .zero }
             let root = try XCTUnwrap(window.contentView)
-            let view = LoomView(document: doc, frame: root.bounds)
+            let view = openPage(document: doc, frame: root.bounds)
             view.autoresizingMask = [.width, .height]
             root.addSubview(view)
             controller.attach(view, to: window)
@@ -147,7 +147,7 @@ final class ScrollFrameCommitTests: LoomUITestCase {
         let probe = CommitProbe()
         let (view, scroll) = try makeView(rows: 40) { ProbeRow() }
         XCTAssertGreaterThan(nativeCount(view), 0)
-        view.onScroll = { _ in probe.mark() }
+        view.followPageScroll { _ in probe.mark() }
         for step in 1 ... 6 {
             CATransaction.flush()
             view.scroll(scroll, by: 37)
@@ -160,7 +160,7 @@ final class ScrollFrameCommitTests: LoomUITestCase {
 
     func testScrollFrameDrainingDeliveriesCommitsWithTheRunLoop() throws {
         let probe = CommitProbe()
-        let view = try loomView("""
+        let view = try openPage("""
         state rows = []
         ScrollView {
             List(spacing: 0) {

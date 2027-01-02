@@ -29,9 +29,9 @@ final class TintedGreyImageTests: XCTestCase {
         let source = OneImage(image)
         var theme = LoomTheme.light
         if !hosted { theme.images = { $0 == name ? image : nil } }
-        let view = LoomView(document: try LoomCompiler.compile("VStack { Image(\"\(name)\").frame(width: 16, height: 16)\(tint ?? "").id(\"i\") }"), theme: theme, frame: NSRect(x: 0, y: 0, width: 40, height: 40), images: hosted ? source : nil, trust: .app)
+        let view = openPage(document: try LoomCompiler.compile("VStack { Image(\"\(name)\").frame(width: 16, height: 16)\(tint ?? "").id(\"i\") }"), theme: theme, frame: NSRect(x: 0, y: 0, width: 40, height: 40), images: hosted ? source : nil, trust: .app)
         view.updateNow()
-        return try XCTUnwrap((view.element(id: "i")?.renderObject as? ImageLayer)?.contents) as! CGImage
+        return try XCTUnwrap(view.attachmentLayer(id: "i")?.contents) as! CGImage
     }
 
     func testGreyImagesTakeTheTintOnlyWhenAsked() throws {

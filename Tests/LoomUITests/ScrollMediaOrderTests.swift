@@ -34,16 +34,14 @@ final class ScrollMediaOrderTests: LoomUITestCase {
         ##"Rect().frame(width: 40, height: 18).background("#ff0000").offset(x: \##(x), y: \##(y)).id("\##(id)\(r)")"##
     }
 
-    private func makeView(_ source: String, follow: Bool = true, native: Bool = false, lifts: Bool = true, inScrolls: Bool = false, hosts: Bool = true, rows: [Int]? = nil) throws -> LoomView {
+    private func makeView(_ source: String, follow: Bool = true, native: Bool = false, lifts: Bool = true, inScrolls: Bool = false, hosts: Bool = true, rows: [Int]? = nil) throws -> LoomMacPageView {
         let frame = NSRect(x: 0, y: 0, width: 300, height: 400)
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: frame)
+        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: frame)
         view.aboveNativesInScrolls = inScrolls
-        view.hostedViewsFollowScroll = native
-        view.mediaFollowsScroll = follow
         view.liftsContentOverMedia = lifts
         if hosts {
             view.media = { [weak self] e, _ in
-                let control = EmptyControl(layerBacked: true)
+                let control = EmptyControl(layerBacked: true, followsMotion: follow, followsTransforms: native)
                 control.view.layer?.backgroundColor = CGColor(red: 0, green: 0, blue: 1, alpha: 1)
                 self?.media[e.style.image] = control
                 return control
@@ -55,16 +53,16 @@ final class ScrollMediaOrderTests: LoomUITestCase {
         return view
     }
 
-    private func update(_ view: LoomView) { view.updateNow(); CATransaction.flush() }
+    private func update(_ view: LoomMacPageView) { view.updateNow(); CATransaction.flush() }
 
-    private func set(_ view: LoomView, _ name: String, _ value: Value) {
+    private func set(_ view: LoomMacPageView, _ name: String, _ value: Value) {
         view.runtime.set(name, value)
         update(view)
     }
 
-    private func hit(_ view: LoomView, _ p: CGPoint) -> NSView? { view.hitTest(view.convert(p, to: view.superview)) }
+    private func hit(_ view: LoomMacPageView, _ p: CGPoint) -> NSView? { view.hitTest(view.convert(p, to: view.superview)) }
 
-    private func isOver(_ view: LoomView, _ id: String, file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
+    private func isOver(_ view: LoomMacPageView, _ id: String, file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
         let rect = view.rect(of: try XCTUnwrap(view.element(id: id), id, file: file, line: line)), p = CGPoint(x: rect.midX, y: rect.midY)
         let pixels = try picture(of: XCTUnwrap(view.layer), view.bounds, scale: 1, bytesPerRow: 1200), at = Int(p.y) * 1200 + Int(p.x) * 4
         let isRed = pixels[at] > 200 && pixels[at + 2] < 80
@@ -73,10 +71,9 @@ final class ScrollMediaOrderTests: LoomUITestCase {
         return isRed
     }
 
-    private func assertNoPlane(_ view: LoomView, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(view.rustPage?.isLive == true, message, file: file, line: line)
-        XCTAssertFalse(view.rustPage?.hasUpperPlane == true, message, file: file, line: line)
-        XCTAssertNil(view.raisedView, message, file: file, line: line)
+    private func assertNoPlane(_ view: LoomMacPageView, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(view.session.handle != nil, message, file: file, line: line)
+        XCTAssertFalse(view.display.upperRoot.sublayers?.isEmpty == false, message, file: file, line: line)
     }
 
     func testContentDeclaredAfterMediaDrawsAboveItInsideAScroll() throws {
@@ -101,7 +98,7 @@ final class ScrollMediaOrderTests: LoomUITestCase {
         for r in 1...3 {
             let pill = try XCTUnwrap(view.element(id: "pill\(r)"))
             let photo = try XCTUnwrap(view.element(id: "m\(r)"))
-            XCTAssertEqual(view.rect(of: pill), view.frameInRoot(pill))
+            XCTAssertEqual(view.rect(of: pill), view.frame(ofElement: pill.style.id))
             XCTAssertTrue(view.rect(of: photo).intersects(view.rect(of: pill)))
         }
     }
@@ -250,7 +247,7 @@ final class ScrollMediaOrderTests: LoomUITestCase {
             update(view)
             let pill = try XCTUnwrap(view.element(id: "pill\(row)"))
             XCTAssertTrue(try isOver(view, "pill\(row)"))
-            XCTAssertEqual(view.rect(of: pill), view.frameInRoot(pill))
+            XCTAssertEqual(view.rect(of: pill), view.frame(ofElement: pill.style.id))
         }
     }
 
@@ -263,7 +260,7 @@ final class ScrollMediaOrderTests: LoomUITestCase {
             view.scroll(scroll, toOffset: offset, animated: false)
             update(view)
             let mounted = (1...40).filter { view.element(id: "pill\($0)") != nil }.count
-            XCTAssertLessThanOrEqual(leaves(try XCTUnwrap(view.rustPage?.snapshotPlanes?.upper)), mounted, "\(offset)")
+            XCTAssertLessThanOrEqual(leaves(view.display.upperRoot), mounted, "\(offset)")
         }
         XCTAssertTrue(try pixels() == before)
         set(view, "rows", .list([]))
@@ -337,9 +334,9 @@ final class ScrollMediaOrderTests: LoomUITestCase {
 
     func testRemovingTheLiftedContentRemovesItsLayers() throws {
         let view = try makeView(Self.rows(Self.pill))
-        XCTAssertTrue(view.rustPage?.hasUpperPlane == true)
+        XCTAssertTrue(view.display.upperRoot.sublayers?.isEmpty == false)
         set(view, "rows", .list([]))
-        XCTAssertFalse(view.rustPage?.hasUpperPlane == true)
+        XCTAssertFalse(view.display.upperRoot.sublayers?.isEmpty == false)
     }
 
     func testTheSnapshotIncludesLiftedContent() throws {

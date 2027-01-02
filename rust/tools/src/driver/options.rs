@@ -351,6 +351,36 @@ mod tests {
     }
 
     #[test]
+    fn a_window_opened_in_the_dark_wears_the_night_of_its_theme_when_it_has_one() {
+        use loom_runtime::layout::{box_model::Size, engine::TextAnswer, page::{TextHost, TextItem}};
+        struct Host;
+        impl loom_runtime::access::AccessHost for Host {}
+        impl TextHost for Host {
+            fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+                TextAnswer { size: Size::default(), reusable: true }
+            }
+            fn image(&mut self, _: &str) -> Size {
+                Size::default()
+            }
+        }
+        const DAY: &str = r##""Day":{"colors":{"background":"#112233"},"fonts":{},"isDark":false}"##;
+        const NIGHT: &str = r##""Night":{"colors":{"background":"#445566"},"fonts":{},"isDark":true}"##;
+        let folder = std::env::temp_dir().join(format!("loom-night-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("screen.loom"), "Rect()").unwrap();
+        fs::write(folder.join("one.json"), format!("{{{DAY}}}")).unwrap();
+        fs::write(folder.join("both.json"), format!("{{{DAY},{NIGHT}}}")).unwrap();
+        for (theme, is_dark, worn, has_both) in [("one.json", true, false, false), ("both.json", false, false, true), ("both.json", true, true, true)] {
+            let args = [folder.join("screen.loom").display().to_string(), "--theme".into(), folder.join(theme).display().to_string()];
+            let mut options = Options::parse(&args).unwrap();
+            options.is_dark = is_dark;
+            let live = options.load().unwrap().open(&options, &mut Host).unwrap();
+            assert_eq!((live.is_dark, live.palettes.is_some()), (worn, has_both), "{theme} {is_dark}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn numbers_keep_their_separators_and_formats() {
         let options = parse(&["--size", "420x400", "--min-size", "300x200", "--place", "/tmp/place.json", "--scale", "1.5", "--scroll", "200,500x0,-2e2"]).unwrap();
         assert_eq!((options.size, options.least_size), (Some([420., 400.]), Some([300., 200.])));

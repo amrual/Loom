@@ -9,11 +9,6 @@ public enum LoomText {
         return try? String(decoding: loom_page_fill(UInt64(values.count), input, input.count).bytes(), as: UTF8.self)
     }
 
-    public static func isValidEmail(_ email: String) -> Bool {
-        if let url = URL(string: email), url.host != nil || url.scheme != nil { return false }
-        return email.range(of: #"\A[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,64}\z"#, options: .regularExpression) != nil
-    }
-
     package static func identical(_ a: String, _ b: String) -> Bool {
         guard a.utf8.count == b.utf8.count else { return false }
         if #available(macOS 26, *) { return identical(a.utf8.span, b.utf8.span) }

@@ -57,6 +57,31 @@ fn a_background_entry_starts_no_timer() {
 }
 
 #[test]
+fn a_timer_body_holds_128_operations() {
+    for set in ["plugin", "overlay"] {
+        for (count, expected) in [(128, ""), (129, UNSUPPORTED)] {
+            let steps = steps(count);
+            assert_eq!(reason(set, &action(&format!("after(1) {{\n{steps}}}"))), expected, "{set} timer {count}");
+            assert_eq!(
+                reason(set, &action(&format!("after(1) {{ animate(0.2) {{\n{steps}}} }}"))),
+                expected,
+                "{set} timer animate {count}"
+            );
+            assert_eq!(
+                reason(set, &action(&format!("after(1) {{ if n > 0 {{\n{steps}}} }}"))),
+                expected,
+                "{set} timer if {count}"
+            );
+            assert_eq!(
+                reason(set, &action(&format!("after(1) {{ after(1) {{\n{steps}}} }}"))),
+                expected,
+                "{set} nested timer {count}"
+            );
+        }
+    }
+}
+
+#[test]
 fn no_compiled_vector_paths() {
     let mut document = compiled(r#"Svg("<svg viewBox='0 0 2 2'><path d='M0 0L2 2Z'/></svg>")"#);
     assert!(!document.vectors().is_empty());

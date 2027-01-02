@@ -10,6 +10,7 @@ desktop = ["dep:loom-render", "dep:loom-strings", "dep:alsa", "dep:ashpd", "dep:
 pipewire-camera = ["desktop", "dep:pipewire"]
 capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support"]
 desktop-tools = ["desktop", "dep:loom-tools"]
+redraw_log = ["loom-render?/redraw_log"]
 
 [[bin]]
 name = "loom-tools"

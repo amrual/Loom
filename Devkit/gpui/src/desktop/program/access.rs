@@ -99,13 +99,15 @@ impl Page {
         }
         let view = self.0.view.get();
         if self.has_popup() {
+            let focused = self.menu_focus();
             for (level, (page, corner)) in (1..=LEVELS).zip(self.levels()) {
-                page.describe_page(PAGE | level << LEVEL, corner);
+                let focused = focused.and_then(|(at, instance)| (at as u64 + 1 == level).then_some(instance));
+                page.describe_page(PAGE | level << LEVEL, corner, focused);
             }
         } else if self.shows_menu() {
             self.describe_menu();
         } else {
-            self.describe_page(PAGE, [0.; 2]);
+            self.describe_page(PAGE, [0.; 2], None);
         }
         let speech = with_page(self.0.id, |page| page.speech(access::loom_access_frame(), view.now, false).ok()).flatten().unwrap_or_default();
         for (part, said) in &speech.lines {
@@ -114,13 +116,13 @@ impl Page {
         speech.next.unwrap_or(f64::INFINITY)
     }
 
-    fn describe_page(&self, tag: u64, corner: [f64; 2]) {
+    fn describe_page(&self, tag: u64, corner: [f64; 2], focused: Option<u32>) {
         let mut told = Vec::new();
-        self.describe_held(tag, corner, None, &mut told);
+        self.describe_held(tag, corner, None, focused, &mut told);
         self.0.described.borrow_mut().inner = told;
     }
 
-    fn describe_held(&self, tag: u64, [left, top]: [f64; 2], slot: Option<(Stand, bool)>, told_pages: &mut Vec<(u64, u64)>) {
+    fn describe_held(&self, tag: u64, [left, top]: [f64; 2], slot: Option<(Stand, bool)>, focused: Option<u32>, told_pages: &mut Vec<(u64, u64)>) {
         let [width, height] = self.0.view.get().size;
         let reads_sensitive = access::loom_access_screen_reader();
         let area = Frame { x: 0., y: 0., width, height };
@@ -134,13 +136,13 @@ impl Page {
         let (mut offers, mut views) = (Vec::new(), Vec::new());
         for item in items {
             let told = &item.told;
-            if let Some((page, stand)) = told.media.as_deref().and_then(|name| self.stood_in(name, told_pages)) {
+            if let Some((page, stand)) = told.media.as_deref().filter(|slot| !self.is_read_by_host(slot)).and_then(|name| self.stood_in(name, told_pages)) {
                 told_pages.push((page.0.number, page.0.id));
                 let tag = tag & !(NUMBERS << NUMBER) | page.0.number << NUMBER;
-                page.describe_held(tag, [0.; 2], Some((stand, waits || !told.is_enabled)), told_pages);
+                page.describe_held(tag, [0.; 2], Some((stand, waits || !told.is_enabled)), None, told_pages);
                 continue;
             }
-            if let Some(slot) = told.media.as_deref().filter(|slot| self.held_in(slot).is_none()) {
+            if let Some(slot) = told.media.as_deref().filter(|slot| self.held_in(slot).is_none() || self.is_read_by_host(slot)) {
                 let Frame { x, y, width, height } = told.frame;
                 let told_views = self.describe_view(slot, [x + left, y + top, width, height], waits || !told.is_enabled);
                 views.extend(told_views);
@@ -151,7 +153,9 @@ impl Page {
             let [value, low, high] = told.range.unwrap_or_default();
             let jump = told.scroll.map_or(0., |(jump, _)| jump);
             let frame = Frame { x: told.frame.x + left, y: told.frame.y + top, ..told.frame };
-            send(tag | item.identity, told.part, told.role as u32, flags(&item), frame, [value, low, high, jump], [&told.label, &told.value, &told.help]);
+            let is_chosen = focused == Some(told.instance);
+            let flags = flags(&item) | if is_chosen { access::FOCUSED } else { 0 };
+            send(tag | item.identity, told.part, told.role as u32, flags, frame, [value, low, high, jump], [&told.label, &told.value, &told.help]);
             if told.is_selected == Some(true) && let Some(selected) = &selected {
                 access::loom_access_selected_word(selected.as_ref());
             }

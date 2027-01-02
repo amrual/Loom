@@ -3095,8 +3095,8 @@ fn a_cold_loop_takes_its_first_picture_on_the_next_turn_and_ignores_retired_answ
     never_key(SPINS.get().unwrap().0, false);
     drop(stand);
     loom_host_drawing();
-    loom_frames_failed(ask.request);
-    loom_frames_open_failed(b"retired".as_slice().into());
+    assert!(!loom_frames_deliver(ask, 0, [].as_slice().into()));
+    loom_frames_opened(b"retired".as_slice().into(), 0, 0, 0, 0, false);
     assert!(!loom_frames_deliver(ask, ask.width * 4, pixels.as_slice().into()));
     assert!(!PENDING.with_borrow(|p| p.redraw || p.updates || p.inline));
 }
@@ -3687,7 +3687,7 @@ fn a_page_hears_that_the_rest_of_its_playing_picture_failed() {
             let failed = (1..=60).find(|&tick| {
                 play_tick(stand, 10.002 + f64::from(tick) / 90.);
                 let ask = media::frame_pictures::loom_frames_take_ask(key.as_mut_slice().into());
-                if ask.kind == 2 { media::frame_pictures::loom_frames_failed(ask.request); }
+                if ask.kind == 2 { assert!(!media::frame_pictures::loom_frames_deliver(ask, 0, [].as_slice().into())); }
                 ask.kind == 2
             }).expect("the window asks for more pictures");
             stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
@@ -3973,6 +3973,320 @@ fn a_held_loop_asks_for_one_page_when_its_hold_ends() {
         }).collect();
         assert_eq!(asked, [278]);
     });
+}
+
+#[test]
+fn a_status_in_a_scrolled_list_keeps_playing_across_row_and_page_scrolls() {
+    let _guard = exclusive();
+    let list = r##"ScrollView { List(spacing: 0) { for i in range(200) key i {
+        HStack {
+            if i == 0 || i == 40 {
+                Media("frames:status1:once:count=2:end=first:tint:keep:rate=30").frame(width: 16, height: 16).id("chat-status-" + str(i) + ".frames")
+            }
+        }.frame(width: 120, height: 20).background("#101010")
+    } } }.frame(width: 120, height: 90)"##;
+    let pages = [r#"Media("list").frame(width: 200, height: 100)"#, list].map(|source| {
+        use loom_compiler::{Options, Trust, libraries::Libraries};
+        let options = Options { trust: Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+        let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let config = super::tests::page_config(1., 0, &[]);
+        let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(page.state, 0);
+        never_key(page.id, true);
+        page.id
+    });
+    HOSTED.set(pages);
+    let opens = Cell::new(0u32);
+    let ask0 = Cell::new(0u32);
+    let answer_numbered = |stand: &mut Stand| {
+        let mut delivered = false;
+        loop {
+            let mut key = [0u8; 32];
+            let ask = media::frame_pictures::loom_frames_take_ask(key.as_mut_slice().into());
+            match ask.kind {
+                1 => {
+                    opens.set(opens.get() + 1);
+                    media::frame_pictures::loom_frames_opened(key[..ask.key_length as usize].into(), 16, 16, 90, 60, false);
+                    delivered = true;
+                }
+                2 => {
+                    if ask.first == 0 { ask0.set(ask0.get() + 1); }
+                    let mut pixels = Vec::new();
+                    for at in 0..ask.count {
+                        let index = (ask.first + at * ask.step) as u8;
+                        let bgra = [50, 200, index + 10, 255];
+                        pixels.extend(bgra.repeat(ask.width as usize * ask.height as usize));
+                    }
+                    assert!(media::frame_pictures::loom_frames_deliver(ask, ask.width * 4, pixels.as_slice().into()));
+                    delivered = true;
+                }
+                0 => break,
+                _ => {}
+            }
+        }
+        if delivered {
+            stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+        }
+    };
+    let read_frame = |stand: &mut Stand| -> Option<u8> {
+        stand.pixels().chunks_exact(4).find_map(|p| {
+            if p[1] == 200 && p[0] == 50 && p[2] >= 10 { Some(p[2] - 10) }
+            else if p[1] == 200 && p[2] == 50 && p[0] >= 10 { Some(p[0] - 10) }
+            else { None }
+        })
+    };
+    let mut stand = Stand::of(draw_hosted, 1.);
+    TEST_TIME.set(Some(10.0));
+    for _ in 0..20 {
+        stand.repaint();
+        answer_numbered(&mut stand);
+    }
+    let mut time = 10.0;
+    let mut step_to = |stand: &mut Stand, target: f64| {
+        while time < target - 1e-6 {
+            time = (time + 1. / 60.).min(target);
+            play_tick(stand, time);
+            answer_numbered(stand);
+        }
+    };
+    let mut last = read_frame(&mut stand).expect("initial frame");
+    let before_play_pages = stand.painted().0;
+    step_to(&mut stand, 10.35);
+    assert_eq!(stand.painted().0, before_play_pages, "playing status should not rebuild the page");
+    let f1 = read_frame(&mut stand).expect("after play");
+    assert!(f1 > last && f1 >= 16, "expected advance, got {last} -> {f1}");
+    last = f1;
+    SCROLL.set(20);
+    stand.repaint();
+    answer_numbered(&mut stand);
+    step_to(&mut stand, 10.55);
+    SCROLL.set(-20);
+    stand.repaint();
+    answer_numbered(&mut stand);
+    let f2 = read_frame(&mut stand).expect("after one-row scroll");
+    assert!(f2 >= last && f2 < 90, "went back on one-row scroll: {last} -> {f2}");
+    last = f2;
+    SCROLL.set(800);
+    for _ in 0..4 {
+        stand.repaint();
+        answer_numbered(&mut stand);
+    }
+    step_to(&mut stand, 10.95);
+    SCROLL.set(-800);
+    for _ in 0..4 {
+        stand.repaint();
+        answer_numbered(&mut stand);
+    }
+    let f3 = read_frame(&mut stand).expect("after page scroll");
+    assert!(f3 > last && f3 < 90, "restarted after page scroll: {last} -> {f3}");
+    assert_eq!(opens.get(), 1, "expected shared single open for both rows");
+    assert_eq!(ask0.get(), 1, "expected frame 0 decoded only once");
+    drop(stand);
+    for page in HOSTED.take() {
+        never_key(page, false);
+        assert!(loom_bridge::loom_bridge_free(page));
+    }
+}
+
+#[test]
+fn a_status_keeps_its_clock_across_twenty_seconds_child_reorders_rebuilds_and_reindexing() {
+    let _guard = exclusive();
+    let root_src = r##"VStack(spacing: 0) { Media("banner").frame(width: 200, height: 10); Media("list").frame(width: 200, height: 90) }.frame(width: 200, height: 100)"##;
+    let banner_src = r##"Rect().frame(width: 200, height: 10).background("#202020")"##;
+    let list_src = r##"state shift = 0
+state wide = false
+ScrollView { List(spacing: 0) { for i in range(200) key (i >= shift ? i - shift : 1000 + i) {
+    let key = i >= shift ? i - shift : 1000 + i
+    HStack {
+        if key == 0 {
+            Media("frames:status2:once:count=2:end=first:tint:keep:rate=30").frame(width: wide ? 20 : 16, height: wide ? 20 : 16).id("chat-status-0.frames")
+        }
+    }.frame(width: 120, height: 20).background("#101010")
+} } }.frame(width: 120, height: 90)"##;
+    let compile_page = |source: &str| {
+        use loom_compiler::{Options, Trust, libraries::Libraries};
+        let options = Options { trust: Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+        let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let config = super::tests::page_config(1., 0, &[]);
+        let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(page.state, 0);
+        never_key(page.id, true);
+        page.id
+    };
+    let root = compile_page(root_src);
+    let banner = compile_page(banner_src);
+    let list = compile_page(list_src);
+    thread_local! {
+        static PAGES: Cell<[u64; 3]> = const { Cell::new([0; 3]) };
+        static MODE: Cell<u8> = const { Cell::new(0) };
+    }
+    PAGES.set([root, banner, list]);
+    MODE.set(0);
+    extern "C" fn draw_reordered(_: f32, _: f32, scale: f32, time: f64) {
+        let [root, banner, list] = PAGES.get();
+        let mode = MODE.get();
+        STAGED.set(STAGED.get() + 1);
+        loom_quad(0., 0., 200., 100., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
+        if mode == 2 { return; }
+        let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+        for page in [root, banner, list] {
+            if page != 0 {
+                assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+            }
+        }
+        let distance = SCROLL.take();
+        if distance != 0 {
+            scroll_page(list, scale.into(), time, distance);
+        }
+        loom_host_page_begin();
+        if mode == 1 {
+            assert!(loom_host_page_child(c"banner".into(), banner, 0, false));
+        }
+        assert!(loom_host_page_child(c"list".into(), list, 0, false));
+        assert!(loom_host_page_place(root, 200., 100., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
+    }
+    let answer = |stand: &mut Stand| {
+        let mut delivered = false;
+        loop {
+            let mut key = [0u8; 32];
+            let ask = media::frame_pictures::loom_frames_take_ask(key.as_mut_slice().into());
+            match ask.kind {
+                1 => {
+                    media::frame_pictures::loom_frames_opened(key[..ask.key_length as usize].into(), 16, 16, 90, 60, false);
+                    delivered = true;
+                }
+                2 => {
+                    let mut pixels = Vec::new();
+                    for at in 0..ask.count {
+                        let index = (ask.first + at * ask.step) as u8;
+                        let bgra = [50, 200, index + 10, 255];
+                        pixels.extend(bgra.repeat(ask.width as usize * ask.height as usize));
+                    }
+                    assert!(media::frame_pictures::loom_frames_deliver(ask, ask.width * 4, pixels.as_slice().into()));
+                    delivered = true;
+                }
+                0 => break,
+                _ => {}
+            }
+        }
+        if delivered {
+            stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+        }
+    };
+    let read_frame = |stand: &mut Stand| -> Option<u8> {
+        stand.pixels().chunks_exact(4).find_map(|p| {
+            if p[1] == 200 && p[0] == 50 && p[2] >= 10 { Some(p[2] - 10) }
+            else if p[1] == 200 && p[2] == 50 && p[0] >= 10 { Some(p[0] - 10) }
+            else { None }
+        })
+    };
+    let mut stand = Stand::of(draw_reordered, 1.);
+    let time = Cell::new(10.0);
+    TEST_TIME.set(Some(time.get()));
+    for _ in 0..10 {
+        stand.repaint();
+        answer(&mut stand);
+    }
+    let step_to = |stand: &mut Stand, target: f64| {
+        while time.get() < target - 1e-6 {
+            time.set((time.get() + 1. / 60.).min(target));
+            play_tick(stand, time.get());
+            answer(stand);
+        }
+    };
+    step_to(&mut stand, 10.35);
+    let f1 = read_frame(&mut stand).expect("frame before child insert");
+    assert!(f1 >= 16, "expected playing frame >= 16, got {f1}");
+    MODE.set(1);
+    time.set(time.get() + 0.05);
+    TEST_TIME.set(Some(time.get()));
+    stand.repaint();
+    answer(&mut stand);
+    let f2 = read_frame(&mut stand).expect("frame after sibling child inserted before list");
+    assert!(f2 >= f1 && f2 < 90, "child reorder reset status clock: {f1} -> {f2}");
+    MODE.set(2);
+    time.set(time.get() + 0.05);
+    TEST_TIME.set(Some(time.get()));
+    stand.repaint();
+    MODE.set(0);
+    time.set(time.get() + 0.05);
+    TEST_TIME.set(Some(time.get()));
+    stand.repaint();
+    answer(&mut stand);
+    let f3 = read_frame(&mut stand).expect("frame after skipped page rebuild");
+    assert!(f3 >= f2 && f3 < 90, "skipped page frame reset status clock: {f2} -> {f3}");
+    let write_slot = |page: u64, now: f64, slot: i64, val: Vec<u8>| {
+        let list_hdr = |count: u32| [vec![6], count.to_le_bytes().to_vec()].concat();
+        let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
+        let numbers = [200., 100., now, 1., 1.].map(|n: f64| [vec![4], n.to_le_bytes().to_vec()].concat()).concat();
+        let event = [list_hdr(3), int(0), int(slot), val].concat();
+        let packet = [b"LPI1".to_vec(), list_hdr(4), list_hdr(8), numbers, int(0), vec![0], int(0), list_hdr(0), list_hdr(1), event, list_hdr(0)].concat();
+        assert_eq!(loom_bridge::loom_page_advance(page, packet.as_ptr(), packet.len()).state, 0);
+    };
+    time.set(time.get() + 0.05);
+    write_slot(list, time.get(), 0, [vec![3], 2i64.to_le_bytes().to_vec()].concat());
+    TEST_TIME.set(Some(time.get()));
+    stand.repaint();
+    answer(&mut stand);
+    let f4 = read_frame(&mut stand).expect("frame after row changed index");
+    assert!(f4 >= f3 && f4 < 90, "row index shift reset status clock: {f3} -> {f4}");
+    time.set(time.get() + 0.05);
+    write_slot(list, time.get(), 1, vec![2]);
+    TEST_TIME.set(Some(time.get()));
+    for _ in 0..4 {
+        stand.repaint();
+        answer(&mut stand);
+    }
+    let f5 = read_frame(&mut stand).expect("frame after size change");
+    assert!(f5 >= f4 && f5 < 90, "size change reset status clock: {f4} -> {f5}");
+    SCROLL.set(800);
+    for _ in 0..4 {
+        stand.repaint();
+        answer(&mut stand);
+    }
+    time.set(time.get() + 20.0);
+    TEST_TIME.set(Some(time.get()));
+    stand.repaint();
+    answer(&mut stand);
+    SCROLL.set(-800);
+    for _ in 0..6 {
+        time.set(time.get() + 0.02);
+        TEST_TIME.set(Some(time.get()));
+        stand.repaint();
+        answer(&mut stand);
+    }
+    let after_20s = read_frame(&mut stand).expect("resting frame after 20 s away");
+    assert_eq!(after_20s, 0, "finished status must rest on frame 0 after 20 s away");
+    step_to(&mut stand, time.get() + 0.4);
+    let still_resting = read_frame(&mut stand).expect("must remain at resting frame");
+    assert_eq!(still_resting, 0, "finished status replayed after 20 s away: got frame {still_resting}");
+    drop(stand);
+    for page in PAGES.take() {
+        never_key(page, false);
+        assert!(loom_bridge::loom_bridge_free(page));
+    }
+    let root2 = compile_page(root_src);
+    let list2 = compile_page(list_src);
+    PAGES.set([root2, 0, list2]);
+    MODE.set(0);
+    let mut stand2 = Stand::of(draw_reordered, 1.);
+    time.set(time.get() + 1.0);
+    TEST_TIME.set(Some(time.get()));
+    for _ in 0..10 {
+        stand2.repaint();
+        answer(&mut stand2);
+    }
+    let start2 = read_frame(&mut stand2).expect("reopened start frame");
+    step_to(&mut stand2, time.get() + 0.35);
+    let play2 = read_frame(&mut stand2).expect("reopened playing frame");
+    assert!(play2 > start2 && play2 >= 16, "reopened page must play anew, got {start2} -> {play2}");
+    drop(stand2);
+    for page in PAGES.take() {
+        if page != 0 {
+            never_key(page, false);
+            assert!(loom_bridge::loom_bridge_free(page));
+        }
+    }
 }
 
 #[test]
@@ -5423,6 +5737,8 @@ fn a_reason_stays_with_its_window_and_ends_with_the_log() {
 mod fill_tests;
 mod inline_tests;
 mod navigation_tests;
+#[cfg(feature = "redraw_log")]
+mod chatlist_scroll_tests;
 
 #[test]
 fn icons_paths_and_groups_move_with_a_transparent_strip() {
@@ -6278,4 +6594,156 @@ fn a_wallpaper_keeps_its_pictures_over_a_frame_in_which_its_page_rests() {
         }
     }
     star_picture(false);
+}
+
+#[test]
+fn a_packed_row_status_loop_plays_without_restaging_the_page() {
+    use media::frame_pictures::answer_frames;
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    fn open_row_loop(document: &str, scale: f64, flags: u8) -> u64 {
+        extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+            if matches!(kind, 0 | 1 | 6 | 10 | 27) {
+                let reply = [b"LPI1\x06\x02\0\0\0".to_vec(), [40_i64, 16].map(|side| [vec![3], side.to_le_bytes().to_vec()].concat()).concat()].concat();
+                loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
+            }
+        }
+        let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
+        let num = |value: f64| [vec![4], value.to_le_bytes().to_vec()].concat();
+        let list = |items: &[Vec<u8>]| [vec![6], (items.len() as u32).to_le_bytes().to_vec(), items.concat()].concat();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let bytes = loom_compiler::compile(document, &options).unwrap().document.encoded().unwrap();
+        let surface = list(&[int(200), int(100), num(10.), num(scale), int(1), int(i64::from(flags) | 4096), vec![0], int(1)]);
+        let config = [b"LPI1".to_vec(), list(&[surface, list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]])].concat();
+        let page = loom_bridge::loom_page_open_hosted(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len(), 1, Some(measure)).answer;
+        assert_eq!((page.state, page.reason), (0, 0));
+        page.id
+    }
+    let document = r##"ScrollView {
+        List(spacing: 0) {
+            for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] key i {
+                HStack(spacing: 4) {
+                    if i == 0 {
+                        Media("frames:rowloop:loop").frame(width: 16, height: 16)
+                    }
+                    Rect().fill("#223344").frame(width: 16, height: 16)
+                    Rect().fill("#334455").frame(width: 16, height: 16)
+                    Text("row").font(size: 11)
+                }.frame(height: 24).fillWidth().background("#112233")
+            }.rowHeight(24)
+        }
+    }.scrollIndicators(false).fillWidth().fillHeight()"##;
+    let mut stand = PageStand::new(Page { document, open: open_row_loop, ..PAGE }, 1.);
+    never_key(SPINS.get().unwrap().0, true);
+    answer_frames(4, 10);
+    stand.0.repaint();
+    answer_frames(4, 10);
+    stand.0.repaint();
+    let (len, parts) = SHOWN.with_borrow(|s| {
+        let scene = &s.as_ref().unwrap().scene;
+        (scene.len(), scene.played_parts())
+    });
+    assert_eq!((len, parts), (12, 1));
+    let before = stand.0.pixels();
+    let stages = STAGED.get();
+    let mut changed = false;
+    for step in 1..=15 {
+        emoji_tick(&mut stand, step);
+        changed |= stand.0.pixels() != before;
+    }
+    assert!(changed);
+    assert_eq!(STAGED.get(), stages);
+    never_key(SPINS.get().unwrap().0, false);
+}
+
+#[test]
+fn an_elastic_edge_bounce_runs_in_rust_and_drops_redundant_hosted_wake() {
+    use loom_bridge::Input;
+    let _guard = exclusive();
+    let document = r##"ScrollView {
+        List(spacing: 0) {
+            for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] key i {
+                HStack(spacing: 4) {
+                    Rect().fill("#223344").frame(width: 16, height: 16)
+                    Rect().fill("#334455").frame(width: 16, height: 16)
+                    Rect().fill("#445566").frame(width: 16, height: 16)
+                    Rect().fill("#556677").frame(width: 16, height: 16)
+                }.frame(height: 24).fillWidth()
+            }.rowHeight(24)
+        }
+    }.fillWidth().fillHeight()"##;
+    let mut stand = PageStand::new(Page { document, open: open_words, ..PAGE }, 1.);
+    let id = SPINS.get().unwrap().0;
+    let mut now = TEST_TIME.get().unwrap();
+    let send = |now: f64, events: &[Input<'_>]| {
+        let view = loom_bridge::View {
+            size: [120., 90.], scale: 1., now, is_dark: false, is_right_to_left: false, is_fixture: false,
+            is_capturing: false, is_active: true, is_key: true, reduces_transparency: false, blurs: false,
+            is_spoken: false, reduces_motion: false, forbids_selection: false,
+        };
+        assert!(view.with(|settings| {
+            loom_bridge::input_page(id, &[
+                settings,
+                Input::List(&[]),
+                Input::List(&[Input::Double(60.), Input::Double(45.), Input::Int(0)]),
+                Input::List(events),
+            ])
+        }).is_some());
+    };
+    send(now, &[
+        Input::List(&[Input::Int(23), Input::Bool(true)]),
+        Input::List(&[Input::Int(3), Input::Double(60.), Input::Double(45.), Input::Double(0.), Input::Double(160.), Input::Int(1), Input::Int(0), Input::Bool(true), Input::Int(0), Input::Bool(false)]),
+    ]);
+    now += 0.02;
+    send(now, &[
+        Input::List(&[Input::Int(3), Input::Double(60.), Input::Double(45.), Input::Double(0.), Input::Double(0.), Input::Int(8), Input::Int(0), Input::Bool(true), Input::Int(0), Input::Bool(false)]),
+    ]);
+    let (_, _, plan, _, sole) = loom_bridge::settling_edge(id).expect("settling edge expected");
+    assert!(sole);
+    TEST_TIME.set(Some(now));
+    PENDING.with_borrow_mut(|p| { p.wake = None; p.hosted_wake = None; });
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| {
+        PENDING.with_borrow_mut(|p| p.drawing = true);
+        wake_from_host(1. / 60., 103);
+        restage(window, cx);
+        if NEXT.with_borrow(Option::is_some) { window.draw(cx).clear(cx); }
+    }).unwrap();
+    assert!(contact::flight::FLIGHT.get().is_some());
+    assert!(PENDING.with_borrow(|p| p.wake.is_none() && p.hosted_wake.is_none()));
+    let stages = STAGED.get();
+    let mut stretched = false;
+    let mut steps = 0;
+    for step in 1..=40 {
+        let t = now + f64::from(step) / 90.;
+        if t >= plan.finish() { break; }
+        steps += 1;
+        TEST_TIME.set(Some(t));
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| {
+            turn_scene(window, cx);
+            if NEXT.with_borrow(Option::is_some) { window.draw(cx).clear(cx); }
+        }).unwrap();
+        let pos = SHOWN.with_borrow(|s| s.as_ref()?.scene.scroll_at(gpui::point(px(60.), px(45.))).map(|v| v[0])).unwrap();
+        assert_eq!(STAGED.get(), stages, "step={step} t={t} pos={pos} finish={}", plan.finish());
+        stretched |= pos < -0.5;
+    }
+    assert!(steps >= 10 && stretched, "steps={steps} stretched={stretched}");
+    assert_eq!(STAGED.get(), stages);
+    let end = plan.finish() + 0.05;
+    TEST_TIME.set(Some(end));
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| {
+        turn_scene(window, cx);
+        if NEXT.with_borrow(Option::is_some) { window.draw(cx).clear(cx); }
+        contact::flight::presented();
+    }).unwrap();
+    assert!(contact::flight::FLIGHT.get().is_none());
+    assert!(STAGING.get() || PENDING.with_borrow(|p| p.redraw_alone));
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| {
+        restage(window, cx);
+        if NEXT.with_borrow(Option::is_some) { window.draw(cx).clear(cx); }
+    }).unwrap();
+    assert_eq!(STAGED.get(), stages + 1);
+    assert!(loom_bridge::settling_edge(id).is_none());
 }

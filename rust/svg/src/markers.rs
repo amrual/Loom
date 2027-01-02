@@ -350,7 +350,8 @@ impl<'a> Builder<'a> {
         } else {
             ["top", "center", "bottom"]
         };
-        if let Some(index) = keywords.iter().position(|k| *k == value) {
+        let trimmed = value.trim_ascii();
+        if let Some(index) = keywords.iter().position(|k| *k == trimmed) {
             return origin
                 + index as f64
                     * if axis == 0 {
@@ -414,6 +415,57 @@ mod tests {
             marker_transforms(
                 "viewBox='10 20 4 4' markerWidth='8' markerHeight='8' refX='0' refY='0'"
             )
+        );
+    }
+
+    #[test]
+    fn marker_reference_keywords_ignore_surrounding_whitespace() {
+        for (ref_x, expected_x) in [
+            (" left ", "10"),
+            ("\tcenter\n", "12"),
+            ("&#10;right&#13;", "14"),
+            ("&#12;center&#12;", "12"),
+        ] {
+            for (ref_y, expected_y) in [
+                (" top ", "20"),
+                ("\ncenter\t", "22"),
+                ("&#9;bottom&#10;", "24"),
+                ("&#12;center&#12;", "22"),
+            ] {
+                let actual = marker_transforms(&format!(
+                    "viewBox='10 20 4 4' markerWidth='8' markerHeight='8' refX='{ref_x}' refY='{ref_y}'"
+                ));
+                let expected = marker_transforms(&format!(
+                    "viewBox='10 20 4 4' markerWidth='8' markerHeight='8' refX='{expected_x}' refY='{expected_y}'"
+                ));
+                assert_eq!(actual, expected, "refX={ref_x:?} refY={ref_y:?}");
+            }
+        }
+        assert_eq!(
+            marker_transforms("markerWidth='8' markerHeight='6' refX=' right ' refY=' bottom '"),
+            marker_transforms("markerWidth='8' markerHeight='6' refX='8' refY='6'")
+        );
+        let origin = marker_transforms(
+            "viewBox='10 20 4 4' markerWidth='8' markerHeight='8' refX='0' refY='0'",
+        );
+        for non_svg in [
+            "\u{a0}center\u{a0}",
+            "&#11;center&#11;",
+            "\u{200b}center\u{200b}",
+        ] {
+            assert_eq!(
+                marker_transforms(&format!(
+                    "viewBox='10 20 4 4' markerWidth='8' markerHeight='8' refX='{non_svg}' refY='{non_svg}'"
+                )),
+                origin,
+                "ref={non_svg:?}"
+            );
+        }
+        assert_eq!(
+            marker_transforms(
+                "viewBox='10 20 4 4' markerWidth='8' markerHeight='8' refX='&#10;12&#13;' refY='&#10;22&#13;'"
+            ),
+            origin
         );
     }
 }

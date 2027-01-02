@@ -8,6 +8,7 @@ final class LazyRowWindowTests: XCTestCase {
 
     private func list(_ source: String, without removed: [Int] = []) throws -> Element {
         session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        session.runtime.restoreDeferredFlush()
         let list = try XCTUnwrap(session.runtime.lazyForEaches.first)
         for index in 0..<list.rowCount { session.runtime.realize(list, row: index) }
         _ = session.runtime.flush()
@@ -40,6 +41,8 @@ final class LazyRowWindowTests: XCTestCase {
         let grid = try list("ScrollView { LazyGrid(columns: 4, spacing: 0) { for n in range(80) key n { Rect().frame(height: 20) } } }")
         XCTAssertEqual(LoomRowSearch.first(atOrAfter: 110, in: grid.rowOffsets), 24)
         XCTAssertEqual(grid.row(before: 110), 20)
+        let sections = try list("ScrollView { LazyGrid(columns: 4, spacing: 0, rowSpacing: 0) { for n in range(12) key n { Rect().frame(height: 20).section(n == 2 || n == 8) } } }")
+        XCTAssertEqual([10, 30, 50, 70, 90, 110].map { sections.row(before: $0) }, [0, 2, 3, 7, 8, 9])
     }
 
     func testTheFirstRowOnScreenIsTheOneThatHoldsTheScrollPosition() throws {

@@ -7,14 +7,14 @@ import XCTest
 final class HoldsFirstTests: XCTestCase {
     private let first = FakeImageSource.image("peer:a"), second = FakeImageSource.image("peer:bb"), third = FakeImageSource.image("peer:ccc")
 
-    private func stage(_ modifiers: String) throws -> (LoomView, FakeImageSource, ImageLayer) {
+    private func stage(_ modifiers: String) throws -> (LoomMacPageView, FakeImageSource, CALayer) {
         let source = FakeImageSource()
         source.synchronous = false
         let view = try rendered("state name = \"peer:one\"\nstate hold = true\nstate side = 40\nVStack { Image(name).frame(width: side, height: side)\(modifiers).id(\"i\") }", width: 100, height: 100, images: source, trust: .app)
-        return (view, source, try XCTUnwrap(view.element(id: "i")?.renderObject as? ImageLayer))
+        return (view, source, try XCTUnwrap(view.attachmentLayer(id: "i")))
     }
 
-    private func shown(_ layer: ImageLayer) -> CGImage? { layer.contents.map { $0 as! CGImage } }
+    private func shown(_ layer: CALayer) -> CGImage? { layer.contents.map { $0 as! CGImage } }
 
     func testLaterPicturesWaitUntilTheModifierIsOff() throws {
         for effect in ["", ".layerEffect(\"grayscale\", 1)"] {

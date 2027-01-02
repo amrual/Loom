@@ -19,17 +19,6 @@ final class ThemeImageScaleTests: XCTestCase {
         theme.imageScale = scale
         return theme
     }
-
-    private func imageLayer(in view: LoomView) -> ImageLayer? {
-        var found: ImageLayer?
-        func walk(_ layer: CALayer) {
-            if let image = layer as? ImageLayer, image.contents != nil { found = image }
-            layer.sublayers?.forEach(walk)
-        }
-        walk(view.layer!)
-        return found
-    }
-
     func testThemeRebuiltForANewScreenScaleReplacesTheCachedIcon() throws {
         let source = """
         VStack(spacing: 0) {
@@ -38,26 +27,25 @@ final class ThemeImageScaleTests: XCTestCase {
         """
         let doc = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
         let retina = icon(pixels: 48)
-        let view = LoomView(document: doc, context: LoomUIContext(theme: theme(scale: 2, image: retina), localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let view = openPage(document: doc, context: LoomUIContext(theme: theme(scale: 2, image: retina), localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         view.wantsLayer = true
-        view.setDeveloperRasterScale(2)
+        _ = view.prepareScale(.init(percent: 100, backing: 2))
         view.updateNow()
-        let element = try XCTUnwrap(view.element(id: "icon"))
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 24, height: 24))
 
-        view.setDeveloperRasterScale(1)
+        _ = view.prepareScale(.init(percent: 100, backing: 1))
         view.updateNow()
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 24, height: 24))
 
         let plain = icon(pixels: 24)
-        view.theme = theme(scale: 1, image: plain)
+        view.replaceTheme(theme(scale: 1, image: plain))
         view.updateNow()
-        let shown = try XCTUnwrap(imageLayer(in: view)?.contents)
+        let shown = try XCTUnwrap(view.attachmentLayers(id: "icon").compactMap { $0.contents }.first)
         XCTAssertEqual((shown as! CGImage).width, 24)
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 24, height: 24))
     }
 
-    private func probeView(_ theme: LoomTheme) throws -> (LoomView, Element) {
+    private func probeView(_ theme: LoomTheme) throws -> LoomMacPageView {
         let source = """
         VStack(spacing: 0) {
             HStack(spacing: 4) {
@@ -67,30 +55,30 @@ final class ThemeImageScaleTests: XCTestCase {
         }
         """
         let doc = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
-        let view = LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let view = openPage(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         view.wantsLayer = true
-        view.setDeveloperRasterScale(2)
+        _ = view.prepareScale(.init(percent: 100, backing: 2))
         view.updateNow()
-        return (view, try XCTUnwrap(view.element(id: "icon")))
+        return view
     }
 
     func testIconMeasuredWithAStaleScaleShrinksBackWhenTheScreenThemeArrives() throws {
         let retina = icon(pixels: 48)
-        let (view, element) = try probeView(theme(scale: 1, image: retina))
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 48, height: 48))
+        let view = try probeView(theme(scale: 1, image: retina))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 48, height: 48))
 
-        view.theme = theme(scale: 2, image: retina)
+        view.replaceTheme(theme(scale: 2, image: retina))
         view.updateNow()
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 24, height: 24))
     }
 
     func testIconMeasuredFromAStaleBitmapGrowsBackWhenAThemeWithTheSamePaletteArrives() throws {
-        let (view, element) = try probeView(theme(scale: 2, image: icon(pixels: 24)))
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 12, height: 12))
+        let view = try probeView(theme(scale: 2, image: icon(pixels: 24)))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 12, height: 12))
 
-        view.theme = theme(scale: 2, image: icon(pixels: 48))
+        view.replaceTheme(theme(scale: 2, image: icon(pixels: 48)))
         view.updateNow()
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 24, height: 24))
     }
 
     func testReappliedThemeWhoseProviderNowBakesAtTheRightScaleRemeasuresTheIcon() throws {
@@ -98,13 +86,13 @@ final class ThemeImageScaleTests: XCTestCase {
         var drifting = LoomTheme.light
         drifting.images = { $0 == "icon.archiveScaleProbe" ? baked : nil }
         drifting.imageScale = 2
-        let (view, element) = try probeView(drifting)
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 12, height: 12))
+        let view = try probeView(drifting)
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 12, height: 12))
 
         baked = icon(pixels: 48)
-        view.theme = drifting
+        view.replaceTheme(drifting)
         view.updateNow()
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 24, height: 24))
     }
 
     func testGlassButtonKeepsItsLabelWidthWhenNewDensityIconsArrive() throws {
@@ -119,8 +107,8 @@ final class ThemeImageScaleTests: XCTestCase {
         }.frame(width: 320)
         """)
         let context = LoomUIContext(theme: theme(scale: 1, image: icon(pixels: 12)), localize: { $0 })
-        let view = LoomView(document: doc, context: context, frame: CGRect(x: 0, y: 0, width: 320, height: 50))
-        view.setDeveloperRasterScale(1)
+        let view = openPage(document: doc, context: context, frame: CGRect(x: 0, y: 0, width: 320, height: 50))
+        _ = view.prepareScale(.init(percent: 100, backing: 1))
         view.updateNow()
         func width(_ id: String) throws -> CGFloat {
             view.rect(of: try XCTUnwrap(view.element(id: id))).width
@@ -128,8 +116,8 @@ final class ThemeImageScaleTests: XCTestCase {
         let label = try width("label")
         let button = try width("next")
         for density: CGFloat in [1.1, 1.25, 1.5, 1.75, 2, 1] {
-            view.setDeveloperRasterScale(density)
-            view.theme = theme(scale: density, image: icon(pixels: Int(ceil(12 * density))))
+            _ = view.prepareScale(.init(percent: 100, backing: density))
+            view.replaceTheme(theme(scale: density, image: icon(pixels: Int(ceil(12 * density)))))
             view.updateNow()
             XCTAssertEqual(try width("label"), label, accuracy: 1)
             XCTAssertEqual(try width("next"), button, accuracy: 2)
@@ -138,14 +126,14 @@ final class ThemeImageScaleTests: XCTestCase {
 
     func testPaletteSwitchWithUnchangedIconSizesDoesNotRemeasure() throws {
         let retina = icon(pixels: 48)
-        let (view, element) = try probeView(theme(scale: 2, image: retina))
-        let measures = view.layoutMeasures
+        let view = try probeView(theme(scale: 2, image: retina))
+        let measures = view.text.layouts
         var dark = LoomTheme.dark
         dark.images = { $0 == "icon.archiveScaleProbe" ? retina : nil }
         dark.imageScale = 2
-        view.theme = dark
+        view.replaceTheme(dark)
         view.updateNow()
-        XCTAssertEqual(view.layoutMeasures, measures)
-        XCTAssertEqual(view.rect(of: element).size, CGSize(width: 24, height: 24))
+        XCTAssertEqual(view.text.layouts, measures)
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "icon"))).size, CGSize(width: 24, height: 24))
     }
 }

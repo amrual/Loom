@@ -2295,6 +2295,10 @@ impl<'a> Session<'a> {
         self.meta("acceptsFocus") != Value::Null && !self.values().truth(self.meta("acceptsFocus")).unwrap_or(true)
     }
 
+    pub fn keeps_timers(&self) -> bool {
+        self.trust() == Trust::App && self.values().truth(self.meta("keepsTimers")).unwrap_or(false)
+    }
+
     pub fn meta_text(&self, name: &str) -> Option<&str> {
         let Value::String(text) = self.meta(name) else { return None };
         self.values().string(text).ok()

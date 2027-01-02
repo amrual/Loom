@@ -49,7 +49,6 @@ protocol LoomHapticHost: AnyObject {
 
 extension LoomMacPageView: LoomHapticHost {}
 
-extension LoomView: LoomHapticHost {}
 
 extension LoomHapticHost {
     public var hapticBudget: LoomHapticBudget {

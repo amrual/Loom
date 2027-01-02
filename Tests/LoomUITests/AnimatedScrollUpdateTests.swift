@@ -33,19 +33,18 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
     func testAHandlerThatFollowsTheOffsetDoesNotUpdateTheViewUntilTheScrollEnds() throws {
         let view = try host(sections)
         let scroll = try XCTUnwrap(view.element(id: "feed"))
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-        layer.content.speed = 0
+        let clock = view.frameClock
         for (jump, target) in [8000, 900, 5200].enumerated() {
-            layer.content.timeOffset = Double(jump * 10)
-            view.scroll(scroll, toOffset: CGFloat(target), animated: true, duration: 1)
-            layer.content.timeOffset += 0.1
-            let count = updates(of: view, during: layer) {
+            clock.advanceManual(to: Double(jump * 10 + 1))
+            view.jumpRows(in: scroll.style.id, to: CGFloat(target), duration: 1)
+            clock.advanceManual(to: clock.frameTarget + 0.1)
+            let count = updates(of: view) {
                 view.runtime.set("tick", .int(jump + 1))
                 turnMainQueue()
             }
             XCTAssertLessThan(count, 10, "one change during the scroll to \(target)")
-            XCTAssertNotNil(view.scrollFlight(of: scroll))
-            XCTAssertEqual(scroll.scrollOffset.y, CGFloat(target), accuracy: 0.5)
+            XCTAssertEqual(view.shownScroll(in: scroll.style.id)?.jumps, true)
+            XCTAssertEqual(try XCTUnwrap(view.shownScroll(in: scroll.style.id)).rest, CGFloat(target), accuracy: 0.5)
             XCTAssertEqual(text(view, "label"), "tick \(jump + 1) section \(target / 1000) told \(target / 1000)")
         }
         XCTAssertEqual(view.runtime.value(of: "seen"), .list([.int(8), .int(0), .int(5)]))
@@ -54,24 +53,23 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
     func testChangesDuringAnimatedScrollsEndLikeInstantScrolls() throws {
         let animated = try host(sections), instant = try host(sections)
         let flying = try XCTUnwrap(animated.element(id: "feed")), still = try XCTUnwrap(instant.element(id: "feed"))
-        let layer = try XCTUnwrap(flying.renderObject as? ScrollLayer)
-        layer.content.speed = 0
+        let clock = animated.frameClock
         var rng = FuzzRNG(seed: 7)
         for jump in 0..<20 {
-            let start = Double(jump * 10), target = CGFloat(rng.int(0...15_600))
+            let start = Double(jump * 10 + 1), target = CGFloat(rng.int(0...15_600))
             let moments = (0..<rng.int(1...3)).map { _ in rng.unit() }.sorted()
-            layer.content.timeOffset = start
-            animated.scroll(flying, toOffset: target, animated: true, duration: 1)
+            clock.advanceManual(to: start)
+            animated.jumpRows(in: flying.style.id, to: target, duration: 1)
             for (change, moment) in moments.enumerated() {
-                layer.content.timeOffset = start + moment
-                let count = updates(of: animated, during: layer) {
+                clock.advanceManual(to: start + moment)
+                let count = updates(of: animated) {
                     animated.runtime.set("tick", .int(jump * 10 + change))
                     turnMainQueue()
                 }
                 XCTAssertLessThan(count, 10, "jump \(jump), change \(change)")
             }
-            layer.content.timeOffset = start + 2
-            XCTAssertNil(animated.scrollFlight(of: flying))
+            clock.advanceManual(to: start + 2)
+            XCTAssertEqual(animated.shownScroll(in: flying.style.id)?.jumps, false)
             instant.scroll(still, toOffset: target, animated: false)
             instant.runtime.set("tick", .int(jump * 10 + moments.count - 1))
             turnMainQueue()
@@ -97,13 +95,13 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
         }.fillWidth().fillHeight()
         """)
         let scroll = try XCTUnwrap(view.element(id: "feed"))
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-        layer.content.speed = 0
+        let clock = view.frameClock
         var corrected = 0
         for (jump, target) in [1736, 4122, 9584, 6200].enumerated() {
-            layer.content.timeOffset = Double(jump * 10)
-            let count = updates(of: view, during: layer) {
-                view.scroll(scroll, toOffset: CGFloat(target), animated: jump % 2 == 0, duration: 1)
+            clock.advanceManual(to: Double(jump * 10 + 1))
+            let count = updates(of: view) {
+                view.jumpRows(in: scroll.style.id, to: CGFloat(target), duration: jump % 2 == 0 ? 1 : 0)
+                clock.advanceManual(to: clock.frameTarget + 2)
                 turnMainQueue { slot(view, "offset").asDouble == Double(scroll.scrollOffset.y) }
             }
             XCTAssertLessThan(count, 10, "jump to \(target)")
@@ -114,10 +112,10 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
         XCTAssertGreaterThan(corrected, 0, "the rows have other heights than the list expected")
     }
 
-    private func host(_ source: String) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 400, trust: .app, encoded: true)
+    private func host(_ source: String) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 400, trust: .app, encoded: true)
         keepWindow(view)
-        view.shapesOffMain = false
+        view.frameClock.useManualTime(period: 1.0 / 60)
         view.onEmit = { [weak view] _, values in DispatchQueue.main.async { view?.runtime.set("told", values[0]) } }
         view.updateNow()
         return view
@@ -127,35 +125,35 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
         for turn in 0..<200 where turn < 6 || !done() { awaitMain(after: turn < 6 ? nil : 0.01) }
     }
 
-    private func updates(of view: LoomView, during flight: ScrollLayer, _ changes: () -> Void) -> Int {
+    private func updates(of view: LoomMacPageView, _ changes: () -> Void) -> Int {
         var count = 0
         view.onUpdate = { _ in
             count += 1
-            if count == 50 { flight.content.timeOffset += 2 }
+            if count == 50 { view.frameClock.advanceManual(to: view.frameClock.frameTarget + 2) }
         }
         defer { view.onUpdate = nil }
         changes()
         return count
     }
 
-    private func text(_ view: LoomView, _ id: String) -> String? { view.element(id: id)?.style.text }
+    private func text(_ view: LoomMacPageView, _ id: String) -> String? { view.element(id: id)?.style.text }
 
-    private func state(_ view: LoomView) -> [String] {
+    private func state(_ view: LoomMacPageView) -> [String] {
         view.runtime.document.state.map { "\($0.name) = \(view.runtime.value(of: $0.name) ?? .null)" }
     }
 
-    private func visibleRows(_ view: LoomView) -> [String] {
+    private func visibleRows(_ view: LoomMacPageView) -> [String] {
         var out: [String] = []
         func visit(_ element: Element) {
-            let frame = view.layoutFrame(of: element)
+            let frame = element.frame
             if !element.isLazy, frame.intersects(view.bounds) { out.append("\(element.kind) \(element.style.id) \(frame) \(element.scrollOffset) \(element.style.text)") }
             element.children.forEach(visit)
         }
-        visit(view.runtime.root)
+        visit(view.tree)
         return out.sorted()
     }
 
-    private func picture(_ view: LoomView) -> Data? {
+    private func picture(_ view: LoomMacPageView) -> Data? {
         view.window.flatMap { LoomHeadless.image(of: $0) }?.dataProvider?.data as Data?
     }
 }

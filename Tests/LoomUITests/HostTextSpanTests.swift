@@ -36,7 +36,7 @@ final class HostTextSpanTests: XCTestCase {
 
     func testAttributedTextPopulatesHostTextSpanRecordAndClearsOnEmpty() throws {
         let view = LoomAttributedText(frame: .zero)
-        let loom = try XCTUnwrap(view.subviews.first as? LoomView)
+        let loom = try XCTUnwrap(view.subviews.first as? LoomMacPageView)
         let attributed = NSAttributedString(
             string: "Host text sample",
             attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
@@ -74,7 +74,7 @@ final class HostTextSpanTests: XCTestCase {
         text.addAttribute(.link, value: payload, range: linkRange)
         view.update(LoomCoreTextBackend.Label(input: text), width: 280, lineLimit: 1)
         view.setFrameOrigin(NSPoint(x: 10, y: 20))
-        let loom = try XCTUnwrap(view.subviews.first as? LoomView)
+        let loom = try XCTUnwrap(view.subviews.first as? LoomMacPageView)
         XCTAssertNotEqual(loom.runtime.value(of: "content"), .list([]))
         XCTAssertGreaterThan(view.frame.width, 100)
 
@@ -111,7 +111,7 @@ final class HostTextSpanTests: XCTestCase {
         XCTAssertNil(view.displayedText)
         view.update(LoomCoreTextBackend.Label(input: text), width: 280, lineLimit: 2)
         XCTAssertEqual(view.displayedText, text.string)
-        let loom = try XCTUnwrap(view.subviews.first as? LoomView)
+        let loom = try XCTUnwrap(view.subviews.first as? LoomMacPageView)
         XCTAssertFalse(view.isAccessibilityElement())
         XCTAssertTrue(Self.elements(of: loom).isEmpty)
 

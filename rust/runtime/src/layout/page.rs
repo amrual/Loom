@@ -2956,6 +2956,7 @@ impl PageLayout {
         }
         let turned = std::mem::replace(&mut self.bound[e as usize].side, side) ^ side;
         let mut spreads = turned & side::WORDS != 0 || old != (!pose_still).then_some(next_pose);
+        if had_effects { self.forget_removed_cube(e, next.effects.as_deref()); }
         spreads |= match next.effects {
             Some(effects)
                 if !had_effects

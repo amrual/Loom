@@ -30,21 +30,11 @@ public final class LoomDeveloperTools {
         return try testReport(fields, source: screenSource, registry: registry, trust: trust, prelude: nil, context: nil)
     }
 
-    @_spi(LoomDesktop) public func fixtureRegistry(for screen: URL) throws -> LoomLibraries {
-        try LoomPortableCheck.fixtureRegistry(for: screen, base: registry)
-    }
-
     public static let standaloneTheme = LoomThemeVocabulary(colors: Array(LoomTheme.light.colors.keys) + Array(LoomTheme.dark.colors.keys),
                                                              fonts: Array(LoomTheme.light.fontSizes.keys) + Array(LoomTheme.dark.fontSizes.keys))
 
     var themeVocabulary: LoomThemeVocabulary? {
         themes.isEmpty && profile.name == LoomHostProfile.engine.name ? Self.standaloneTheme : nil
-    }
-
-    static func themeVocabulary(root: URL?, profile: LoomHostProfile) -> LoomThemeVocabulary? {
-        guard profile.name == LoomHostProfile.engine.name else { return nil }
-        let themes = root.flatMap { root in profile.tooling.themeDirectory.map { LoomTheme.importThemes(from: root.appendingPathComponent($0)) } } ?? []
-        return themes.isEmpty ? Self.standaloneTheme : nil
     }
 
     func compile(_ file: URL, source: String? = nil, registry: LoomLibraries? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
@@ -72,16 +62,16 @@ public final class LoomDeveloperTools {
 }
 
 final class LoomDeveloperSession {
-    let view: LoomView
+    let view: LoomChromePage
+    var shown: [UInt64: Element] = [:]
     private(set) var prepareMs = 0.0
     let test: LoomTestState
-    var onEvent: ((String, [Value]) -> Void)?
-    private let onFrame: ((LoomView) -> Void)?
+    private let onFrame: ((LoomChromePage) -> Void)?
 
     init(_ document: Document, context: LoomUIContext, registry: LoomLibraries, scenario: LoomScenario,
          diagnostics: LoomDiagnostics?, recordCalls: Bool, trust: LoomTrust = .app, frame overrideFrame: CGRect? = nil,
-         trace: ((LoomView) throws -> Void)? = nil,
-         onFrame: ((LoomView) -> Void)? = nil, willOpen: () -> Void = {}) throws {
+         trace: ((LoomChromePage) throws -> Void)? = nil,
+         onFrame: ((LoomChromePage) -> Void)? = nil) throws {
         let start = ProcessInfo.processInfo.systemUptime
         self.onFrame = onFrame
         var context = context
@@ -90,19 +80,24 @@ final class LoomDeveloperSession {
         test = try LoomTestState(scenario, for: document, registry: registry, recordCalls: recordCalls)
         context.libraries = test.libraries(registry, for: document)
         let frame = overrideFrame ?? CGRect(origin: .zero, size: test.size(for: document))
-        let make = {
+        #if !LOOM_PORTABLE
+        guard trust == .app else { throw LoomToolError("Only app documents can open a direct page") }
+        #endif
+        let make: () -> LoomChromePage = {
+            #if LOOM_PORTABLE
             LoomView(document: document, context: context, initialState: scenario.state, frame: frame,
                      trust: trust, startsSources: false, rendersInitially: false)
+            #else
+            LoomMacPageView.chrome(document, context: context, state: scenario.state, frame: frame, startsSources: false)
+            #endif
         }
-        willOpen()
         view = diagnostics.map { $0.withRecording(make) } ?? make()
         view.userInterfaceLayoutDirection = scenario.direction == "rtl" ? .rightToLeft : .leftToRight
+        #if LOOM_PORTABLE
         view.shapesOffMain = false
         view.routesKeys = true
-        view.onEmit = { [weak self] name, args in
-            self?.test.record(name, args)
-            self?.onEvent?(name, args)
-        }
+        #endif
+        view.onEmit = { [weak self] name, args in self?.test.record(name, args) }
         test.installClocks(on: view.runtime)
         try trace?(view)
         view.runtime.activateSources()
@@ -120,15 +115,5 @@ final class LoomDeveloperSession {
     func settle() {
         RunLoop.current.run(mode: .default, before: Date.distantPast)
         update()
-    }
-
-    func element(_ id: String) -> Element? {
-        let first = view.element(id: id)
-        guard first?.frame.isEmpty == true else { return first }
-        return view.elements(where: { $0.style.id == id && !$0.frame.isEmpty }, limit: 1).first ?? first
-    }
-
-    func scroll(_ element: Element, by distance: Double) {
-        if element.kind == .hscroll { view.scroll(element, byX: distance) } else { view.scroll(element, by: distance) }
     }
 }

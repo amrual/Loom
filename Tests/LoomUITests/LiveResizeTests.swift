@@ -809,8 +809,8 @@ final class LiveResizeTests: LoomUITestCase {
         split.canChangeState = false
         let left = MockPane()
         let right = MockPane()
-        split.add(pane: left, proportion: LoomSplitProportion(min: 300, max: 350))
-        split.add(pane: right, proportion: LoomSplitProportion(min: 350, max: .greatestFiniteMagnitude))
+        split.insert(pane: left, min: 300, max: 350)
+        split.insert(pane: right, min: 350)
         split.layoutSubtreeIfNeeded()
         right.relayoutFlags.removeAll()
 

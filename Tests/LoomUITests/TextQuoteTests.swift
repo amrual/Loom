@@ -7,10 +7,8 @@ import XCTest
 final class TextQuoteTests: XCTestCase {
     private func box(_ spans: String, limit: Int = 0, width: Int = 240) throws -> TextBox {
         let line = limit > 0 ? ".lineLimit(\(limit))" : ""
-        let view = try loomView("ZStack { Text(spans: \(spans)).font(size: 13)\(line).frame(maxWidth: \(width)).id(\"t\") }", width: 300, height: 300)
-        view.trust = .app
-        view.updateNow()
-        return try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
+        let view = try openPage("ZStack { Text(spans: \(spans)).font(size: 13)\(line).frame(maxWidth: \(width)).id(\"t\") }", width: 300, height: 300, trust: .app)
+        return try XCTUnwrap(view.element(id: "t").map { view.text.box($0, maxWidth: $0.frame.width) })
     }
 
     private let quote = "[\"id\": \"q\", \"color\": \"accent\"]"
@@ -127,14 +125,12 @@ final class TextQuoteTests: XCTestCase {
     }
 
     func testCodeBlockHeaderDrawsItsBarTitleAndFill() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         ZStack(alignment: .topLeading) {
             Text(spans: [["text": "let x = 1", "mono": true, "quote": ["id": "c", "color": "#2481cc", "tertiary": "#2481cc", "code": true, "header": "swift"]]]).font(size: 13).id("t")
         }.background("#ffffff")
-        """, width: 200, height: 80)
-        view.trust = .app
-        view.updateNow()
-        let box = try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
+        """, width: 200, height: 80, trust: .app)
+        let box = try XCTUnwrap(view.element(id: "t").map { view.text.box($0, maxWidth: $0.frame.width) })
         let q = try XCTUnwrap(box.quotes.first)
         let bar = try XCTUnwrap(q.headerFrame)
         let width = Int(ceil(box.size.width)), height = Int(ceil(box.size.height))

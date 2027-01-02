@@ -94,7 +94,7 @@ final class PickedImagesTests: LoomUITestCase {
     }
 
     func testPickedImagesAreFreedWithTheScreen() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakStore: LoomPickedImages?
         weak var weakImage: CGImage?
         try autoreleasepool {
@@ -103,7 +103,7 @@ final class PickedImagesTests: LoomUITestCase {
             let name = store.add(image)
             weakImage = image
             weakStore = store
-            let v = try loomView("state photo = \"\"\nZStack { Image(photo).frame(width: 52, height: 52).id(\"p\") }", width: 100, height: 100, images: store, trust: .app, encoded: true)
+            let v = try openPage("state photo = \"\"\nZStack { Image(photo).frame(width: 52, height: 52).id(\"p\") }", width: 100, height: 100, images: store, trust: .app, encoded: true)
             let window = makeWindow(v)
             v.runtime.set("photo", .string(name))
             v.updateNow()
@@ -114,7 +114,7 @@ final class PickedImagesTests: LoomUITestCase {
         }
         let deadline = Date().addingTimeInterval(0.5)
         while (weakView != nil || weakStore != nil || weakImage != nil) && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertNil(weakView, "LoomView leaked")
+        XCTAssertNil(weakView, "LoomMacPageView leaked")
         XCTAssertNil(weakStore, "picked image store leaked")
         XCTAssertNil(weakImage, "picked image leaked")
     }

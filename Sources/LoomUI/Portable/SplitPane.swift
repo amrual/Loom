@@ -1,21 +1,6 @@
 import Foundation
 import LoomApp; import LoomCore
 
-public enum LoomSplitSidebarSide: String {
-    case leading
-    case trailing
-}
-
-public struct LoomSplitProportion: Equatable {
-    public var min: CGFloat
-    public var max: CGFloat
-
-    public init(min: CGFloat, max: CGFloat) {
-        self.min = min
-        self.max = max
-    }
-}
-
 public protocol LoomSplitPane: AnyObject {
     var splitPaneView: LoomPlatformView { get }
     var splitPaneIsLoaded: Bool { get }
@@ -46,7 +31,7 @@ public extension LoomSplitPane {
 public protocol LoomSplitTrailingOwner: AnyObject {
     var splitOwnerIsCovered: Bool { get }
     var splitOwnerNavigationMinY: CGFloat { get }
-    func splitTrailingHost(reservedWidth: CGFloat?) -> LoomView?
+    func splitTrailingHost(reservedWidth: CGFloat?) -> LoomChromePage?
 }
 
 public extension LoomPageView {
@@ -66,17 +51,4 @@ public final class LoomSplitSlot: LoomHostFramedControl {
     }
 
     public func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-}
-
-public protocol LoomSplitDelegate: AnyObject {
-    func splitViewDidNeedSwapToLayout(state: LoomSplitState)
-    func splitViewIsCanMinimisize() -> Bool
-    func splitViewShouldResize(at point: CGPoint)
-    func splitResizeCursor(at point: CGPoint) -> LoomSplitCursor?
-}
-
-public extension LoomSplitDelegate {
-    func splitViewIsCanMinimisize() -> Bool { false }
-    func splitViewShouldResize(at point: CGPoint) {}
-    func splitResizeCursor(at point: CGPoint) -> LoomSplitCursor? { nil }
 }

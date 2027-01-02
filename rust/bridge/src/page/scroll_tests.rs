@@ -369,6 +369,95 @@ fn geometry_picks_the_columns_of_the_first_render_and_follows_a_resize() {
 }
 
 #[test]
+fn day_and_night_keep_cell_sizes_in_the_scrolled_emoji_picker() {
+    let source = r#"
+    state items = []
+    ScrollView {
+        LazyGrid(columns: 4, spacing: 4, cellHeight: 44) {
+            for it in items key it.id {
+                if it.header { Text(it.title).font(size: 12).fillWidth().background(.background).section().sticky().id("h\(it.id)") }
+                else if it.animated { Media("emoji:\(it.hue)").frame(width: 34, height: 34).id("c\(it.id)") }
+                else { Text(it.title).font(size: 22).fillWidth().fillHeight().id("c\(it.id)") }
+            }
+        }.padding(h: 8)
+    }.grow().id("scroll")
+    "#;
+    let mut view = Pointer::load(test_document(source), Trust::Untrusted, 360., 480.);
+    let titles: Vec<_> = (0..120).map(|i| if i % 20 == 0 { format!("S{}", i / 20) } else { format!("c{i}") }).collect();
+    let rows: Vec<_> = titles.iter().enumerate().map(|(i, title)| [
+        ("id", Input::Int(i as i64)), ("header", Input::Bool(i % 20 == 0)), ("title", Input::Text(title)),
+        ("animated", Input::Bool(false)), ("hue", Input::Int(i as i64)),
+    ]).collect();
+    let items: Vec<_> = rows.iter().map(|row| Input::Record(row)).collect();
+    view.write(&[("items", Input::List(&items))]);
+    let cells = |view: &Pointer| (0..120).filter_map(|i| {
+        let (tree, element) = view.view(view.page.named_instance(&format!("c{i}"))?);
+        Some(tree.n(element).frame)
+    }).collect::<Vec<_>>();
+
+    view.move_to("scroll", 64.);
+    assert_eq!(view.offset("scroll").y, 64.);
+    let day = cells(&view);
+    assert!(day.len() >= 4 && day.iter().all(|cell| cell.width > 0. && cell.height > 0.));
+    view.surface.dark = true;
+    view.step(&[], &[]);
+    view.move_to("scroll", 68.);
+    assert!(view.page.snapshot().unwrap().layout.theme.dark);
+    assert_eq!(view.offset("scroll").y, 68.);
+    let night = cells(&view);
+    assert_eq!(day.len(), night.len());
+    for (a, b) in day.iter().zip(night) {
+        for (day, night) in [(a.x, b.x), (a.width, b.width), (a.height, b.height)] {
+            assert!((day - night).abs() <= 0.5, "{a:?} vs {b:?}");
+        }
+    }
+}
+
+#[test]
+fn returning_to_the_previous_frame_waits_for_layout_to_settle() {
+    let mut view = super::stage::Stage::open(r#"
+        state box = ["width": 0]
+        state fixed = 0
+        state widths = []
+        VStack {
+            Rect().frame(width: fixed > 0 ? fixed : (box.width == 50 ? 80 : 50), height: 10)
+                .id("rect").geometry($box).onChange { widths.append(newValue.width) }
+        }
+    "#);
+    view.size = [100., 60.];
+    for (fixed, widths, placed, published) in [(0, "[50, 80]", 50., 80), (80, "[50, 80]", 80., 80), (50, "[50, 80, 50]", 50., 50)] {
+        view.set("fixed", Input::Int(fixed));
+        view.place();
+        assert_eq!(view.value("widths"), widths);
+        assert_geometry_width(&view, placed, published);
+    }
+}
+
+#[test]
+fn geometry_feedback_stops_after_four_changes_per_layout() {
+    let mut view = super::stage::Stage::open(r#"
+        state box = null
+        state width = 50
+        VStack { Rect().frame(width: width, height: 10).id("rect").geometry($box).onChange { width += 1 } }
+    "#);
+    view.size = [100., 60.];
+    for width in [54, 58] {
+        view.place();
+        assert_eq!(view.value("width"), width.to_string());
+        assert_geometry_width(&view, width as f64, width - 1);
+    }
+}
+
+fn assert_geometry_width(view: &super::stage::Stage, placed: f64, published: i64) {
+    let rect = view.instance("rect");
+    view.page(|live| {
+        assert_eq!(live.page.inspected_frame(rect).unwrap().width, placed);
+        let session = live.page.session();
+        assert_eq!(session.values().lookup(session.state()[0], "width").unwrap(), loom_runtime::model::Value::Int(published));
+    });
+}
+
+#[test]
 fn geometry_reports_the_frame_and_how_far_a_scroll_view_has_moved() {
     let mut view = Pointer::sized(r#"
         state size = nil
@@ -656,6 +745,37 @@ fn far_rows_are_let_go_except_the_nearest_ones_with_a_scrolled_strip() {
     }
 }
 
+fn first_scroll(view: &Pointer) -> u32 {
+    view.page.session().instances().iter().position(|item| item.kind == Kind::Scroll as u8).unwrap() as u32
+}
+
+#[test]
+fn the_first_row_disappears_when_scrolled_out_of_the_live_window() {
+    let source = r#"state inside = false
+ScrollView { List { for i in range(200) key i { Text("item").frame(height: 44).onAppear { if i == 0 { inside = true } }.onDisappear { if i == 0 { inside = false } } } } }"#;
+    let mut view = Pointer::sized(source, 200., 120.);
+    let slot = view.slot("inside");
+    assert_eq!(view.page.session().state()[slot], loom_runtime::model::Value::Bool(true));
+    view.step(&[], &[Scroll { instance: first_scroll(&view), distance: 1800. }]);
+    assert_eq!(view.page.session().state()[slot], loom_runtime::model::Value::Bool(false));
+}
+
+#[test]
+fn scrolling_a_lazy_list_replaces_the_tooltip_regions_in_the_viewport() {
+    let source = r#"ScrollView { List { for i in range(200) key i { Text("row").frame(height: 40).tooltip("row \(i)") }.rowHeight(40) } }"#;
+    let mut view = Pointer::sized(source, 200., 120.);
+    let scroll = first_scroll(&view);
+    let clip = Frame { x: 0., y: 0., width: 200., height: 120. };
+    for first in [0, 1, 50] {
+        let (tree, element) = view.view(scroll);
+        let distance = f64::from(first * 40) - tree.offset(element).y;
+        view.step(&[], &[Scroll { instance: scroll, distance }]);
+        let regions = view.page.tooltip_regions(clip).unwrap();
+        assert_eq!(regions.iter().map(|r| (r.text.clone(), r.rect.y)).collect::<Vec<_>>(),
+            [0, 1, 2].map(|i| (format!("row {}", first + i), f64::from(i * 40))));
+    }
+}
+
 #[test]
 fn a_lazy_row_appears_once_while_it_is_built() {
     let mut view = Pointer::sized(fixture!("platform-scroll-appearance"), 300., 300.);
@@ -875,4 +995,72 @@ fn an_instant_scroll_shows_the_whole_row_under_a_header_that_shrinks() {
             }
         }
     }
+}
+
+#[test]
+fn each_new_page_runs_appearance_once() {
+    for (source, count, expected) in [
+        ("state rows = []\nVStack { for r in rows key r { Text(\"\\(r)\") } }", 3, "[]"),
+        ("state log = []\nVStack { Text(\"a\").onAppear { log = log + [\"in\"] }.id(\"a\") }", 2, "[in]"),
+    ] {
+        let document = test_document(source);
+        for _ in 0..count {
+            let mut view = Pointer::load(document.clone(), Trust::App, 200., 200.);
+            view.step(&[], &[]);
+            assert_eq!(view.state(), [expected]);
+        }
+    }
+}
+
+#[test]
+fn unbound_scroll_leaves_state_alone() {
+    let mut view = Pointer::sized(r#"
+        state y = 0
+        ScrollView { VStack { for i in range(40) { Text("\(i)").frame(height: 40) } } }.id("s")
+    "#, 400., 600.);
+    assert_eq!(super::facts::of(view.page.session()), 0);
+    view.move_to("s", 120.);
+    assert_eq!(view.offset("s").y, 120.);
+    assert_eq!(view.read("y"), "0");
+}
+
+#[test]
+fn oscillating_geometry_settles_after_two_publications() {
+    let mut view = Pointer::sized(r#"
+        state size = ["width": 0, "height": 0]
+        state widths = []
+        HStack {
+            Rect().frame(width: size.width == 100 ? 200 : 100, height: 10).geometry($size).onChange { widths.append(newValue.width) }
+            Spacer()
+        }
+    "#, 400., 600.);
+    for _ in 0..3 {
+        view.surface.now += 0.01;
+        view.step(&[], &[]);
+    }
+    assert_eq!(view.numbers("widths"), [100, 200]);
+    assert!(view.read("size").ends_with("width: 200}"));
+    assert!(!view.page.begin_host_frame());
+}
+
+#[test]
+fn newly_realized_rows_publish_their_geometry() {
+    let mut view = Pointer::sized(r#"
+        state rows = map(range(200), i => ["id": i + 1])
+        state last = ["width": 0, "height": 0]
+        state seen = []
+        ScrollView {
+            List { for r in rows key r.id {
+                Text("Row \(r.id)").frame(height: 30 + (r.id == 150 ? 20 : 0)).fillWidth().geometry($last)
+                    .id("r-\(r.id)").onChange { seen.append(r.id) }
+            } }
+        }.id("s")
+    "#, 400., 600.);
+    assert!(view.read("last").starts_with("{height: 30,"));
+    assert!(!view.numbers("seen").contains(&150));
+    view.move_to("s", 149. * 30.);
+    assert!(view.page.named_instance("r-150").is_some());
+    let seen = view.numbers("seen");
+    assert!(seen.contains(&150));
+    assert!(seen.iter().any(|&id| id != 150));
 }

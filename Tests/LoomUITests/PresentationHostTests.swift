@@ -17,24 +17,24 @@ final class PresentationHostTests: LoomUITestCase {
     }
     """
 
-    private func makeView() throws -> (LoomView, LoomPresentationHost, EmptyControl) {
-        let view = try loomView(scene, width: 300, height: 200, trust: .app)
+    private func makeView() throws -> (LoomMacPageView, LoomPresentationHost, EmptyControl) {
+        let view = try openPage(scene, width: 300, height: 200, trust: .app)
         view.backgroundToken = "clear"
         let box = EmptyControl()
         view.media = { _, _ in box }
         keepWindow(view, deferred: true)
         view.updateNow()
         let container = try XCTUnwrap(view.element(id: "container"))
-        let host = LoomPresentationHost(frame: view.layoutFrame(of: container))
+        let host = LoomPresentationHost(frame: view.rect(of: container))
         view.addSubview(host)
-        view.setPresentationHosts([(container, host)])
+        view.present("container", in: host)
         view.updateNow()
         CATransaction.flush()
         return (view, host, box)
     }
 
     func testAHostThatFollowsItsElementMovesWithTheLayoutAndAnimatesOnlyAnAnimatedFlush() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state left = 50
         state wide = 200
         ZStack(alignment: .topLeading) {
@@ -45,7 +45,7 @@ final class PresentationHostTests: LoomUITestCase {
         view.updateNow()
         let host = LoomPresentationHost(frame: .zero)
         view.addSubview(host)
-        view.setPresentationHosts([(try XCTUnwrap(view.element(id: "container")), host)])
+        view.present("container", in: host)
         view.updateNow()
         XCTAssertEqual(host.frame, .zero)
         host.followsElementFrame = true
@@ -74,15 +74,15 @@ final class PresentationHostTests: LoomUITestCase {
     func testAPresentedSubtreeDrawsInItsHostWithItsNatives() throws {
         let (view, host, box) = try makeView()
         let container = try XCTUnwrap(view.element(id: "container"))
-        XCTAssertEqual(view.layoutFrame(of: container), CGRect(x: 50, y: 40, width: 200, height: 120))
+        XCTAssertEqual(view.rect(of: container), CGRect(x: 50, y: 40, width: 200, height: 120))
         XCTAssertTrue(box.view.superview === host)
         XCTAssertEqual(box.view.frame, CGRect(x: 0, y: 0, width: 200, height: 120))
-        let background = try XCTUnwrap(container.renderObject as? CALayer)
+        let background = try XCTUnwrap(view.attachmentLayer(id: "container"))
         XCTAssertTrue(LoomLayerOrder.reaches(background, try XCTUnwrap(host.layer)))
     }
 
     func testAPresentedTextFieldMovesIntoItsHostAndBackWithItsSelection() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state name = "Ada"
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
@@ -92,29 +92,32 @@ final class PresentationHostTests: LoomUITestCase {
         """, width: 300, height: 200, trust: .app)
         let window = keepWindow(view)
         view.updateNow()
-        let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "name"))))
-        XCTAssertTrue(window.makeFirstResponder(field))
-        field.currentEditor()?.selectedRange = NSRange(location: 1, length: 0)
+        XCTAssertTrue(view.focusField(id: "name"))
+        XCTAssertTrue(view.automationKey("left"))
+        XCTAssertTrue(view.automationKey("left"))
         let container = try XCTUnwrap(view.element(id: "container"))
-        let host = LoomPresentationHost(frame: view.layoutFrame(of: container))
+        let host = LoomPresentationHost(frame: view.rect(of: container))
         view.addSubview(host)
-        view.setPresentationHosts([(container, host)])
+        view.present("container", in: host)
         view.updateNow()
-        XCTAssertTrue(field.superview === host)
-        XCTAssertTrue(view.renderer.hostsLeaveTheirTree)
-        XCTAssertEqual(field.frame.minX, 8)
-        XCTAssertEqual(field.frame.width, 144)
-        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 1, length: 0))
-        view.setPresentationHosts([])
+        let field = try XCTUnwrap(view.attachmentLayer(id: "name"))
+        XCTAssertTrue(LoomLayerOrder.reaches(field, try XCTUnwrap(host.layer)))
+        XCTAssertTrue(window.firstResponder === view)
+        XCTAssertTrue(view.hasPresentedHost)
+        XCTAssertEqual(field.convert(field.bounds, to: host.layer).minX, 8)
+        XCTAssertEqual(field.convert(field.bounds, to: host.layer).width, 144)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 1, length: 0))
+        view.present("container", in: nil)
         view.updateNow()
-        XCTAssertTrue(field.superview === view)
-        XCTAssertFalse(view.renderer.hostsLeaveTheirTree)
-        XCTAssertEqual(field.frame.minX, 58)
-        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 1, length: 0))
+        XCTAssertTrue(LoomLayerOrder.reaches(field, view.content))
+        XCTAssertTrue(window.firstResponder === view)
+        XCTAssertFalse(view.hasPresentedHost)
+        XCTAssertEqual(field.convert(field.bounds, to: view.content).minX, 58)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 1, length: 0))
     }
 
     func testAPresentedSubtreeWithoutAboveNativesPartsAddsNoForegroundLayer() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 Media("content").frame(width: 200, height: 120).id("content")
@@ -125,12 +128,12 @@ final class PresentationHostTests: LoomUITestCase {
         view.media = { _, _ in box }
         view.updateNow()
         let container = try XCTUnwrap(view.element(id: "container"))
-        let host = LoomPresentationHost(frame: view.layoutFrame(of: container))
+        let host = LoomPresentationHost(frame: view.rect(of: container))
         view.addSubview(host)
-        view.setPresentationHosts([(container, host)])
+        view.present("container", in: host)
         view.updateNow()
-        XCTAssertNil(view.element(id: "content")?.renderObject as? CALayer)
-        let containerLayer = try XCTUnwrap(container.renderObject as? CALayer)
+        XCTAssertNil(view.attachmentLayer(id: "content"))
+        let containerLayer = try XCTUnwrap(view.attachmentLayer(id: "container"))
         XCTAssertEqual(host.layer?.sublayers?.filter { $0 !== box.view.layer }.map(ObjectIdentifier.init), [ObjectIdentifier(containerLayer)])
         XCTAssertTrue(box.view.superview === host)
     }

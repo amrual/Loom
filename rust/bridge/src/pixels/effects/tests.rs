@@ -271,10 +271,12 @@ fn a_wallpaper_mesh_has_the_same_pixels_each_time_it_is_drawn() {
 
 #[test]
 fn a_flipped_mesh_reverses_its_rows_and_leaves_the_padding() {
-    let [plain, flipped] = [0., 1.].map(|flip| mesh([7, 13], 36, flip, &WALLPAPER).unwrap());
-    assert_ne!(plain, flipped);
-    assert!(plain.chunks_exact(64).eq(flipped.chunks_exact(64).rev()));
-    assert!(plain.chunks_exact(64).all(|row| row[28..] == [0; 36]));
+    for colors in [WALLPAPER, [0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00]] {
+        let [plain, flipped] = [0., 1.].map(|flip| mesh([7, 13], 36, flip, &colors).unwrap());
+        assert_ne!(plain, flipped);
+        assert!(plain.chunks_exact(64).eq(flipped.chunks_exact(64).rev()));
+        assert!(plain.chunks_exact(64).all(|row| row[28..] == [0; 36]));
+    }
 }
 
 #[test]
@@ -299,4 +301,21 @@ fn a_mesh_takes_up_to_four_whole_colors() {
     assert_eq!(pixels, [9; 8]);
     apply(&page, &[&[MESH, 0.][..], &[7., -7., 1.].repeat(4)].concat(), &mut pixels).unwrap();
     assert!(pixels.as_chunks::<4>().0.iter().all(|&[_, green, red, _]| green == 0 && red >= 254));
+}
+
+#[test]
+fn wallpaper_previews_keep_their_pixel_digests() {
+    let theme = [0xDBDDBB, 0x6BA587, 0xD5D88D, 0x88B884];
+    for (size, colors, expected) in [
+        ([32, 32], &WALLPAPER[..], 0xe9c912b9c49d7172),
+        ([50, 30], &theme[..], 0x24c48b43f94faeb5),
+        ([7, 13], &WALLPAPER[..3], 0x714b6f3fb61dbd59),
+    ] {
+        let pixels = mesh(size, 0, 0., colors).unwrap();
+        assert_eq!(pixels.len(), size[0] * size[1] * 4);
+        let digest = pixels.iter().fold(0xcbf29ce484222325_u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+        assert_eq!(digest, expected, "{size:?} {digest:x}");
+    }
 }

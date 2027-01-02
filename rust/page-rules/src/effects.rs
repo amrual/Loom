@@ -35,32 +35,77 @@ pub(crate) fn expression_fields<'a>(
 ) -> Option<Vec<(&'a str, Option<Value>)>> {
     let keys: Vec<_> = page.built_keys(expr)?.collect();
     let code = page.code(expr)?;
-    if !matches!(code.last(), Some(loom_runtime::document::Instruction::Record(_))) {
+    let (loom_runtime::document::Instruction::Record(_), body) = code.split_last()? else {
         return None;
-    }
+    };
     use loom_runtime::document::Instruction;
-    let mut stack = Vec::new();
-    for instruction in &code[..code.len() - 1] {
-        let pop = |stack: &mut Vec<Option<Value>>, count: usize| {
-            if stack.len() < count {
-                stack.clear();
-            } else {
-                stack.truncate(stack.len() - count);
+    let unknown = |keys: Vec<&'a str>| keys.into_iter().map(|key| (key, None)).collect();
+    let merge_owned = |states: &mut [Option<Vec<Option<Value>>>],
+                       target: usize,
+                       pc: usize,
+                       stack: Vec<Option<Value>>|
+     -> bool {
+        if target <= pc || target >= states.len() {
+            return false;
+        }
+        match &mut states[target] {
+            None => {
+                states[target] = Some(stack);
+                true
             }
+            Some(existing) if existing.len() == stack.len() => {
+                for (slot, incoming) in existing.iter_mut().zip(stack) {
+                    if slot.is_some() && *slot != incoming {
+                        *slot = None;
+                    }
+                }
+                true
+            }
+            Some(_) => false,
+        }
+    };
+    let merge = |states: &mut [Option<Vec<Option<Value>>>],
+                 target: usize,
+                 pc: usize,
+                 stack: &[Option<Value>]|
+     -> bool {
+        if target <= pc || target >= states.len() {
+            return false;
+        }
+        match &mut states[target] {
+            None => {
+                states[target] = Some(stack.to_vec());
+                true
+            }
+            Some(existing) if existing.len() == stack.len() => {
+                for (slot, incoming) in existing.iter_mut().zip(stack) {
+                    if slot.is_some() && *slot != *incoming {
+                        *slot = None;
+                    }
+                }
+                true
+            }
+            Some(_) => false,
+        }
+    };
+    let mut states = vec![None; body.len() + 1];
+    states[0] = Some(Vec::new());
+    for (pc, instruction) in body.iter().enumerate() {
+        let Some(mut stack) = states[pc].take() else {
+            continue;
+        };
+        let pop = |stack: &mut Vec<Option<Value>>, count: usize| {
+            stack.truncate(stack.len().saturating_sub(count));
         };
         match instruction {
             Instruction::Push(value) => stack.push(Some(*value)),
             Instruction::Slot(_) | Instruction::Local(_) => stack.push(None),
-            Instruction::Field(_) => {
+            Instruction::Field(_) | Instruction::Unary(_) => {
                 pop(&mut stack, 1);
                 stack.push(None);
             }
             Instruction::Index | Instruction::Binary(_) => {
                 pop(&mut stack, 2);
-                stack.push(None);
-            }
-            Instruction::Unary(_) => {
-                pop(&mut stack, 1);
                 stack.push(None);
             }
             Instruction::Call(_, count) | Instruction::Host(_, count) | Instruction::Apply(_, count) => {
@@ -75,18 +120,42 @@ pub(crate) fn expression_fields<'a>(
                 pop(&mut stack, range.count as usize);
                 stack.push(None);
             }
-            Instruction::Store(_) => pop(&mut stack, 1),
+            Instruction::Store(_) => {
+                stack.pop();
+            }
             Instruction::Frame(_) => {}
-            Instruction::Jump(_)
-            | Instruction::JumpIfFalse(_)
-            | Instruction::ShortCircuit(_, _)
-            | Instruction::Each(_, _, _) => {
-                stack.clear();
-                stack.resize(keys.len(), None);
-                break;
+            Instruction::Each(op, _, _) => {
+                pop(&mut stack, if *op == 11 { 2 } else { 1 });
+                stack.push(None);
+            }
+            Instruction::Jump(target) => {
+                if !merge_owned(&mut states, *target as usize, pc, stack) {
+                    return Some(unknown(keys));
+                }
+                continue;
+            }
+            Instruction::JumpIfFalse(target) => {
+                stack.pop();
+                if !merge(&mut states, *target as usize, pc, &stack) {
+                    return Some(unknown(keys));
+                }
+            }
+            Instruction::ShortCircuit(_, target) => {
+                let value = stack.pop().unwrap_or(None);
+                stack.push(value);
+                if !merge(&mut states, *target as usize, pc, &stack) {
+                    return Some(unknown(keys));
+                }
+                stack.pop();
             }
         }
+        if !merge_owned(&mut states, pc + 1, pc, stack) {
+            return Some(unknown(keys));
+        }
     }
+    let Some(stack) = states[body.len()].take() else {
+        return Some(unknown(keys));
+    };
     let start = stack.len().saturating_sub(keys.len());
     let skip = keys.len().saturating_sub(stack.len());
     Some(
@@ -274,7 +343,10 @@ fn game(page: &Page) -> Verdict {
         };
         let art = sheet.get("pixels").and_then(|art| page.record(art));
         let side = |name| art.and_then(|art| art.get(name)).and_then(|value| page.int(value));
-        let fits = matches!((side("w"), side("h")), (Some(w), Some(h)) if w.saturating_mul(h) <= SPRITE_PIXELS);
+        let fits = matches!(
+            (side("w"), side("h")),
+            (Some(w), Some(h)) if w > 0 && h > 0 && w.saturating_mul(h) <= SPRITE_PIXELS
+        );
         if !fits {
             return refused(format!(
                 "Add-on sprites draw pixels art declared in the document, at most {SPRITE_PIXELS} pixels per sheet; image atlases aren't available"

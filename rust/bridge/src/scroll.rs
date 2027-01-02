@@ -93,70 +93,6 @@ mod tests {
     }
 }
 
-use loom_runtime::controls::wheel::{Phase as RoutePhase, ScrollOutcome, ScrollRoute};
-
-#[repr(C)]
-#[derive(Default)]
-pub struct WheelRoute {
-    target: u8,
-    momentum: u8,
-    delivery: u8,
-    phase: u8,
-    inertia: u8,
-    resolved: bool,
-    claims: bool,
-    needs_hit: bool,
-}
-
-pub fn route(
-    phase: u64,
-    momentum: u64,
-    target: bool,
-    resolved: bool,
-    coasting: bool,
-    claims: bool,
-    hit: i8,
-) -> WheelRoute {
-    let mut state =
-        ScrollRoute::from_bindings(target.then_some(1), resolved, coasting.then_some(2), claims);
-    let phase = RoutePhase::from_flags(phase);
-    let momentum = RoutePhase::from_flags(momentum);
-    if hit < 0 && state.needs_hit(phase, momentum) {
-        return WheelRoute {
-            needs_hit: true,
-            ..Default::default()
-        };
-    }
-    let outcome = state.route(phase, momentum, || (hit > 0).then_some(3));
-    let (target, resolved, coasting, claims) = state.bindings();
-    let code = |phase| match phase {
-        RoutePhase::None => 0,
-        RoutePhase::Began => 1,
-        RoutePhase::Ended => 3,
-        RoutePhase::Cancelled => 4,
-        _ => 2,
-    };
-    let (delivery, phase, inertia) = match outcome {
-        ScrollOutcome::Pass => (0, 0, 0),
-        ScrollOutcome::Swallow => (4, 0, 0),
-        ScrollOutcome::Deliver {
-            instance,
-            phase,
-            momentum,
-        } => (instance as u8, code(phase), code(momentum)),
-    };
-    WheelRoute {
-        target: target.unwrap_or_default() as u8,
-        momentum: coasting.unwrap_or_default() as u8,
-        delivery,
-        phase,
-        inertia,
-        resolved,
-        claims,
-        needs_hit: false,
-    }
-}
-
 #[cfg(test)]
 #[repr(C)]
 #[derive(Default)]
@@ -214,22 +150,6 @@ pub fn pin_target(
 #[cfg(test)]
 mod wheel_route_tests {
     use super::*;
-    #[test]
-    fn resolution_is_lazy_and_lost_momentum_is_swallowed() {
-        assert!(!route(32, 0, false, false, false, false, -1).needs_hit);
-        assert!(route(1, 0, false, false, false, false, -1).needs_hit);
-        let begin = route(1, 0, false, false, false, false, 1);
-        assert!(begin.resolved);
-        assert_eq!((begin.delivery, begin.target, begin.phase), (3, 3, 1));
-        let end = route(8, 0, true, true, false, false, -1);
-        assert_eq!((end.delivery, end.momentum, end.phase), (1, 1, 3));
-        assert!(!end.resolved && end.claims);
-        assert_eq!(route(0, 4, false, false, true, true, -1).delivery, 2);
-        let gone = route(0, 8, false, false, false, true, -1);
-        assert_eq!(gone.delivery, 4);
-        assert!(!gone.claims);
-    }
-
     #[test]
     fn row_pins_follow_the_visible_edge_and_keep_overscroll() {
         assert!(pin(false, false, false, true, 199.5, 200., 40., 0., 0., 0., 0.).edge);
@@ -322,11 +242,13 @@ mod anchor_tests {
     }
 }
 
+#[cfg(test)]
 #[derive(Default, Copy, Clone)]
 pub struct Slide {
     pub distance: f64,
     pub action: u8,
 }
+#[cfg(test)]
 impl Slide {
     pub fn step(
         distance: f64,
@@ -360,6 +282,7 @@ impl Slide {
         }
     }
 }
+#[cfg(test)]
 pub fn align_bounce(distance: f64, scale: f64) -> f64 {
     if scale > 0. && scale.is_finite() {
         (distance * scale).round() / scale
@@ -579,6 +502,28 @@ fn path_tracks_keep_plateau_edges_and_rebase_the_scale() {
     );
     assert!(path_run(&stops[..9], 0., &times, &[5.; 6], 0., &mut frames).is_none());
     assert!(path_run(&[0.; 10], 0., &times, &[5.; 6], 0., &mut frames).is_none());
+}
+
+#[test]
+fn a_scroll_path_keeps_only_the_edges_of_its_final_rest() {
+    let stops = [0., 0., 0., 1., 1., 2., 0., 2., 1., 1.];
+    let times = [0., 1., 2., 3., 4., 5.];
+    let mut frames = [PathFrame::default(); 6];
+    let run = path_run(&stops, 0., &times, &times, 0., &mut frames).unwrap();
+    let shown: Vec<_> = frames[..run.count].iter().map(|frame| (frame.time, frame.y)).collect();
+    assert_eq!(shown, [(0., 0.), (1., 1.), (2., 2.), (5., 2.)]);
+}
+
+#[test]
+fn a_scroll_path_clamps_its_stops_relative_to_its_drawn_offset() {
+    let stops = [0., 0., 20., 1., 1., 10., 0., 10., 1., 1.];
+    let mut frames = [PathFrame::default(); 2];
+    for (offset, y) in [(-5., 5.), (0., 5.), (4., 1.), (10., -5.), (50., -5.)] {
+        let run = path_run(&stops, 5., &[0., 1.], &[offset; 2], 0., &mut frames).unwrap();
+        assert_eq!(run.count, 2);
+        assert_eq!(frames.map(|frame| frame.y), [y; 2]);
+    }
+    assert_eq!(path_run(&stops, 5., &[0., 1.], &[0.; 2], 5., &mut frames).unwrap().count, 0);
 }
 
 #[test]

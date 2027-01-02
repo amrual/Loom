@@ -35,13 +35,16 @@ pub(super) fn call(request: &Value) -> Result<String, String> {
 
 use loom_runtime::session::{Input, packet};
 
-fn scalar(input: Input<'_>) -> Value {
+fn value(input: Input<'_>) -> Value {
     match input {
         Input::Bool(v) => Value::Bool(v),
         Input::Int(v) => Value::Int(v),
         Input::Double(v) => Value::Double(v),
         Input::Text(v) => Value::string(v),
-        Input::List(_) => Value::list(Vec::new()),
+        Input::List(items) => Value::list(items.iter().copied().map(value).collect()),
+        Input::Record(pairs) => Value::Record(loom_compiler::Record::from_pairs(
+            pairs.iter().map(|(k, v)| ((*k).into(), value(*v))),
+        )),
         _ => Value::Null,
     }
 }
@@ -131,7 +134,14 @@ fn target(command: &str, id: &str, fields: &[Input<'_>]) -> Option<Result<String
 }
 
 pub(super) fn plan(bytes: &[u8]) -> Option<Result<String, String>> {
-    packet::unpacked(bytes, 2_000_000, |value| {
+    packet::unpacked(bytes, 2_000_000, |input| {
+        if let Input::List([Input::Text("action"), action]) = input {
+            return Some(steps::plan_action(&value(*action)).map(|planned| {
+                let mut out = String::new();
+                loom_compiler::json::write_value(&planned.to_value(), &mut out);
+                out
+            }));
+        }
         if let Input::List(
             [
                 Input::Bool(setup),
@@ -139,58 +149,41 @@ pub(super) fn plan(bytes: &[u8]) -> Option<Result<String, String>> {
                 Input::List(pos),
                 Input::Record(named),
             ],
-        ) = value
+        ) = input
         {
             let keys = named.iter().map(|(k, _)| *k).collect::<Vec<_>>();
-            let args = pos.iter().copied().map(scalar).collect::<Vec<_>>();
+            let args = pos.iter().copied().map(value).collect::<Vec<_>>();
             return Some(steps::identifier(name, &args, &keys, *setup).map(str::to_owned));
         }
-        if let Input::List([Input::Text(name), Input::Text(id), fields @ ..]) = value {
+        if let Input::List([Input::Text(name), Input::Text(id), fields @ ..]) = input {
             return target(name, id, fields);
         }
-        let Input::List([Input::Text(name), Input::List(pos), Input::Record(fields)]) = value
-        else {
-            return None;
-        };
-        let args = steps::Args {
-            name,
-            pos: pos.iter().copied().map(scalar).collect(),
-            named: fields
-                .iter()
-                .map(|(k, v)| (k.to_string(), scalar(*v)))
-                .collect(),
-        };
-        Some(command(&args))
+        None
     })?
 }
 
-fn command(args: &steps::Args<'_>) -> Result<String, String> {
-    use loom_compiler::{Record, json};
-    let steps::Plan {
-        id: target,
-        number,
-        issue: deferred,
-        point,
-        text,
-        absolute,
-        first,
-    } = args.plan()?;
-    let mut result = Record::empty();
-    result.set("id", Value::string(target));
-    result.set("number", Value::Double(number));
-    result.set("text", Value::string(text));
-    result.set("first", Value::Bool(first));
-    result.set("absolute", Value::Bool(absolute));
-    if let Some(point) = point {
-        result.set(
-            "point",
-            Value::list(vec![Value::Double(point.x), Value::Double(point.y)]),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_compiler::language::Fields;
+
+    #[test]
+    fn nested_action_input_converts_and_plans_through_steps() {
+        let args = [Input::Int(7), Input::Text("ok")];
+        let payload = [
+            ("name", Input::Text("save")),
+            ("args", Input::List(&args)),
+        ];
+        let action = [("handle", Input::Record(&payload))];
+        let planned = steps::plan_action(&value(Input::Record(&action))).unwrap();
+        let encoded = planned.to_value();
+        assert_eq!(encoded.string("command"), Some("handle"));
+        assert_eq!(encoded.string("id"), Some("save"));
+        assert_eq!(
+            encoded.field("args").as_list().unwrap(),
+            &[Value::Int(7), Value::string("ok")]
         );
     }
-    if let Some(message) = deferred {
-        result.set("issue", Value::string(&message));
-    }
-    let mut out = String::new();
-    json::write_value(&Value::Record(result), &mut out);
-    Ok(out)
 }
+
+

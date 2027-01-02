@@ -5,8 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class KeyedExitMoveTests: XCTestCase {
-    private func view(_ source: String, structural: Double = 0) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 100)
+    private func view(_ source: String, structural: Double = 0) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 100)
         view.structuralAnimation = structural
         view.updateNow()
         return view

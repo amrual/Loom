@@ -1,3 +1,4 @@
+import CLoomMacDisplay
 import AppKit
 import CoreText
 import XCTest
@@ -17,8 +18,8 @@ final class NativeHostTextParityTests: HostTextTestCase {
         "A considerably longer profile name that will wrap onto a second line here",
     ]
 
-    private func mount(_ source: String, state: [String: Value]) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, initialState: state,
+    private func mount(_ source: String, state: [String: Value]) throws -> LoomMacPageView {
+        let view = openPage(document: try LoomCompiler.compile(source), theme: .light, initialState: state,
                             frame: NSRect(x: 0, y: 0, width: 900, height: 300), trust: .app, rendersInitially: false)
         view.updateNow()
         return view
@@ -51,9 +52,9 @@ final class NativeHostTextParityTests: HostTextTestCase {
         }
         """, state: ["text": .string(text), "host": .list([.record(["text": .string(text), "host": .string(id)])]),
                      "size": .double(Double(size)), "width": .double(Double(host.size.width)), "lines": .int(lines)])
-        let hostBox = try XCTUnwrap(view.rustPage?.drawnText("host"))
+        let hostBox = try XCTUnwrap(view.attachmentLayers(id: "host").lazy.compactMap(LoomMacKeptPaint).compactMap { ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 }.first)
         let native = try XCTUnwrap(view.element(id: "native"))
-        let nativeBox = try XCTUnwrap(view.textBox(native))
+        let nativeBox = try XCTUnwrap(view.text.box(native, maxWidth: native.frame.width))
         let label = "\(text) \(size) \(width) \(lines)"
         XCTAssertEqual(nativeBox.size, host.size, label)
         XCTAssertEqual(native.frame.size, host.size, label)
@@ -101,7 +102,7 @@ final class NativeHostTextParityTests: HostTextTestCase {
             }
             """, state: ["title": .string(title)])
             let element = try XCTUnwrap(view.element(id: "pill"))
-            let box = try XCTUnwrap(view.textBox(element))
+            let box = try XCTUnwrap(view.text.box(element, maxWidth: element.frame.width))
             let line = try XCTUnwrap(box.lines.first)
             let lineWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
             let shapedWidth = ceil(lineWidth)
@@ -128,7 +129,7 @@ final class NativeHostTextParityTests: HostTextTestCase {
         let view = try mount("""
         Text { Span("Hiking club").pill(.accent, padding: 6) }.padding(h: 6, top: 2, bottom: 3).id("pill")
         """, state: [:])
-        let box = try XCTUnwrap(view.element(id: "pill").flatMap(view.textBox))
+        let box = try XCTUnwrap(view.element(id: "pill").map { view.text.box($0, maxWidth: $0.frame.width) })
         XCTAssertEqual(box.backgrounds.count, 1)
         XCTAssertEqual(box.backgrounds.first?.shape, .pill)
         XCTAssertEqual(box.backgrounds.first?.padding, 6)

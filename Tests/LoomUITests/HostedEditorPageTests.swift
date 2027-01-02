@@ -101,7 +101,7 @@ final class HostedEditorPageTests: XCTestCase {
     }
 
     func testAnEditorInAScrollIsDrawnWhileFingersMoveIt() throws {
-        hold(LoomView.framesIgnoreOcclusion, true) { LoomView.framesIgnoreOcclusion = $0 }
+        hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
         LoomHeadless.start()
         let (editor, view) = editor(Array(repeating: "a line of the long text", count: 400).joined(separator: "\n"), CGSize(width: 200, height: 40))
         let height = editor.contentSize.height
@@ -117,11 +117,10 @@ final class HostedEditorPageTests: XCTestCase {
         XCTAssertGreaterThan(view.visibleRect.minY, 100)
     }
 
-    func testTheOldPageOfABlankDocumentHostsAnEditorToo() throws {
-        var context = LoomUIContext(theme: .light, localize: { $0 })
-        context.platform.directPage = "off"
+    func testABlankApplicationPageHostsAnEditor() throws {
+        let context = LoomUIContext(theme: .light, localize: { $0 })
         let app = LoomApplicationPage(id: nil, document: Document(nodes: [Node(kind: .spacer)]), context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
-        let view = try XCTUnwrap(app.view), window = makeWindow(view, frame: view.frame, deferred: true)
+        let view = try XCTUnwrap(app.platformView), window = makeWindow(view, frame: view.frame, deferred: true)
         defer { window.close() }
         let editor = LoomTextKitEditor(attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.black])
         editor.attach(to: view)

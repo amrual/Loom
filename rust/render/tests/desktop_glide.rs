@@ -378,6 +378,15 @@ fn a_lift_starts_the_next_gesture_on_its_own_axis() {
 }
 
 #[test]
+fn a_cancelled_wheel_starts_the_next_gesture_on_its_own_axis() {
+    let mut screen = open(TABS);
+    screen.scroll(POINT, 0., -8., true);
+    screen.input(&[loom_runtime::controls::batch::Input::CancelScroll]);
+    assert!(!screen.flick(-40., 0.));
+    assert_eq!(screen.x("tabs"), 40.);
+}
+
+#[test]
 fn the_strip_keeps_both_the_movement_and_the_axis_across_its_edge() {
     let mut screen = open(TABS);
     let below = at(100., 102.);

@@ -685,3 +685,48 @@ fn a_wide_stack_shrinks_in_linear_time() {
     assert_eq!(view.all(Kind::Text).len(), 20_000);
     assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
+
+#[test]
+fn pixel_center_uses_the_backing_grid_or_rounds_to_whole_points() {
+    let source = r#"VStack {
+        HStack { Rect().frame(width: 10, height: 37); Rect().frame(width: 10, height: 30).id("device") }.pixelCenter()
+        HStack { Rect().frame(width: 10, height: 37); Rect().frame(width: 10, height: 30).id("plain") }
+        HStack { Rect().frame(width: 10, height: 56.5); Rect().frame(width: 10, height: 19).id("rounded") }.pixelCenter("round")
+        HStack { Rect().frame(width: 10, height: 56.5); Rect().frame(width: 10, height: 19).id("fractional") }.pixelCenter()
+        HStack { Rect().frame(width: 10, height: 37); Rect().frame(width: 10, height: 30).id("half") }.pixelCenter("round")
+    }"#;
+    let view = open(source, &[], [640., 400.], PLAIN);
+    for (id, y) in [("device", 3.5), ("plain", 3.), ("rounded", 19.), ("fractional", 18.5), ("half", 4.)] {
+        assert_eq!(view.frame(view.named(id))[1], y, "{id}");
+    }
+}
+
+#[test]
+fn pixel_center_rounds_half_points_up_on_both_axes() {
+    let source = r#"VStack(spacing: 0) {
+        HStack { Rect().frame(width: 16, height: 16).id("floor") }.frame(width: 201, height: 41)
+        HStack { Rect().frame(width: 16, height: 16).id("round") }.frame(width: 201, height: 41).pixelCenter("round")
+        VStack(alignment: .center) { Rect().frame(width: 91, height: 10); Rect().frame(width: 86, height: 10).id("line") }.pixelCenter("round")
+    }"#;
+    let view = open(source, &[], [300., 200.], PLAIN);
+    assert_eq!(view.frame(view.named("floor"))[..2], [92., 12.]);
+    assert_eq!(view.frame(view.named("round"))[..2], [93., 13.]);
+    assert_eq!(view.frame(view.named("line"))[0], 3.);
+}
+
+#[test]
+fn ceil_shares_rounds_up_every_flexible_child() {
+    for (modifier, heights, tops) in [
+        (".ceilShares()", [90., 90., 90.], [0., 98., 196.]),
+        ("", [89., 90., 90.], [0., 97., 195.]),
+    ] {
+        let source = format!("VStack(spacing: 8) {{ Rect().grow(); Rect().grow(); Rect().grow() }}{modifier}.frame(width: 100, height: 285)");
+        let view = open(&source, &[], [100., 285.], PLAIN);
+        let rects = view.all(Kind::Rect);
+        assert_eq!(rects.len(), 3);
+        for (i, rect) in rects.iter().enumerate() {
+            let [_, top, _, height] = view.frame(*rect);
+            assert_eq!([top, height], [tops[i], heights[i]], "{modifier} at {i}");
+        }
+    }
+}

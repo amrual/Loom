@@ -245,8 +245,8 @@ final class ShaderPassTests: XCTestCase {
             Rect().fill("#0000ff").frame(width: 12, height: 16).margin(leading: 20, top: 4)
         }.frame(width: 48, height: 40).layerEffect("identity", passes: [["blur": [3, 1], "within": [8, 4, 24, 16], "linear": true]]).id("target")
         """##, trust: .app)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 48, height: 40), trust: .app)
-        let owner = try XCTUnwrap(view.element(id: "target")?.renderObject as? LoomLayer)
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 48, height: 40), trust: .app)
+        let owner = try XCTUnwrap(view.mountedLayer("target"))
         let state = try XCTUnwrap(owner.shader)
         XCTAssertTrue(state.software)
         var image: CGImage?
@@ -267,7 +267,7 @@ final class ShaderPassTests: XCTestCase {
         XCTAssertGreaterThan(seam[2], 100)
 
         let custom = try LoomCompiler.compile(##"Rect().fill("#fff").frame(width: 8, height: 8).layerEffect("grayscale", passes: [["blur": 2]]).id("target")"##, trust: .app)
-        let unsupported = LoomView(document: custom, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .app)
+        let unsupported = openPage(document: custom, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .app)
         XCTAssertNotEqual(unsupported.mountedLayer("target")?.shader?.software, true)
     }
 
@@ -344,7 +344,7 @@ final class ShaderPassTests: XCTestCase {
         let side = Int(out[(row * width + 11) * 4 + 3])
         XCTAssertGreaterThan(side, 4)
         XCTAssertLessThan(side, 90)
-        let untrusted = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .user)
+        let untrusted = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .user)
         XCTAssertNil(untrusted.mountedLayer("target")?.shader)
     }
 
@@ -355,24 +355,29 @@ final class ShaderPassTests: XCTestCase {
         state r = 0
         Rect().fill("#fff").frame(width: 16, height: 16).layerEffect("identity", passes: [["blur": r]]).animation(duration: 1, curve: "linear").id("target")
         """#, trust: .app)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 16, height: 16), trust: .app, rendersInitially: false)
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 16, height: 16), trust: .app, rendersInitially: false)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        view.adoptBacking(of: window)
+        _ = view.prepareScale(.init(percent: 100, backing: window.backingScaleFactor))
         window.contentView = view
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
+        view.updateNow()
         let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
-        clock.advance()
+        state.useManualTime(clock)
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertGreaterThan(state.draws, 0)
         view.runtime.set("r", .int(10))
-        for _ in 0..<30 { clock.advance() }
+        view.updateNow()
+        for _ in 0..<30 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         let mid = try XCTUnwrap(state.passes.first?.radius)
         XCTAssertGreaterThan(mid, 3)
         XCTAssertLessThan(mid, 7)
-        for _ in 0..<40 { clock.advance() }
+        for _ in 0..<40 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertEqual(state.passes.first?.radius, 10)
         view.runtime.set("r", .int(0))
-        clock.advance()
+        view.updateNow()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         XCTAssertLessThan(try XCTUnwrap(state.passes.first?.radius), 10)
     }
     #endif

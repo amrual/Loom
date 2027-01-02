@@ -103,7 +103,7 @@ final class NavigationHostTests: HeldMotionTestCase {
     func testSpokenLabelsFillTranslatedPlaceholders() throws {
         let page = try open("Details")
         XCTAssertEqual(["Back to {0}", "Back to %1$@"].map { text in page.backLabel { _ in text } }, ["Back to Chats", "Back to Chats"])
-        XCTAssertEqual(LoomCodeFieldNames { _ in "{1} digits, number {0}" }.cell(1, of: 5), "5 digits, number 2")
+        XCTAssertEqual(LoomText.fill("{1} digits, number {0}", ["2", "5"]), "5 digits, number 2")
     }
 
     func testTheRootFillsTheWindowUnderItsBar() throws {

@@ -125,6 +125,16 @@ impl ShapedText {
         if handle == 0 {
             return Err(Error::Resource);
         }
+        #[cfg(feature = "redraw_log")]
+        {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            h = crate::desktop::redraw_log::hash_bytes(h, source.as_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, &base.size.to_bits().to_le_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, &base.color.to_le_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, &(rows.len() as u32).to_le_bytes());
+            let inline = spans.iter().any(|s| s.attachment.is_some());
+            crate::desktop::redraw_log::text_shaped(h, inline);
+        }
         Ok(Self {
             handle,
             rows: rows.len(),

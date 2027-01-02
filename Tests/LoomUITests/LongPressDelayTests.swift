@@ -71,7 +71,7 @@ final class LongPressDelayTests: LoomUITestCase {
     func testWithoutADelayTheViewWideDelayAppliesAndTheDragKeepsItsThreshold() throws {
         let view = try makeView(".onLongPress { holds += 1 }")
         view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 50, y: 50)))
-        XCTAssertEqual(scheduled.map(\.delay), [LoomView.longPressDelay])
+        XCTAssertEqual(scheduled.map(\.delay), [LoomPointerPress.holdDelay])
         scheduled.first?.item.perform()
         view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 51, y: 50)))
         view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 51, y: 50)))

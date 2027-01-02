@@ -90,10 +90,23 @@ impl Drop for Reservation {
     }
 }
 
+const PAGE_OWNER_BIT: u64 = 1 << 62;
 static OWNERS: AtomicU64 = AtomicU64::new(1);
 
 pub fn owner() -> u64 {
     OWNERS.fetch_add(1, Ordering::Relaxed)
+}
+
+pub fn page_owner(handle: u64) -> u64 {
+    handle | PAGE_OWNER_BIT
+}
+
+pub fn is_page_owner_kept(owner: u64) -> bool {
+    owner & PAGE_OWNER_BIT != 0 && loom_bridge::is_kept(owner & !PAGE_OWNER_BIT)
+}
+
+fn prune_closed(store: &mut FrameStore<Picture>) {
+    store.close_owners(|owner| owner & PAGE_OWNER_BIT != 0 && !loom_bridge::is_kept(owner & !PAGE_OWNER_BIT));
 }
 
 pub fn arrived() -> u64 {
@@ -105,7 +118,10 @@ pub(crate) fn is_asking() -> bool {
 }
 
 pub fn age() {
-    STORE.with_borrow_mut(|store| store.age(picture_time()));
+    STORE.with_borrow_mut(|store| {
+        prune_closed(store);
+        store.age(picture_time());
+    });
 }
 
 #[cfg(test)]
@@ -116,6 +132,10 @@ pub fn begin(owner: u64, is_active: bool) {
 pub(super) fn begin_with_motion(owner: u64, is_active: bool, reduced: bool) {
     let (now, generation) = (picture_time(), super::GENERATION.load(Ordering::Acquire));
     STORE.with_borrow_mut(|store| {
+        prune_closed(store);
+        if owner & PAGE_OWNER_BIT != 0 {
+            store.keep_owner(owner);
+        }
         if FORGOTTEN.replace(generation) != generation {
             store.retain_pixels(|picture| still::loom_image_derived_exists(picture.0));
         }
@@ -221,6 +241,8 @@ fn answered(watching: &[(u64, u64)], delivered: bool) {
     if watching.is_empty() { return; }
     if crate::desktop::window::received_frames(watching, delivered, false) { return; }
     ARRIVED.set(ARRIVED.get().wrapping_add(1));
+    #[cfg(feature = "redraw_log")]
+    crate::desktop::redraw_log::ask("frame_fallback", watching[0].0, 114);
     if delivered {
         crate::desktop::window::redraw_from_host(114);
     } else {
@@ -292,15 +314,6 @@ pub fn loom_frames_opened(key: c_slice::Ref<'_, u8>, width: u32, height: u32, fr
 }
 
 #[ffi_export]
-pub fn loom_frames_open_failed(key: c_slice::Ref<'_, u8>) {
-    let watching = STORE.with_borrow_mut(|store| {
-        store.open_failed(text(&key));
-        store.watching(text(&key))
-    });
-    answered(&watching, false);
-}
-
-#[ffi_export]
 pub fn loom_frames_deliver(ask: LoomFrameAsk, row_bytes: u32, bytes: c_slice::Ref<'_, u8>) -> bool {
     if ask.kind == 4 {
         if row_bytes % 4 != 0 || !still::replace_outline(ask.image, row_bytes / 4, &bytes) { return false; }
@@ -334,16 +347,6 @@ pub fn loom_frames_deliver(ask: LoomFrameAsk, row_bytes: u32, bytes: c_slice::Re
     });
     if !retained { answered(&watching, accepted); }
     accepted
-}
-
-#[ffi_export]
-pub fn loom_frames_failed(request: u64) {
-    let watching = STORE.with_borrow_mut(|store| {
-        let watching = store.awaiting(request);
-        store.frames_failed(request);
-        watching
-    });
-    answered(&watching, false);
 }
 
 #[cfg(test)]

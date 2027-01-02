@@ -3914,7 +3914,7 @@ impl Traversal<'_> {
             && let Self::Layout(page) = self
             && let Some(stage) = scope.stage()
             && let Some(cube) = page.effects.get(&e).and_then(|fx| fx.cube())
-            && page.cubes.follow(e, cube, stage.time)
+            && page.cubes.follow(e, cube, stage.time, stage.reduces_motion)
         {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
@@ -5570,17 +5570,17 @@ impl Traversal<'_> {
 }
 
 impl PageLayout {
-    fn cube_side(&self, container: u32, e: u32) -> Option<usize> {
-        fn find(page: &PageLayout, parent: u32, e: u32, before: &mut usize) -> bool {
+    fn cube_side_where(&self, container: u32, matches: impl Fn(u32) -> bool) -> Option<usize> {
+        fn find(page: &PageLayout, parent: u32, matches: &impl Fn(u32) -> bool, before: &mut usize) -> bool {
             for &child in page.layout.tree.children(parent) {
                 if *before > 1 {
                     return false;
                 }
                 if page.layout.tree.n(child).kind.transparent() {
-                    if find(page, child, e, before) {
+                    if find(page, child, matches, before) {
                         return true;
                     }
-                } else if child == e {
+                } else if matches(child) {
                     return true;
                 } else {
                     *before += 1;
@@ -5589,7 +5589,29 @@ impl PageLayout {
             false
         }
         let mut before = 0;
-        (find(self, container, e, &mut before) && before < 2).then_some(before)
+        (find(self, container, &matches, &mut before) && before < 2).then_some(before)
+    }
+
+    fn cube_side(&self, container: u32, e: u32) -> Option<usize> {
+        self.cube_side_where(container, |child| child == e)
+    }
+
+    pub(crate) fn forget_removed_cube(&mut self, e: u32, next: Option<&Effects>) {
+        if self.effects.has_cubes() && next.is_none_or(|fx| fx.cube().is_none()) && self.effects.get(&e).is_some_and(|fx| fx.cube().is_some()) {
+            self.cubes.forget(e);
+        }
+    }
+
+    pub(crate) fn release_native_cube(&mut self, owner: u64) -> bool {
+        let Some(container) = self.live(InstanceId(owner)) else { return true };
+        // A live non-media face can still be drawing this same turn. Recheck
+        // this owner on later placements, until its last drawn face is gone.
+        if self.effects.get(&container).is_some_and(|fx| fx.cube().is_some())
+            && self.cube_side_where(container, |child| self.layout.tree.n(child).kind != Kind::Media).is_some() {
+            return false;
+        }
+        self.cubes.forget(container);
+        true
     }
 
     pub fn cube_container(&self, e: u32) -> Option<(u32, usize)> {
@@ -5603,6 +5625,11 @@ impl PageLayout {
         }
         self.effects.get(&container)?.cube()?;
         Some((container, self.cube_side(container, e)?))
+    }
+
+    pub(crate) fn native_cube_pose(&mut self, container: u32, side: usize, bounds: Frame, content: Frame, now: f64, reduced: bool) -> Option<super::NativeCubePose> {
+        let cube = *self.effects.get(&container)?.cube()?;
+        Some(self.cubes.native(container, &cube, side, bounds, content, now, reduced))
     }
 
     pub(crate) fn resting_cube_side(&self, e: u32) -> Option<Option<Matrix>> {

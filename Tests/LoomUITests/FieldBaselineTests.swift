@@ -5,7 +5,7 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class FieldBaselineTests: XCTestCase {
-    private func make(size: Int, monospaced: Bool) throws -> (NSWindow, LoomView) {
+    private func make(size: Int, monospaced: Bool) throws -> (NSWindow, LoomMacPageView) {
         let mono = monospaced ? ".monospaced()" : ""
         let source = """
         state text = "typed"
@@ -18,7 +18,7 @@ final class FieldBaselineTests: XCTestCase {
         """
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 420, height: 40))
         addTeardownBlock { window.close() }
-        let view = try loomView(source, width: 420, height: 40)
+        let view = try openPage(source, width: 420, height: 40)
         window.contentView = view
         view.updateNow()
         return (window, view)
@@ -28,19 +28,19 @@ final class FieldBaselineTests: XCTestCase {
         let source = try Self.fixture("field-font-change")
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 420, height: 40))
         addTeardownBlock { window.close() }
-        let view = try loomView(source, width: 420, height: 40)
+        let view = try openPage(source, width: 420, height: 40)
         window.contentView = view
         view.updateNow()
         for size in [18, 13] {
             view.publish("size", .int(size))
             view.updateNow()
             let prefix = try XCTUnwrap(view.element(id: "prefix"))
-            let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "field"))))
-            let placeholderFont = field.placeholderAttributedString?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
-            XCTAssertEqual(placeholderFont?.pointSize, CGFloat(size), "the placeholder takes the new font")
-            XCTAssertEqual(field.frame.height, ceil(field.intrinsicContentSize.height))
-            let labelBaseline = view.absoluteFrame(prefix).minY + (view.textSystem.firstBaseline(prefix) ?? 0)
-            XCTAssertEqual(labelBaseline, field.frame.minY + field.firstBaselineOffsetFromTop, accuracy: 0.75, "size \(size)")
+            let field = try XCTUnwrap(view.element(id: "field"))
+            let placeholderFont = view.text.cachedFont(field.effectiveFont)
+            XCTAssertEqual(placeholderFont.pointSize, CGFloat(size), "the placeholder takes the new font")
+            XCTAssertEqual(field.frame.height, ceil(try XCTUnwrap(TextSystem.fieldMetrics(placeholderFont)).height))
+            let labelBaseline = view.absoluteFrame(prefix).minY + (try XCTUnwrap(view.text.box(prefix, maxWidth: prefix.frame.width).origins.first?.y))
+            XCTAssertEqual(labelBaseline, field.frame.minY + (try XCTUnwrap(view.text.fieldBaseline(field, height: field.frame.height))), accuracy: 0.75, "size \(size)")
         }
     }
 
@@ -49,10 +49,9 @@ final class FieldBaselineTests: XCTestCase {
             for size in 11...18 {
                 let (_, view) = try make(size: size, monospaced: monospaced)
                 let prefix = try XCTUnwrap(view.element(id: "prefix"))
-                let fieldElement = try XCTUnwrap(view.element(id: "field"))
-                let field = try XCTUnwrap(view.textField(for: fieldElement))
-                let labelBaseline = view.absoluteFrame(prefix).minY + (view.textSystem.firstBaseline(prefix) ?? 0)
-                let fieldBaseline = field.frame.minY + field.firstBaselineOffsetFromTop
+                let field = try XCTUnwrap(view.element(id: "field"))
+                let labelBaseline = view.absoluteFrame(prefix).minY + (try XCTUnwrap(view.text.box(prefix, maxWidth: prefix.frame.width).origins.first?.y))
+                let fieldBaseline = field.frame.minY + (try XCTUnwrap(view.text.fieldBaseline(field, height: field.frame.height)))
                 XCTAssertEqual(labelBaseline, fieldBaseline, accuracy: 0.75, "size \(size) monospaced \(monospaced)")
             }
         }

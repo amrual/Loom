@@ -1,8 +1,9 @@
 use crate::{
-    desktop_input::{Host, Screen},
+    desktop_input::{Host, Screen, at, near},
     pointer::surface,
 };
 use loom_runtime::{
+    controls::{batch::Input as Touch, wheel::Phase},
     model::Value,
     page::{AccessAction, Scroll, Surface},
 };
@@ -90,4 +91,44 @@ fn revealing_a_view_ends_the_slide_of_its_strip() {
         screen.frame_at(seconds);
         assert_eq!(screen.place("tab-10").x, 150.);
     }
+}
+
+#[test]
+fn a_second_swipe_takes_a_pager_out_of_its_glide() {
+    let mut screen = Screen::open(
+        r#"state page = 0
+        Pager(selection: $page) { Rect(); Rect(); Rect() }.frame(width: 300, height: 100).id("pager")"#,
+        surface(300., 100.),
+    );
+    let swipe = |screen: &mut Screen, dx: f64, phase: Phase| {
+        screen.input(&[Touch::PagerWheel { point: at(150., 75.), dx, dy: 0., phase, momentum: Phase::None, inverted: true }]);
+    };
+    screen.frame_at(1.);
+    swipe(&mut screen, 0., Phase::Began);
+    for time in [1.01, 1.02] {
+        screen.now = time;
+        swipe(&mut screen, -60., Phase::Changed);
+    }
+    screen.now = 2.;
+    swipe(&mut screen, 0., Phase::Ended);
+    screen.moves = true;
+    screen.frame_at(2.);
+    screen.frame_at(2.05);
+    let shown = screen.offset("pager").x;
+    assert!(shown > 120. && shown < 300., "{shown}");
+    swipe(&mut screen, 0., Phase::Began);
+    swipe(&mut screen, 30., Phase::Changed);
+    assert!(near(screen.offset("pager").x, shown - 30., 0.001), "{} {shown}", screen.offset("pager").x);
+    screen.frame_at(2.1);
+    assert!(near(screen.offset("pager").x, shown - 30., 0.001), "the page stays under the finger");
+    screen.now = 2.12;
+    swipe(&mut screen, 30., Phase::Changed);
+    screen.frame_at(3.);
+    assert!(near(screen.offset("pager").x, shown - 60., 0.001), "{} {shown}", screen.offset("pager").x);
+    screen.now = 4.;
+    swipe(&mut screen, 0., Phase::Ended);
+    screen.moves = true;
+    screen.frame_at(4.);
+    screen.frame_at(5.);
+    assert_eq!(screen.offset("pager").x % 300., 0.);
 }

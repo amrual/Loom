@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class OffMainLayoutTests: XCTestCase {
     static let messages = [
@@ -36,17 +36,17 @@ final class OffMainLayoutTests: XCTestCase {
         """
     }
 
-    func makeChat() throws -> LoomView {
+    func makeChat() throws -> LoomMacPageView {
         return try rendered(Self.chatList, width: 420, height: 720, encoded: true)
     }
 
-    func settle(_ view: LoomView) {
+    func settle(_ view: LoomMacPageView) {
         for _ in 0..<12 {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.002))
         }
     }
 
-    func rowFrames(_ view: LoomView) -> [Int: CGFloat] {
+    func rowFrames(_ view: LoomMacPageView) -> [Int: CGFloat] {
         let scroll = view.firstScroll()!
         let visible = CGRect(origin: scroll.scrollOffset, size: scroll.frame.size)
         var out: [Int: CGFloat] = [:]
@@ -56,7 +56,7 @@ final class OffMainLayoutTests: XCTestCase {
             }
             e.children.forEach(visit)
         }
-        visit(view.runtime.root)
+        visit(view.tree)
         return out
     }
 
@@ -78,11 +78,11 @@ final class OffMainLayoutTests: XCTestCase {
                 }
             }
             """
-            let view = try loomView(source, width: 320, height: 400, encoded: true)
-            view.textSystem.sharedBoxes = nil
+            let view = try openPage(source, width: 320, height: 400, encoded: true)
+            view.text.sharedBoxes = nil
             view.updateNow()
             settle(view)
-            return view.textSystem.warmed
+            return view.text.warmed
         }
         let plain = try warmed("Text(\"Person \\(i)\")")
         let mixed = try warmed("if i % 2 == 0 { Text(\"Person \\(i)\") } else { Text(\"Message \\(i)\") }")
@@ -92,14 +92,14 @@ final class OffMainLayoutTests: XCTestCase {
 
     func testScrollingWrappedRowsShapesNothingOnMainAndNeverWalksTheList() throws {
         let view = try makeChat()
-        view.textSystem.cacheLimit = 1000
+        view.text.cacheLimit = 1000
         settle(view)
         let scroll = view.firstScroll()!
-        let layouts = view.textSystem.mainLayouts
+        let layouts = view.text.mainLayouts
         var sender: TextKey?
-        view.runtime.root.forEachDescendant { if $0.style.text == "Sender number 0" { sender = TextSystem.key(text: $0.style.text, like: $0) } }
+        view.tree.forEachDescendant { if $0.style.text == "Sender number 0" { sender = TextSystem.key(text: $0.style.text, like: $0) } }
         let first = try XCTUnwrap(sender)
-        XCTAssertFalse(view.textSystem.cachedBoxes(first, \.isEmpty))
+        XCTAssertFalse(view.text.cachedBoxes(first, \.isEmpty))
         for _ in 0..<120 {
             view.scroll(scroll, by: 37)
             settle(view)
@@ -109,8 +109,8 @@ final class OffMainLayoutTests: XCTestCase {
             settle(view)
         }
         XCTAssertGreaterThan(scroll.scrollOffset.y, 25000)
-        XCTAssertEqual(view.textSystem.mainLayouts - layouts, 0, "rows reached by scrolling find their text shaped by the background warm")
-        XCTAssertTrue(view.textSystem.cachedBoxes(first, \.isEmpty), "the text cache evicted while scrolling")
+        XCTAssertEqual(view.text.mainLayouts - layouts, 0, "rows reached by scrolling find their text shaped by the background warm")
+        XCTAssertTrue(view.text.cachedBoxes(first, \.isEmpty), "the text cache evicted while scrolling")
     }
 
     func testScrollingLongSpansShapesNothingOnMainAndMatchesAColdLayout() throws {
@@ -135,24 +135,25 @@ final class OffMainLayoutTests: XCTestCase {
             }
             return .record(["id": .int(i), "spans": .list(spans)])
         }
-        let view = try loomView(source, width: 420, height: 720, state: ["posts": .list(posts)])
-        view.textSystem.sharedBoxes = nil
+        let view = try openPage(source, width: 420, height: 720, state: ["posts": .list(posts)])
+        view.text.sharedBoxes = nil
         view.updateNow()
         settle(view)
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layouts = view.textSystem.mainLayouts
+        let layouts = view.text.mainLayouts
         for _ in 0..<30 {
             view.scroll(scroll, by: 400)
             settle(view)
         }
         XCTAssertGreaterThan(scroll.scrollOffset.y, 10_000)
-        XCTAssertEqual(view.textSystem.mainLayouts - layouts, 0, "long posts reached by scrolling find their spans shaped by the background warm")
+        XCTAssertEqual(view.text.mainLayouts - layouts, 0, "long posts reached by scrolling find their spans shaped by the background warm")
 
         let cold = TextSystem(theme: view.theme)
         cold.sharedBoxes = nil
         var checked = 0
-        view.runtime.root.forEachDescendant { e in
-            guard e.kind == .text, let box = e.textLayout as? TextBox else { return }
+        view.tree.forEachDescendant { e in
+            guard e.kind == .text else { return }
+            let box = view.text.box(e, maxWidth: e.frame.width)
             guard let expected = cold.layout(box.key, width: box.width, generation: nil) else { return XCTFail() }
             XCTAssertEqual(box.size, expected.size)
             XCTAssertEqual(box.origins, expected.origins)
@@ -234,17 +235,27 @@ final class OffMainLayoutTests: XCTestCase {
         for i in 0..<120 { rows.append("HStack { Text(\"Title \(i)\"); Spacer(); Text(\"Value \(i)\").color(.secondary) }.padding(8)") }
         let view = try rendered("ScrollView { VStack(spacing: 0) { \(rows.joined(separator: "\n")) } }", width: 400, height: 4800, encoded: true)
         var texts = 0
-        view.runtime.root.forEachDescendant { e in
-            guard e.kind == .text, let layer = e.renderObject as? TextLayer else { return }
+        _ = view.automationElements { _, e in
+            guard e.kind == .text, let layer = view.attachmentLayer(for: e) else { return }
             texts += 1
-            XCTAssertTrue(layer.hasGlyphs, "\(e.style.text) has no glyphs after the render that created it")
+            XCTAssertTrue(layer.contents != nil || layer.sublayers?.contains { $0 is LiveTextLayer } == true, "\(e.style.text) has no glyphs after the render that created it")
         }
         XCTAssertEqual(texts, 240)
-        view.theme = .dark
-        view.runtime.root.forEachDescendant { e in
-            guard e.kind == .text, let layer = e.renderObject as? TextLayer else { return }
-            XCTAssertTrue(layer.hasGlyphs)
-            XCTAssertEqual(layer.color, LoomTheme.dark.color(e.effectiveForeground, default: "text"))
+        view.replaceTheme(.dark)
+        view.updateNow()
+        _ = view.automationElements { _, e in
+            guard e.kind == .text else { return }
+            guard let layer = view.attachmentLayer(for: e) else { return XCTFail(e.style.text) }
+            let color = LoomTheme.dark.color(e.effectiveForeground, default: "text")
+            if let live = layer.sublayers?.compactMap({ $0 as? LiveTextLayer }).first {
+                XCTAssertEqual(live.color, color)
+                XCTAssertNotNil(live.box)
+            } else {
+                let box = view.text.box(e, maxWidth: e.frame.width)
+                let plan = TextRasterizer.plan(box, color: color, size: layer.bounds.size, scale: view.text.scale, inset: Insets(), align: e.style.textAlign, space: view.renderer.space, fitWrapped: PaintedText.canFit(box))
+                XCTAssertNotNil(layer.contents)
+                XCTAssertTrue(layer.contents as AnyObject? === TextRasterizer.shared.hit(plan.key, box: box))
+            }
         }
 
         let chat = try makeChat()
@@ -252,8 +263,8 @@ final class OffMainLayoutTests: XCTestCase {
         chat.scroll(scroll, by: 90_000)
         let visible = CGRect(origin: scroll.scrollOffset, size: scroll.frame.size)
         var flat = 0
-        chat.runtime.root.forEachDescendant { e in
-            guard e.kind == .hstack, e.layoutParent?.kind == .list, e.frame.intersects(visible), let layer = e.renderObject as? LoomLayer else { return }
+        _ = chat.automationElements { _, e in
+            guard e.kind == .hstack, e.layoutParent?.kind == .list, e.frame.intersects(visible), let layer = chat.attachmentLayer(for: e) else { return }
             flat += 1
             XCTAssertNotNil(layer.contents, "a row reached by a jump is drawn in the same frame")
         }
@@ -266,24 +277,24 @@ final class OffMainLayoutTests: XCTestCase {
         for t in [1, 0, 1] {
             set(view, "t", .int(t))
         }
-        let layouts = view.textSystem.layouts
+        let layouts = view.text.layouts
         set(view, "t", .int(0))
-        XCTAssertEqual(view.textSystem.layouts, layouts, "every text of the update was already shaped")
+        XCTAssertEqual(view.text.layouts, layouts, "every text of the update was already shaped")
         var images: [String: ObjectIdentifier] = [:]
         var texts = 0
-        view.runtime.root.forEachDescendant { e in
+        _ = view.automationElements { _, e in
             guard e.kind == .text else { return }
             texts += 1
-            let box = e.textLayout as? TextBox
-            XCTAssertEqual(box?.key.text, e.style.text)
-            XCTAssertEqual(e.textStamp, e.styleStamp)
-            guard let layer = e.renderObject as? TextLayer else { return XCTFail("text \(e.style.text) has no layer") }
-            XCTAssertTrue(layer.box === box)
+            let box = view.text.box(e, maxWidth: e.frame.width)
+            XCTAssertEqual(box.key.text, e.style.text)
+            guard let layer = view.attachmentLayer(for: e) else { return XCTFail("text \(e.style.text) has no layer") }
             if let live = layer.sublayers?.lazy.compactMap({ $0 as? LiveTextLayer }).first {
                 XCTAssertTrue(live.box === box, "text \(e.style.text) draws another text's box")
                 return
             }
             guard let contents = layer.contents else { return XCTFail("text \(e.style.text) has no raster") }
+            let plan = TextRasterizer.plan(box, color: view.theme.color(e.effectiveForeground, default: "text"), size: layer.bounds.size, scale: view.text.scale, inset: Insets(), align: e.style.textAlign, space: view.renderer.space, fitWrapped: PaintedText.canFit(box))
+            XCTAssertTrue(contents as AnyObject === TextRasterizer.shared.hit(plan.key, box: box))
             let id = ObjectIdentifier(contents as AnyObject)
             if let shared = images[e.style.text] { XCTAssertEqual(shared, id, "equal texts share one cached raster") } else { images[e.style.text] = id }
         }
@@ -294,16 +305,16 @@ final class OffMainLayoutTests: XCTestCase {
         let view = try rendered("ScrollView { List { for i in range(3000) { HStack { Text(\"Row \\(i)\"); Spacer() }.padding(h: 14, v: 10) } } }", width: 400, height: 600, encoded: true)
         settle(view)
         var old: [ObjectIdentifier] = []
-        view.runtime.root.forEachDescendant { e in
-            if let layer = e.renderObject as? LoomLayer, let c = layer.contents { old.append(ObjectIdentifier(c as AnyObject)) }
+        _ = view.automationElements { _, e in
+            if let c = view.attachmentLayer(for: e)?.contents { old.append(ObjectIdentifier(c as AnyObject)) }
         }
         XCTAssertGreaterThan(old.count, 10)
         let scroll = view.firstScroll()!
         view.scroll(scroll, by: 60_000)
         let visible = CGRect(origin: scroll.scrollOffset, size: scroll.frame.size)
         var rows = 0
-        view.runtime.root.forEachDescendant { e in
-            guard e.kind == .hstack, e.frame.intersects(visible), let layer = e.renderObject as? LoomLayer else { return }
+        _ = view.automationElements { _, e in
+            guard e.kind == .hstack, e.frame.intersects(visible), let layer = view.attachmentLayer(for: e) else { return }
             rows += 1
             if let c = layer.contents { XCTAssertFalse(old.contains(ObjectIdentifier(c as AnyObject)), "row \(e.parent?.locals.last?.asInt ?? -1) shows the bitmap of a row it was recycled from") }
         }

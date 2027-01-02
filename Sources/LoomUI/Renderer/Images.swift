@@ -128,7 +128,7 @@ public final class Images {
 
     public init(icons: URL?, media: URL?) throws {
         _ = Environment.answersClusters
-        loom_host_page_text_images_source { host, generation, request in
+        loom_host_page_media_source({ host, generation, request in
             guard let text = Images.pageOwner?.rustHostText(String(cString: host)), text.generation == generation else { return }
             let items = text.emoji.filter { !$0.id.isEmpty && !$0.id.contains("\n") }
             let visible = CGRect(x: request.x, y: request.y, width: request.width, height: request.height)
@@ -139,18 +139,15 @@ public final class Images {
                 loom_host_page_text_images_set(text.size.width, text.size.height, text.emojiInk?.packed ?? 0,
                                                items.map(\.id).joined(separator: "\n"), places, places.count)
             }
-        }
-        loom_host_page_image_versions { name in
+        }, { name in
             let name = String(cString: name)
             guard let screen = Images.pageOwner, screen.images.host == nil || screen.images.hostUsesDeclaredNames else { return LoomRegisteredAsset() }
             guard let source = screen.painter.mediaPlayers.source(name), let id = source.dataID, !screen.images.hostHandles(name) else { return LoomRegisteredAsset(version: .max, handle: 0) }
             let image = screen.images.registeredImages[id]
             return LoomRegisteredAsset(version: UInt64(source.payload?.revision ?? 0) + 1, handle: image.flatMap { $0.session == loom_image_session() ? $0.image.id : nil } ?? 0)
-        }
-        loom_host_page_image_relation { old, new in
+        }, { old, new in
             Images.pageOwner?.images.sameContent(String(cString: old), String(cString: new)).map { $0 ? 2 : 1 } ?? 0
-        }
-        loom_host_page_inline_media { owner, tint, index, count, name, x, y, width, height, hidden in
+        }, { owner, tint, index, count, name, x, y, width, height, hidden in
             guard let screen = Images.pageOwner, screen.hostedPage != nil, screen.hostingView?.images != nil, screen.document.uses(.spans),
                   let element = screen.runtime.projectedElement(instance: owner), element.kind == .text, !element.style.spans.isNull else { return }
             if index == 0 { screen.emojiItems.removeAll(keepingCapacity: true) }
@@ -159,10 +156,10 @@ public final class Images {
             for (i, picture) in pictures.enumerated() {
                 if let p = picture { loom_host_page_inline_reply(UInt32(i), p.id, p.frame.minX, p.frame.minY, p.frame.width, p.frame.height) }
             }
-        }
-        loom_host_page_media_source { Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, $6, media: true) }
+        }, {
+            Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, $6, media: true)
+        }, { Images.pageOwner?.requestModel(String(cString: $0), $1) })
         loom_host_page_image_source { Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, $6, media: false) }
-        loom_host_page_model_source { Images.pageOwner?.requestModel(String(cString: $0), $1) }
         let isSet = icons?.pathExtension.lowercased() == "lvt"
         iconSet = isSet ? try icons.map(LoomIconCatalog.init(file:)) : nil
         folder = isSet ? nil : icons

@@ -1,4 +1,5 @@
 import AppKit
+import CLoomMacDisplay
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -29,50 +30,48 @@ private final class IconSource: LoomImageSource {
 }
 
 final class SegmentsIconTests: XCTestCase {
-    private func view(_ source: String, images: LoomImageSource? = nil, width: CGFloat = 600, rtl: Bool = false) throws -> LoomView {
+    private func view(_ source: String, images: LoomImageSource? = nil, width: CGFloat = 600, rtl: Bool = false) throws -> LoomMacPageView {
         let doc = try LoomCompiler.compile(source)
         let frame = NSRect(x: 0, y: 0, width: width, height: 200)
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame,
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame,
                             images: images, trust: .app, rendersInitially: false)
-        view.prefersSharedTextRasters = true
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         let window = makeWindow(view)
         addTeardownBlock { window.contentView = nil }
         update(view)
-        let page = try XCTUnwrap(view.rustPage)
-        XCTAssertTrue(page.isLive)
-        page.reducesMotion = true
-        page.flushPendingSync()
+        XCTAssertNotNil(view.session.handle)
+        view.reducedMotion = true
+        view.updateNow()
         return view
     }
 
-    private func update(_ view: LoomView) {
+    private func update(_ view: LoomMacPageView) {
         view.updateNow()
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
         view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }
     }
 
     private struct Parts {
         let slots: [CGRect]
         let titles: [(frame: CGRect, image: CGImage)]
-        let icons: [(frame: CGRect, layer: ImageLayer)]
+        let icons: [(frame: CGRect, layer: CALayer)]
 
-        var names: [String] { icons.compactMap { $0.layer.sourceKey?.name } }
+        var names: [String] { icons.compactMap { (LoomMacKeptPaint($0.layer) as? ArrivingPicture)?.key.name } }
     }
 
-    private func parts(_ view: LoomView, count: Int) throws -> Parts {
-        view.rustPage?.flushPendingSync()
-        let root = try XCTUnwrap(view.rustPage?.shownContent)
-        let slots = view.segmentFrames(id: "s")
+    private func parts(_ view: LoomMacPageView, count: Int) throws -> Parts {
+        view.updateNow()
+        let root = try XCTUnwrap(Optional(view.renderer.root))
+        let slots = (try segmentSelection(view, "s")).slots
         XCTAssertEqual(slots.count, count)
         let frame = view.rect(of: try XCTUnwrap(view.element(id: "s")))
         var titles: [(frame: CGRect, image: CGImage)] = []
-        var icons: [(frame: CGRect, layer: ImageLayer)] = []
+        var icons: [(frame: CGRect, layer: CALayer)] = []
         func visit(_ layer: CALayer) {
             guard !layer.isHidden, layer.opacity > 0 else { return }
             let r = root.convert(layer.bounds, from: layer).offsetBy(dx: -frame.minX, dy: -frame.minY)
-            if let icon = layer as? ImageLayer {
-                icons.append((r, icon))
+            if LoomMacKeptPaint(layer) is ArrivingPicture {
+                icons.append((r, layer))
                 return
             }
             if let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID,
@@ -189,7 +188,7 @@ final class SegmentsIconTests: XCTestCase {
         let icons = try view("""
         VStack(alignment: .leading) { Segments(titles: [["id": "a", "title": "One", "icon": "icon:a"], ["id": "b", "title": "Two"]], selected: 0, overlapping: true).id("s") }
         """, images: IconSource())
-        let a = plain.segmentFrames(id: "s"), b = icons.segmentFrames(id: "s")
+        let a = (try segmentSelection(plain, "s")).slots, b = (try segmentSelection(icons, "s")).slots
         XCTAssertEqual(a.count, 2)
         XCTAssertEqual(b.count, 2)
         guard a.count == 2, b.count == 2 else { return }
@@ -241,26 +240,24 @@ final class SegmentsIconTests: XCTestCase {
         state icons = []
         VStack(alignment: .leading) { Segments(titles: [["id": "a", "title": "Posts"], ["id": "g", "title": "Gifts", "icons": icons]], selected: 0).id("s") }
         """, images: images)
-        let page = try XCTUnwrap(v.rustPage)
         var now = Date().timeIntervalSince1970
-        page.clock = { now }
-        page.reducesMotion = false
-        page.flushPendingSync()
+        v.reducedMotion = false
+        v.updateNow()
         v.runtime.set("icons", .list([.string("icon:1")]))
         update(v)
         now += 0.1
-        page.sync(.motion)
+        _ = v.display.advance(to: now)
         let arriving = try XCTUnwrap(parts(v, count: 2).icons.first)
         XCTAssertEqual(arriving.frame.width, 18 * 0.505, accuracy: 0.001)
         let image = IconSource.image()
         try XCTUnwrap(images.loads.last).update(image, false)
         XCTAssertTrue(arriving.layer.contents as AnyObject? === image)
         now += 0.1
-        page.sync(.motion)
+        _ = v.display.advance(to: now)
         XCTAssertEqual(try XCTUnwrap(parts(v, count: 2).icons.first).frame.width, 18, accuracy: 0.001)
     }
 
-    private func assertLikeNew(_ kept: Parts, _ fresh: LoomView, line: UInt = #line) throws {
+    private func assertLikeNew(_ kept: Parts, _ fresh: LoomMacPageView, line: UInt = #line) throws {
         let other = try parts(fresh, count: 3)
         XCTAssertEqual(kept.slots, other.slots, line: line)
         XCTAssertEqual(kept.names, other.names, line: line)
@@ -310,7 +307,7 @@ final class SegmentsIconTests: XCTestCase {
         """)
         let e = try XCTUnwrap(v.element(id: "s"))
         XCTAssertEqual(try segmentSelection(v, "s").index, 1)
-        XCTAssertEqual(try v.heard(e).value, .text("Plush Pepe"))
+        XCTAssertEqual(spokenElement(v, of: e)?.accessibilityValue() as? String, "Plush Pepe")
         let actions = spokenActions(v, e)
         XCTAssertEqual(actions.map(\.name), ["My gifts", "Plush Pepe"])
         XCTAssertEqual(actions.first?.handler?(), true)
@@ -318,6 +315,6 @@ final class SegmentsIconTests: XCTestCase {
         XCTAssertEqual(v.runtime.value(of: "tab"), .int(0))
         XCTAssertEqual(try segmentSelection(v, "s").index, 0)
         XCTAssertTrue(v.element(id: "s") === e)
-        XCTAssertEqual(try v.heard(e).value, .text("My gifts"))
+        XCTAssertEqual(spokenElement(v, of: e)?.accessibilityValue() as? String, "My gifts")
     }
 }

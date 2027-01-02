@@ -362,31 +362,11 @@ extension LoomPageLayers {
     }
 }
 
-extension LoomView {
-    func syncWindowMaterials() {
-        renderer.setWindowInactive(loomWindowState(LoomMaterialTemplates.isInactiveWindow) ?? false)
-    }
-}
-
 enum LoomWindowActivity {
     static let shared = LoomWindowActivityObserver<AnyObject, LoomPlatformView>(
         windowOfView: { $0.owningWindow },
         changes: LoomNativeWindowChanges.names(key: .key, main: .main, application: .application, display: .display, occlusion: .occlusion)
     ) { host, change in
-        guard let view = host as? LoomView else {
-            if change != .display { (host as? LoomMacPageView)?.windowStateChanged() }
-            return
-        }
-        switch change {
-        case .key:
-            view.windowKeyChanged()
-        case .main, .application:
-            view.syncWindowMaterials()
-            view.rustPage?.surfaceChanged()
-        case .display:
-            break
-        case .occlusion:
-            view.refreshSpoilerPlayback()
-        }
+        if change != .display { (host as? LoomMacPageView)?.windowStateChanged() }
     }
 }

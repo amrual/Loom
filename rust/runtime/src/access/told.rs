@@ -156,9 +156,12 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             }
             return Ok(Some(rows));
         }
+        let mut multiple_times = None;
         for node in nodes {
             if matches!(node.role, Role::TimePicker | Role::CodeField) {
-                self.tell_fields(node, &mut rows, text)?;
+                let name_time = node.role == Role::TimePicker && !node.label.is_empty()
+                    && *multiple_times.get_or_insert_with(|| nodes.iter().filter(|n| n.role == Role::TimePicker).nth(1).is_some());
+                self.tell_fields(node, &mut rows, text, name_time)?;
             } else if !self.tell_node(node, &mut rows, text)? {
                 return Ok(None);
             }
@@ -265,7 +268,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
         Ok(Some([number.clamp(low, high), low, high]))
     }
 
-    fn tell_fields(&self, node: &AccessNode, rows: &mut Vec<Told>, text: &mut impl TextHost) -> Result<()> {
+    fn tell_fields(&self, node: &AccessNode, rows: &mut Vec<Told>, text: &mut impl TextHost, name_time: bool) -> Result<()> {
         let instance = node.instance;
         let protected = super::is_secret(self.session, instance)?;
         let start = rows.len();
@@ -290,7 +293,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
                     part: i as u32 + 1,
                     role: ToldRole::Slider,
                     frame: self.part_frame(instance, Some(frame))?,
-                    label: field.label,
+                    label: if name_time { format!("{}, {}", node.label, field.label) } else { field.label },
                     value: field.value.to_string(),
                     range: Some([field.value as f64, 0., field.limit as f64]),
                     is_enabled: node.enabled,

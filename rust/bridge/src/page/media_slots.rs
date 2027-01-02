@@ -177,6 +177,8 @@ impl PlaybackPace {
 
     pub fn release(&self) -> Option<f64> { self.held.then(|| (self.release - self.now).max(0.)) }
 
+    pub fn release_at(&self) -> f64 { if self.held { self.release } else { f64::INFINITY } }
+
     pub(super) fn moved(&mut self, layout: &PageLayout) -> bool {
         if self.scrolls.is_empty() { return false }
         let shown = layout.scroll_elements().iter().map(|&at| layout.layout.tree.offset(at)).map(|p| p.x + p.y).sum();
@@ -559,15 +561,22 @@ fn moving(page: &Snapshot<'_, '_>, now: f64) -> Option<Vec<(u32, Key)>> {
 }
 
 #[derive(Default)]
+struct NativeCubes {
+    previous: std::collections::HashSet<u64>,
+    seen: std::collections::HashSet<u64>,
+}
+
+#[derive(Default)]
 pub(super) struct Changes {
     pub(super) playback: PlaybackPace,
     cursor: u64,
     records: std::collections::HashMap<u64, Vec<u8>>,
     reads: Reads,
+    native_cubes: Option<Box<NativeCubes>>,
     scratch: Vec<u8>,
     keys: std::collections::HashMap<u64, Key>,
     mark: Option<ScrollMark>,
-    asked: (Vec<i64>, std::collections::HashSet<u64>, [bool; 2]),
+    asked: (Vec<i64>, std::collections::HashSet<u64>, [bool; 3]),
     order: Vec<(u32, Spot)>,
 }
 
@@ -724,13 +733,13 @@ impl Changes {
     #[cfg(test)]
     pub(super) fn all(&self) -> Vec<(u64, Vec<u8>)> { self.records.iter().map(|(id, record)| (*id, record.clone())).collect() }
 
-    pub(super) fn write(&mut self, page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], shields: bool, still: &[Input<'_>], mode: &str, mut hosted_views: Option<(&mut HostedViews, u64)>, w: &mut Writer) -> Option<()> {
+    pub(super) fn write(&mut self, page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], shields: bool, still: &[Input<'_>], native_cube: bool, mode: &str, mut hosted_views: Option<(&mut HostedViews, u64)>, w: &mut Writer) -> Option<()> {
         let moves = mode == "mediaUpdates";
         let apart = mode == "movingMedia";
         let still: std::collections::HashSet<_> = still.iter().filter_map(|id| if let Input::Int(id) = id { Some(*id as u64) } else { None }).collect();
         let reset = since != self.cursor;
         let follows = !controls && !apart && !shields && presented.is_empty();
-        let asked = (kinds.iter().filter_map(|kind| if let Input::Int(kind) = kind { Some(*kind) } else { None }).collect(), still, [controls, shields]);
+        let asked = (kinds.iter().filter_map(|kind| if let Input::Int(kind) = kind { Some(*kind) } else { None }).collect(), still, [controls, shields, native_cube]);
         let distance = self.mark.as_ref().filter(|_| !reset && !apart && self.asked == asked).and_then(|mark| page.snapshot().ok()?.scrolled_since(mark));
         self.asked = asked;
         let mut spots = std::mem::take(&mut self.order);
@@ -763,6 +772,11 @@ impl Changes {
                 removed += 1u32;
             }
         }
+        let mut cohort = (native_cube && self.asked.0.contains(&(Kind::Media as i64))).then(|| {
+            let cubes = self.native_cubes.get_or_insert_with(Default::default);
+            cubes.seen.clear();
+            cubes.as_mut()
+        });
         let mut scratch = Writer(std::mem::take(&mut self.scratch));
         let (mut updated, mut keys) = (Vec::new(), Vec::new());
         let (mut total, mut ridden) = (0usize, 0u32);
@@ -792,7 +806,7 @@ impl Changes {
             RECORDS.set(RECORDS.get() + 1);
             scratch.0.clear();
             scratch.count(rank)?;
-            let Placed { frame, spot } = record(page, now, at, controls, apart, self.asked.1.contains(&id), scroll, hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, &mut self.reads, Some(&mut self.playback), &mut scratch)?;
+            let Placed { frame, spot } = record(page, now, at, controls, apart, cohort.as_mut().map(|c| &mut c.seen), self.asked.1.contains(&id), scroll, hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, &mut self.reads, Some(&mut self.playback), &mut scratch)?;
             let rode = self.records.get_mut(&id).filter(|_| !reset).and_then(|before| rode(before, &scratch.0, &spot, w));
             ridden += u32::from(rode.is_some());
             let spot = if follows { spot } else { Spot::Changes };
@@ -843,6 +857,12 @@ impl Changes {
         w.0[..8].copy_from_slice(&self.cursor.to_le_bytes());
         w.0[8..12].copy_from_slice(&count.to_le_bytes());
         w.0[12..16].copy_from_slice(&if reset { u32::MAX } else { removed }.to_le_bytes());
+        if let Some(cohort) = cohort {
+            for &owner in &cohort.previous {
+                if !cohort.seen.contains(&owner) && !page.release_native_cube(owner) { cohort.seen.insert(owner); }
+            }
+            std::mem::swap(&mut cohort.previous, &mut cohort.seen);
+        }
         Some(())
     }
 }
@@ -876,7 +896,7 @@ pub(super) fn write(page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], w: &mut 
     let order = ordered(page, kinds, false, false)?;
     w.count(order.len())?;
     let mut reads = Reads::new();
-    for at in order { record(page, now, at, false, false, false, None, None, &[], &mut reads, None, w)?; }
+    for at in order { record(page, now, at, false, false, None, false, None, None, &[], &mut reads, None, w)?; }
     Some(())
 }
 
@@ -1168,7 +1188,7 @@ fn rounded(values: &Values<'_>, (corners, radius): (Value, f64), frame: &Frame) 
     (loom_render::border::fitted_corners(*frame, radii, 0., false), is_continuous)
 }
 
-fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, still: bool, scroll: Option<u32>, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], reads: &mut Reads, playback: Option<&mut PlaybackPace>, w: &mut Writer) -> Option<Placed> {
+fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, native_owners: Option<&mut std::collections::HashSet<u64>>, still: bool, scroll: Option<u32>, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], reads: &mut Reads, playback: Option<&mut PlaybackPace>, w: &mut Writer) -> Option<Placed> {
     let at = at as usize;
     let item = page.snapshot().ok()?.session.instances().get(at)?;
     let id = item.identity.0;
@@ -1229,6 +1249,10 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, s
     let element = layout.element(at)?;
     let pad = layout.insets(element);
     let lift = layout.lifted_offset(element);
+    let native = match cube.filter(|_| native_owners.is_some()) {
+        Some((owner, side, bounds)) => Some((owner, page.native_cube_pose(owner, side, bounds, pad.placed(frame), now)?)),
+        None => None,
+    };
     let path_scale = found.path_scale.filter(|_| !has_projection).unwrap_or(1.);
     let keeps_bounds = media
         && !found.unsupported
@@ -1461,7 +1485,13 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, s
     host::append_slot(session, at as u32, found.restriction, longest.map(|longest| (longest, handed_motion)), &mut w.0)?;
     let size = u32::try_from(w.0.len() - start).ok()?;
     w.0[start - 4..start].copy_from_slice(&size.to_le_bytes());
-    if let Some((owner, side, bounds)) = cube {
+    if let (Some((owner, face)), Some(owners)) = (native, native_owners) {
+        owners.insert(session.instances().get(owner as usize)?.identity.0);
+        w.byte(0xC1)?;
+        w.byte(u8::from(face.matrix.is_some()) | u8::from(face.visible) << 1 | u8::from(face.moving) << 2)?;
+        w.floats(&[face.point[0], face.point[1], face.opacity])?;
+        if let Some(matrix) = face.matrix { w.floats(&matrix.0)?; }
+    } else if let Some((owner, side, bounds)) = cube {
         let parent = session.instances().get(owner as usize)?;
         let props = parent.properties.slice(session.properties())?;
         let state = props.iter().rev().find(|p| p.key == 183)?.value;
@@ -1540,6 +1570,20 @@ fn playback_first_picture_after_controls() {
     assert_eq!(super::page_wait(page.id, 1.15, false), Some(0.));
     assert!(playback_pass(&mut page, 1.211, 0.).is_empty());
     assert!(super::page_wait(page.id, 1.211, false).unwrap() > 0.);
+}
+
+#[test]
+fn playback_turning_page_wait_uses_release_time() {
+    let mut page = super::stage::Stage::open(r#"state name = "control"
+        ScrollView { VStack(spacing: 0) { Media(name).frame(width: 100, height: 600) } }.scrollIndicators(false)"#);
+    playback_pass(&mut page, 1., 0.);
+    playback_pass(&mut page, 1.04, 100.);
+    page.set("name", Input::Text("frames:first:loop"));
+    assert_eq!(playback_pass(&mut page, 1.06, 40.), [0]);
+    assert_eq!(playback_pass(&mut page, 1.15, 0.), [0]);
+    assert_eq!(super::page_wait(page.id, 1.15, false), Some(0.));
+    let turning = super::page_wait(page.id, 1.15, true).unwrap();
+    assert!(turning > 0.05 && turning < 0.07, "{turning}");
 }
 
 #[test]
@@ -1876,6 +1920,43 @@ fn a_slot_follows_the_scroll_path_of_its_parent_between_page_updates() {
         if offset != 0 { assert_eq!(component(74), 0.25); }
     }
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_slot_takes_the_place_its_path_gives_after_any_scroll() {
+    use super::{Output, PageHandle, find, motion_tests::test_page, perform, queries};
+    use loom_runtime::session::Event;
+    let slot = |media: &str| {
+        let id = test_page(&format!(r#"import scroll
+        on jump() {{ scroll.toOffset("scroll", 200, false) }}
+        ZStack(alignment: .topLeading) {{
+            ScrollView {{ Rect().frame(height: 2000).fillWidth() }}.fillWidth().fillHeight().id("scroll")
+            {media}
+        }}.fillWidth().fillHeight()"#));
+        let read = move || {
+            let bytes = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+            let component = |i: usize| f64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+            let faded = bytes[65] & 128 != 0;
+            ([25, 33, 41, 49, 57].map(component), if faded { component(74) } else { 1. })
+        };
+        let before = read();
+        let handle = find::<PageHandle>(id).unwrap();
+        {
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            perform(live, live.surface, &[Event::Handler("jump", &[])], &[], Output::Advance).unwrap();
+        }
+        let after = read();
+        assert!(crate::free(id));
+        [before, after]
+    };
+    let [(before, _), (after, _)] = slot(r#"Media("part").frame(width: 20, height: 20).offset(y: 900).scrollPath(offset: 0, at: [0, 200], y: [900, 20])"#);
+    assert_eq!((before[1], after[1]), (900., 20.));
+    let [(before, own_before), (after, own_after)] = slot(r#"Media("view").frame(width: 20, height: 20).scrollPath(offset: 0, at: [0, 200], opacity: [1, 0])"#);
+    assert_eq!(([before[4], own_before], [after[4], own_after]), ([1., 1.], [1., 0.]));
+    let [before, after] = slot(r#"Media("plain").frame(width: 20, height: 20)
+            Rect().frame(width: 10, height: 10).scrollPath(offset: 0, at: [0, 200], y: [0, 20])"#);
+    assert_eq!(([before.0[4], after.0[4]], [before.1, after.1]), ([1., 1.], [1., 1.]));
 }
 
 #[test]
@@ -3076,11 +3157,11 @@ fn a_failed_answer_leaves_no_hosted_view_behind() {
     let live = guard.as_mut().unwrap();
     let mut changes = Changes::default();
     let kinds = [Input::Int(Kind::Media as i64)];
-    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], "movingMedia", None, w);
+    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, "movingMedia", None, w);
     let mut whole = Writer(Vec::new());
     ask(&mut whole).unwrap();
     let mut changes = Changes::default();
-    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], "movingMedia", None, w);
+    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, "movingMedia", None, w);
     assert!(ask(&mut Writer(vec![0; (32 << 20) - whole.0.len() + 1])).is_none());
     let mut again = Writer(Vec::new());
     ask(&mut again).unwrap();
@@ -4296,3 +4377,6 @@ fn a_hosted_view_keeps_step_with_a_scale_that_changes_smoothly() {
         assert!(crate::free(id));
     }
 }
+
+#[cfg(test)]
+mod native_cube_tests;

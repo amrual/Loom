@@ -6,15 +6,6 @@ import LoomCore
 import LoomUI
 
 final class BoundedPhysicsTests: Loom2DTestCase {
-    func bounded(_ source: String, size: CGSize = CGSize(width: 400, height: 600)) throws -> (LoomView, LoomPhysicsPlugin) {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(origin: .zero, size: size), trust: .user, rendersInitially: false)
-        addTeardownBlock { _ = v }
-        v.effectBudget = .plugin
-        v.updateNow()
-        return (v, try XCTUnwrap(v.plugin(LoomPhysicsPlugin.self)))
-    }
-
     let falling = """
     import p2d
     state shown = true
@@ -26,23 +17,10 @@ final class BoundedPhysicsTests: Loom2DTestCase {
     }
     """
 
-    func testHidingTheSurfaceStopsTheClock() throws {
-        let (v, p) = try bounded(falling)
-        let previous = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-        defer { LoomView.framesIgnoreOcclusion = previous }
-        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = v
-        defer { window.close() }
-        XCTAssertTrue(try p.solver().running)
-        XCTAssertTrue(v.frameClockRunning)
-        v.isHidden = true
-        XCTAssertFalse(v.frameClockRunning)
-        let steps = try p.solver().steps
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-        XCTAssertEqual(try p.solver().steps, steps, "a hidden surface doesn't step")
-        v.isHidden = false
-        XCTAssertTrue(v.frameClockRunning)
+    func testUserPhysicsCannotMountADirectPage() throws {
+        let document = try LoomCompiler.compile(falling)
+        let page = LoomApplicationPage(id: "rain", document: document, context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: CGRect(x: 0, y: 0, width: 400, height: 600), trust: .user)
+        XCTAssertNil(page.platformView)
+        XCTAssertNil(page.page)
     }
 }

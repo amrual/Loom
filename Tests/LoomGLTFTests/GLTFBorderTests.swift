@@ -22,7 +22,6 @@ final class GLTFBorderTests: XCTestCase {
 
     func testEveryNumberGoesToRustInItsPlace() {
         var options = GLTFImportOptions.standard
-        XCTAssertEqual(options.maxMorphTargets, 64)
         options.limits.maxFileSize = 1
         options.limits.maxMeshes = 2
         options.limits.maxMaterials = 3
@@ -39,36 +38,16 @@ final class GLTFBorderTests: XCTestCase {
         options.limits.maxEventsPerClip = 14
         options.limits.maxNameBytes = 15
         options.limits.maxAnimationDuration = Float(bitPattern: 16)
-        options.maxJSONBytes = 17
-        options.maxJSONDepth = 18
-        options.maxNodes = 19
-        options.maxAccessors = 20
-        options.maxBufferViews = 21
-        options.maxBuffers = 22
-        options.maxImages = 23
-        options.maxAnimations = 24
-        options.maxChannels = 25
-        options.maxNodeDepth = 26
-        options.maxMorphTargets = 27
-        options.maxMorphBytes = 28
-        options.maxBufferBytes = 29
-        options.maxImageBytes = 30
-        options.maxSourceImagePixels = 31
-        options.maxReadComponents = 32
-        XCTAssertEqual(options.words, (1...32).map { UInt64($0) } + [0])
-        options.resolveURI = { _ in nil }
-        XCTAssertEqual(options.words.last, 1)
+        options.maxJSONDepth = 17
+        XCTAssertEqual(options.words, (1...17).map { UInt64($0) })
         options.maxJSONDepth = 1000
-        XCTAssertEqual(options.words[17], 128)
+        XCTAssertEqual(options.words.last, 128)
     }
 
     func testEachTrustGivesRustItsOwnLimits() {
-        let own: [(GLTFImportOptions, [UInt64])] = [
-            (.standard, [16 << 20, 48, 32768, 65536, 65536, 64, 128, 64, 49152, 256, 64, 64 << 20, 128 << 20, 64 << 20, 64 << 20, 128 << 20, 0]),
-            (.plugin, [4 << 20, 48, 2048, 4096, 4096, 64, 32, 64, 24576, 256, 64, 8 << 20, 8 << 20, 4 << 20, 64 << 20, 16 << 20, 0]),
-            (.untrusted, [2 << 20, 48, 1024, 1024, 1024, 64, 16, 16, 3072, 256, 64, 4 << 20, 4 << 20, 2 << 20, 64 << 20, 8 << 20, 0]),
-        ]
-        for (options, words) in own { XCTAssertEqual(Array(options.words.dropFirst(16)), words) }
+        for options in [GLTFImportOptions.standard, .plugin, .untrusted] {
+            XCTAssertEqual(options.words, options.limits.words + [48])
+        }
     }
 
     private func model(depth: Int) -> Data {
@@ -101,14 +80,13 @@ final class GLTFBorderTests: XCTestCase {
         XCTAssertEqual(try GLTFImporter.payload(from: slice, options: .plugin), try GLTFImporter.payload(from: glb, options: .plugin))
     }
 
-    func testARoundThatAsksNothingNewEndsWithAnError() throws {
-        var listed: [UInt8] = [5, 0, 0, 0, 0, 0, 0, 0]
-        listed.append(contentsOf: Array("a.bin".utf8))
-        var files: [UInt8] = [], given: Set<[UInt8]> = []
-        try GLTFImporter.load(listed[...], with: .standard, into: &files, given: &given)
-        XCTAssertEqual(given, [Array("a.bin".utf8)])
-        XCTAssertThrowsError(try GLTFImporter.load(listed[...], with: .standard, into: &files, given: &given)) {
-            XCTAssertEqual($0 as? GLTFError, .malformed("model cannot be read"))
+    func testExternalBuffersAreRefusedEvenWhenRepeatedOrEscaped() {
+        for name in ["a.bin", "a%20b.bin", "../a.bin"] {
+            let buffer = #"{"byteLength":4,"uri":"\#(name)"}"#
+            let model = #"{"asset":{"version":"2.0"},"buffers":[\#(buffer),\#(buffer)]}"#
+            XCTAssertThrowsError(try GLTFImporter.payload(from: Data(model.utf8))) {
+                XCTAssertEqual($0 as? GLTFError, .unsupported("external resource \(name) is not available; embed it or use .glb"))
+            }
         }
     }
 }

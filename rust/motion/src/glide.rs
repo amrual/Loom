@@ -163,6 +163,16 @@ impl GlidePlan {
         Self::along(self.anchor_time, moved, Edges { furthest, ..self.edges }, self.scale, self.frames)
     }
 
+    pub fn shifted_time(&self, delta: f64) -> Self {
+        Self {
+            anchor_time: self.anchor_time + delta,
+            frames: GlideFrames::new(self.frames.phase + delta, self.frames.period),
+            finish: self.finish + delta,
+            bounce_time: self.bounce_time.map(|start| start + delta),
+            ..*self
+        }
+    }
+
     pub fn is_bouncing(&self, time: f64) -> bool {
         self.bounce_time.is_some_and(|start| time >= start)
     }

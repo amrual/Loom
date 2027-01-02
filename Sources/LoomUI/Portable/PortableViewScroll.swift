@@ -77,7 +77,6 @@ public extension LoomView {
         }
     }
 
-    internal func prepareScrollLookup() { updateIfPending() }
 
     func scrollFlight(of element: Element) -> (from: CGFloat, remaining: Double)? {
         guard scrollReplies.entry(element) != nil, let flight = runtime.scrollFlight(element), flight.shown == visualScrollOffset(of: element).y else { return nil }

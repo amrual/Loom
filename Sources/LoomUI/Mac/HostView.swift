@@ -186,34 +186,9 @@ enum LoomHostCommit {
     }
 }
 
-public extension LoomView {
-    func hideFromAccessibility() {
-        hostAccessibilityIsElement = { false }
-        hostAccessibilityChildren = { _ in [] }
-    }
-}
-
 public extension LoomPlatformView {
     static var accessibilityTreeEnabled: () -> Bool = { true }
     static var readingOrder: ([Any], (items: [Any], frame: CGRect)?) -> [Any] = { items, header in (header?.items ?? []) + items }
-}
-
-extension LoomView {
-    func exposeSubviewsToAccessibility() {
-        hostAccessibilityChildren = { [weak self] _ in NSAccessibility.unignoredChildren(from: self?.subviews ?? []) }
-    }
-
-    func orderPageAccessibility(of screen: LoomScreenHost) {
-        hostAccessibilityChildren = { [weak screen, weak self] _ in
-            guard let screen, let content = self else { return nil }
-            let bar = screen.navigationBarSurface
-            let children = NSAccessibility.unignoredChildren(from: content.subviews.filter { $0 !== bar })
-            guard let bar, bar.superview === content else { return children }
-            let header = NSAccessibility.unignoredChildren(from: [bar])
-            guard !bar.isHidden, let window = bar.window, !header.isEmpty else { return header + children }
-            return LoomPlatformView.readingOrder(children, (header, window.convertToScreen(bar.convert(bar.bounds, to: nil))))
-        }
-    }
 }
 
 extension LoomPlatformView {

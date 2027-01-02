@@ -37,8 +37,4 @@ public enum LoomTextActionRules {
     public static func arguments(phase: String, id: String, payload: Value, frame: CGRect) -> [Value] {
         [.string(phase), .string(id), payload, .double(Double(frame.minX)), .double(Double(frame.minY)), .double(Double(frame.width)), .double(Double(frame.height))]
     }
-    public static func hoverTransition<Hit>(from old: Hit?, to now: Hit?, isSame: (Hit, Hit?) -> Bool) -> (exit: Hit?, enter: Hit?)? {
-        if let old, isSame(old, now) { return nil }
-        return old == nil && now == nil ? nil : (old, now)
-    }
 }

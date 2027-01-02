@@ -59,8 +59,8 @@ final class BoxModelRenderTests: XCTestCase {
     }
 
     func testFirstLineIndentIsOnTheRightInARightToLeftInterface() throws {
-        LoomView.setInterfaceRightToLeft(true)
-        defer { LoomView.setInterfaceRightToLeft(false) }
+        LoomPlatformView.setInterfaceRightToLeft(true)
+        defer { LoomPlatformView.setInterfaceRightToLeft(false) }
         let (view, window) = try render("VStack { Text(\"one two three four five six\").font(size: 13).firstLineIndent(39).lineLimit(2).frame(width: 108).id(\"indented\") }")
         let box = TextSystem(theme: .light).box(element(view, id: "indented"), maxWidth: 108)
         let rooms = zip(box.lines, box.origins).map { box.size.width - $1.x - $0.metrics.inkWidth }

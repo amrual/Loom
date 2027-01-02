@@ -839,25 +839,29 @@ extern "C" fn loom_ca_scene_asset(id: u64, width: usize, height: usize, input: *
     }))
 }
 
-fn direct_display(slot: &std::cell::Cell<u64>) -> u64 {
-    let handle = slot.get();
-    if handle != 0 { return handle }
-    let handle = crate::mac_display::open_with_controls(true).id;
-    slot.set(handle);
-    handle
-}
-
 #[unsafe(no_mangle)]
-pub(crate) extern "C" fn loom_ca_present(slot: &std::cell::Cell<u64>, page: u64, scale: f64, raises: bool, context: usize, sink: Option<crate::mac_display::Sink>, now: f64) -> u32 {
+pub(crate) extern "C" fn loom_ca_present(
+    slot: &std::cell::Cell<u64>, page: u64, scale: f64, raises: bool, context: usize,
+    sink: Option<crate::mac_display::Sink>, now: f64, routes: *const u64, count: usize,
+) -> u32 {
     guard(FAILED, || {
         use crate::page::host::DISPLAY_TICK;
         let Some(sink) = sink else { return FAILED };
-        let present = |handle| crate::mac_display::present_raised(handle, page, scale, raises, context, sink).unwrap_or(FAILED);
-        if now == 0. { return present(direct_display(slot)) }
+        let present = |routes: Option<&[u64]>| {
+            crate::mac_display::present_raised(slot.get(), page, scale, raises, context, sink, routes).unwrap_or(FAILED)
+        };
+        if now == 0. {
+            if slot.get() == 0 { slot.set(crate::mac_display::open_with_controls(true).id) }
+            if count == 0 { return present(Some(&[])) }
+            return lend(routes, count.min(crate::mac_display::MOST_ROUTES), |ids| match ids {
+                Some(ids) => present(Some(ids)),
+                None => FAILED,
+            });
+        }
         if !now.is_finite() || now < 0. || !scale.is_finite() || scale <= 0. || DISPLAY_TICK.replace(true) { return FAILED }
         let result = guard(FAILED, || {
             match crate::page::advance_display(page, now) {
-                Some(true) => present(slot.get()),
+                Some(true) => present(None),
                 Some(false) => 8,
                 None => FAILED,
             }
@@ -873,62 +877,9 @@ extern "C" fn loom_ca_picture_fit(page: u64, style: Option<&crate::mac_display::
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ca_route(slot: &std::cell::Cell<u64>, page: u64, index: u32, node: u32, ordinal: u32) -> bool {
-    guard(false, || {
-        let element = (node != u32::MAX).then_some((node, ordinal));
-        crate::mac_display::route(direct_display(slot), page, index as usize, element).is_some()
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_ca_anchor(handle: u64, page: u64, node: u32, ordinal: u32) -> u64 {
-    guard(0, || crate::mac_display::anchor(handle, page, node, ordinal).unwrap_or(0))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_page_scene_call(id: u64, data: *const u8, length: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend_short(data, length, |b| crate::page::scene_call(id, b)))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_page_scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || crate::page::scene_pointer(id, phase, x, y))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_page_scene_clock(id: u64, takes_tick: bool, now: f64) -> crate::page::SceneClock {
-    guard(Default::default(), || crate::with_page_snapshot(id, |s| crate::page::SceneClock::read(&s, takes_tick, now)).unwrap_or_default())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::motion(id))
 }
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_ca_slide(
-    handle: u64,
-    page: u64,
-    moves: *const crate::mac_display::SlideMove,
-    count: usize,
-    slid: u32,
-    shown: f64,
-    scale: f64,
-    now: f64,
-    context: usize,
-    sink: Option<crate::mac_display::Sink>,
-) -> crate::mac_display::SlideTurn {
-    guard(crate::mac_display::SlideTurn::RENDER, || {
-        let render = crate::mac_display::SlideTurn::RENDER;
-        if count > 16384 { return render; }
-        let work = |moves: Option<&[crate::mac_display::SlideMove]>| {
-            moves.zip(sink).map_or(render, |(moves, sink)| crate::mac_display::turn(handle, page, moves, (slid, shown), scale, now, context, sink))
-        };
-        if count == 0 { work(Some(&[])) } else { lend(moves, count, work) }
-    })
-}
-
-impl Number for crate::mac_display::SlideMove {}
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_ca_inside(handle: u64, page: u64, node: u32, ordinal: u32, context: usize, sink: Option<crate::mac_display::Sink>) -> bool {
@@ -1431,14 +1382,22 @@ mod tests {
         use crate::mac_display::slide_tests::accept;
         let page = crate::page::motion_tests::test_page("Rect().fill(\"#ff0000\").frame(width: 20, height: 10)");
         let display = std::cell::Cell::new(0);
-        let node = crate::with_page_snapshot(page, |s| s.session.instances()[0].node.0).unwrap();
-        assert!(loom_ca_route(&display, page, 0, node, 0));
+        let target = crate::with_page_snapshot(page, |s| s.session.instances()[0].identity.0).unwrap();
+        let show = |ids: &[u64]| loom_ca_present(&display, page, 2., false, 0, Some(accept), 0., ids.as_ptr(), ids.len());
+        assert_eq!(show(&[target]), 1);
         let id = display.get();
         assert_ne!(id, 0);
-        assert_eq!(loom_ca_present(&display, page, 2., false, 0, Some(accept), 0.), 1);
+        assert_eq!(show(&[target]), 0);
+        let mut many = [u64::MAX; crate::mac_display::MOST_ROUTES + 1];
+        many[crate::mac_display::MOST_ROUTES - 1] = target;
+        assert_eq!(show(&many), 1);
+        assert_eq!(show(&many[..crate::mac_display::MOST_ROUTES]), 0);
+        many.swap(0, crate::mac_display::MOST_ROUTES - 1);
+        assert_eq!(show(&many), 1);
+        assert_eq!(loom_ca_present(&display, page, 2., false, 0, Some(accept), 0., null(), 1), FAILED);
         assert_eq!(display.get(), id);
-        assert!(loom_ca_route(&display, page, 0, u32::MAX, 0));
-        assert_eq!(loom_ca_present(&display, page, 2., false, 0, Some(accept), 0.), 1);
+        assert_eq!(show(&[]), 1);
+        assert_eq!(show(&[]), 0);
         assert_eq!(display.get(), id);
         assert!(free(id) && free(page));
     }
@@ -1935,6 +1894,9 @@ mod tests {
 
     #[test]
     fn short_inputs_reject_null_and_oversized_buffers() {
+        assert!(lend_optional(null::<f64>(), 2, |input| input.is_none()));
+        assert!(lend_optional(null::<u8>(), 4, |input| input.is_none()));
+        assert!(lend_optional(null::<u8>(), 0, |input| input == Some(&[][..])));
         assert!(lend_short(null(), 1, |input| input.is_none()));
         assert!(lend_short(null(), LONGEST_INPUT + 1, |input| input.is_none()));
         let data = [0u8; 1];
@@ -3322,16 +3284,10 @@ extern "C" fn loom_gltf_read(
     length: usize,
     numbers: *const u64,
     count: usize,
-    files: *const u8,
-    files_length: usize,
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         lend(model, length, |model| {
-            lend(numbers, count, |numbers| {
-                lend(files, files_length, |files| {
-                    gltf::read(model, numbers, files)
-                })
-            })
+            lend(numbers, count, |numbers| gltf::read(model, numbers))
         })
     })
 }
@@ -3744,8 +3700,6 @@ mod menu_exports {
     }
 }
 
-use loom_runtime::controls::shown_text;
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ShownRange {
@@ -3758,19 +3712,6 @@ const NO_RANGE: ShownRange = ShownRange { start: -1, end: -1 };
 fn shown_string<T>(text: *const u8, length: usize, work: impl FnOnce(&str) -> Option<T>) -> Option<T> {
     if length > 16 * 1024 * 1024 { return None; }
     lend(text, length, |data| work(std::str::from_utf8(data?).ok()?))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_shown_range(text: *const u8, count: usize, offset: isize, utf16: bool, paragraph: bool) -> ShownRange {
-    guard(NO_RANGE, || code_text(text, count, None, |s| {
-        let range = if paragraph {
-            shown_text::paragraph(s, offset.max(0) as usize, utf16)
-        } else {
-            if utf16 && offset < 0 { return None; }
-            crate::page::interaction::shown_word(s, offset.max(0) as usize, utf16)?
-        };
-        Some(ShownRange { start: range.start as isize, end: range.end as isize })
-    }).unwrap_or(NO_RANGE))
 }
 
 use loom_render::text::block_layout;
@@ -4080,7 +4021,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_route_wheel(p:u64,m:u64,t:bool,r:bool,coasting:bool,c:bool,hit:i8) -> scroll::WheelRoute = scroll::WheelRoute::default(), scroll::route(p,m,t,r,coasting,c,hit);
 }
 
 control_calls! {

@@ -188,7 +188,7 @@ final class LoomDeveloperToolsTests: XCTestCase {
         import text
         Text(text.digits("a1")).id("value")
         """, to: folder)
-        weak var view: LoomView?
+        weak var view: LoomMacPageView?
         weak var runtime: LoomRustSession?
         weak var diagnostics: LoomDiagnostics?
         try autoreleasepool {
@@ -197,7 +197,7 @@ final class LoomDeveloperToolsTests: XCTestCase {
             var recorded = false
             recorder.onEntry = { _ in recorded = true }
             let session = try tools.makeSession(tools.compile(file), scenario: LoomScenario(), diagnostics: recorder)
-            view = session.view
+            view = try XCTUnwrap(session.view as? LoomMacPageView)
             runtime = session.view.runtime
             diagnostics = recorder
             XCTAssertTrue(recorded)

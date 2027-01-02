@@ -1,5 +1,5 @@
 use super::protocol::{Error, Request, Response, generate_token, sorted_json};
-use crate::{Record, Value};
+use loom_compiler::{Record, Value};
 use std::{
     fs,
     io::{Read, Write},
@@ -43,15 +43,28 @@ pub struct Server {
 }
 
 /// A request that passed the token and the input switch, and the connection to answer it on.
+pub struct Reply {
+    stream: Stream,
+}
+
+impl Reply {
+    pub fn send(mut self, data: &[u8]) {
+        let _ = self.stream.write_all(data);
+        let _ = self.stream.flush();
+    }
+}
+
 pub struct Incoming {
     pub request: Request,
     stream: Stream,
 }
 
 impl Incoming {
-    pub fn reply(mut self, data: &[u8]) {
-        let _ = self.stream.write_all(data);
-        let _ = self.stream.flush();
+    pub fn into_parts(self) -> (Request, Reply) {
+        (self.request, Reply { stream: self.stream })
+    }
+    pub fn reply(self, data: &[u8]) {
+        self.into_parts().1.send(data);
     }
     pub fn succeed(self, payload: Record) {
         self.reply(&Response::ok(payload))

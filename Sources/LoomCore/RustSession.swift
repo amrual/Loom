@@ -5,40 +5,23 @@ import LoomBridge
 
 package let loomRustControls = true
 
-package protocol LoomRustSessionHost: AnyObject {
-    var reason: String? { get set }
-    var leasedLists: [Int32] { get }
-    func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]?
-    func finishPageRows() -> Bool
-    func captureMoves(_ event: [Value])
-    func actionStarts()
-    func prepareTail(spans: [Value])
-}
-
 package struct LoomPageScope {
-    package let generation, revision, presented: UInt64
-    package let identity: UInt64?
-    package let index: Int?
+    package let generation, revision: UInt64
 
-    fileprivate init(_ bytes: [UInt8], element: Bool) throws {
+    fileprivate init(_ bytes: [UInt8]) throws {
         var reader = LoomRustReader(bytes)
         guard let page = reader.integer(8), let current = reader.integer(8), let shown = reader.integer(8), page != 0, shown <= current else { throw LoomBridgeError.failed }
-        (generation, revision, presented) = (page, current, shown)
-        (identity, index) = element ? (reader.integer(8), reader.count()) : (nil, nil)
-        guard reader.isAtEnd, !element || identity != nil && index != nil else { throw LoomBridgeError.failed }
+        (generation, revision) = (page, current)
+        guard reader.isAtEnd else { throw LoomBridgeError.failed }
     }
 
     fileprivate var version: [Value] { [.int(Int(truncatingIfNeeded: generation)), .int(Int(truncatingIfNeeded: revision))] }
 }
 
 package extension LoomBridgeObject {
-    func scope(presented: Bool = false) throws -> LoomPageScope { try LoomPageScope(observation(presented ? [.string("scope"), .bool(true)] : [.string("scope")]), element: false) }
-    func resolve(_ scope: LoomPageScope, name: String? = nil) throws -> LoomPageScope {
-        let parent = scope.identity.map { Value.int(Int(truncatingIfNeeded: $0)) } ?? .null
-        return try LoomPageScope(observation([.string("scope")] + scope.version + [parent, name.map(Value.string) ?? .null]), element: true)
-    }
+    func scope(presented: Bool = false) throws -> LoomPageScope { try LoomPageScope(observation(presented ? [.string("scope"), .bool(true)] : [.string("scope")])) }
     func present(_ scope: LoomPageScope, success: Bool) throws -> LoomPageScope {
-        try LoomPageScope(use { Self.advance($0, [.string("present")] + scope.version + [.bool(success)]) }.bytes(), element: false)
+        try LoomPageScope(use { Self.advance($0, [.string("present")] + scope.version + [.bool(success)]) }.bytes())
     }
 
     private static func advance(_ id: UInt64, _ command: [Value]) -> LoomBridgeAnswer {
@@ -247,12 +230,11 @@ public final class LoomRustSession {
     #endif
     public private(set) var hasPagers = false, declinesFocus = false, hasLoadMore = false, hasGeometryBindings = false
     public private(set) var hasSwallowsScroll = false, hasDragThresholds = false, hasBusy = false
-    package private(set) var hasTransitions = false, hasOpacity = false
+    package private(set) var hasTransitions = false
     public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
     package private(set) var hierarchyGeneration = 0
     package private(set) var scrollTargetGeneration = 0
-    package private(set) var pointerCensus: PointerCensus = []
     package var traceInput: ((String, String, [Value]) -> Void)?
     private var openingSlots: [Value]
     private var suppliedSlots: Set<String> = []
@@ -565,22 +547,10 @@ public final class LoomRustSession {
         return false
     }
 
-    package func tracksLazyRowRemoval(_ root: Element) -> Bool { lazyRowResources?.removals[ObjectIdentifier(root)] != nil }
-
-    @discardableResult
-    package func mergeLazyRowRemovals(into removed: inout [Element]) -> Bool {
-        guard let resources = lazyRowResources, !resources.removals.isEmpty else { return false }
-        let count = removed.count
-        let present = Set(removed.map { ObjectIdentifier($0) })
-        for (id, removal) in resources.removals where !present.contains(id) { removed.append(removal) }
-        return removed.count != count
-    }
-
-    package func finishLazyRowRemovals(_ removed: [Element]) {
+    package func finishLazyRowRemovals() {
         guard let resources = lazyRowResources, resources.awaitsRetirement else { return }
         precondition(Thread.isMainThread)
-        let retiring = resources.takeRetiring(removed)
-        guard !retiring.isEmpty else { return }
+        let retiring = resources.takeRetiring()
         resources.retiringBatches += 1
         defer {
             resources.retiringBatches -= 1
@@ -589,16 +559,12 @@ public final class LoomRustSession {
         for lease in retiring { lease.end() }
     }
 
-    @discardableResult
-    package func endLazyRowResources(detach: (Element) -> Void) -> Bool {
-        guard let resources = lazyRowResources, resources.isActive, !resources.preparing else { return false }
+    package func endLazyRowResources() {
+        guard let resources = lazyRowResources, resources.isActive, !resources.preparing else { return }
         precondition(Thread.isMainThread)
         lazyRowResources = nil
-        detach(root)
-        for removal in resources.removals.values { detach(removal) }
-        for lease in resources.takeRetiring(Array(resources.removals.values)) { lease.end() }
+        for lease in resources.takeRetiring() { lease.end() }
         for lease in resources.pageRows.values { lease.end() }
-        return true
     }
 
     private var pending = UpdateResult()
@@ -619,7 +585,7 @@ public final class LoomRustSession {
     }
     public var willChange: ((Element) -> Void)?
     private var pendingAnimation: Double = 0
-    private var pendingAnimationCurve: LoomCurve?
+    private(set) var pendingAnimationCurve: LoomCurve?
     let maximumElements: Int
     var permitsPageSession: Bool { trust == .app || exceeded == nil }
     private func resetSlotLimits() {
@@ -805,7 +771,7 @@ public final class LoomRustSession {
     package var awaitsFlush: Bool { trust < .app || pendingAnimation > 0 || hasPendingChanges }
     public var hasPendingChanges: Bool { stateChanged || pending.needsLayout || !pending.changed.isEmpty }
     package func takeRustCurve() -> LoomCurve? { defer { rustCurve = nil }; return rustCurve }
-    private var askedCurve: LoomCurve? {
+    var askedCurve: LoomCurve? {
         guard pendingAnimation > 0 else { return nil }
         var curve = LoomUpdateChange.curve(pendingAnimationCurve, duration: pendingAnimation)
         curve.duration = pendingAnimation
@@ -852,7 +818,6 @@ public final class LoomRustSession {
     private var needsTree = false
     package private(set) var usesPlatformNodes = false
     package private(set) var hasDeferredRust = false
-    package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty }
 
     package func deferFlushForRust() {
         _ = takeAnimation()
@@ -1084,11 +1049,9 @@ public final class LoomRustSession {
             index += 1
         }), index == ids.count else { return false }
         for item in removed {
-            if owner != nil { lazyRowResources?.detach(item) }
             item.parent = nil
         }
         if hosting {
-            pointerCensus = PointerCensus(rawValue: pointers)
             if hasBusy { busyGeneration &+= 1 }
             if structural {
                 hierarchyGeneration &+= 1
@@ -1119,7 +1082,7 @@ public final class LoomRustSession {
         if !lazyForEaches.elementsEqual(lists, by: { $0 === $1 }) { lazyListGeneration &+= 1 }
         lazyForEaches = lists
         for list in lists {
-            if layout, !projectingRows, list.isLazyGrid, let id = list.scrollInstance, old[id] != nil,
+            if layout, !projectingRows, list.gridColumns > 0, let id = list.scrollInstance, old[id] != nil,
                let scroll = sequence(first: list, next: { $0.layoutParent }).first(where: { $0.kind.isScroll }) {
                 _ = handle?.observe([.string("gridEdit"), .int(Int(truncatingIfNeeded: id)), .double(scroll.scrollOffset.y)])
             }
@@ -1166,7 +1129,7 @@ public final class LoomRustSession {
     private struct Host { weak var session: LoomRustSession? }
     private static var hosts: [UInt64: Host] = [:], next: UInt64 = 0
     private static let lock = NSRecursiveLock()
-    package static var owners: [AnyObject] { lock.withLock { hosts.values.compactMap { $0.session.flatMap { $0.owner as AnyObject? ?? $0.delegate as AnyObject? } } } }
+    package static var owners: [AnyObject] { lock.withLock { hosts.values.compactMap { $0.session?.delegate } } }
     private let id: UInt64
     private var runtime: LoomRustSession? { opening == .borrowed ? nil : self }
     private(set) var directInput = false
@@ -1222,7 +1185,6 @@ public final class LoomRustSession {
     }
     private let thread = ObjectIdentifier(Thread.current)
     private weak var rule: LoomRules?
-    package weak var owner: LoomRustSessionHost?
     package var gradientSpaces: (revision: (Int, Int), color: (String) -> ((CGFloat) -> LoomColor)?)?
     package private(set) var handle: LoomBridgeObject?
     package func setStructuralAnimation(_ seconds: Double) { _ = handle?.observe([.string("structuralAnimation"), .double(seconds)]) }
@@ -1255,7 +1217,7 @@ public final class LoomRustSession {
 
     func prepareLayout(_ layout: LoomHostLayout) -> Bool {
         guard thread == ObjectIdentifier(Thread.current), handle != nil, permitsPageSession else { return false }
-        if owner == nil, layout.hostedSession !== self, text !== layout.measurer { text = layout.measurer; layoutRevision &+= 1 }
+        if layout.hostedSession !== self, text !== layout.measurer { text = layout.measurer; layoutRevision &+= 1 }
         giveFonts()
         if root.subtreeInvalidated {
             guard handle?.observe([.string("invalidateLayout")]) != nil else { return false }
@@ -1323,7 +1285,7 @@ public final class LoomRustSession {
         (hasLoadMore, hasGeometryBindings) = (has(LOOM_FACT_LOADS_MORE), has(LOOM_FACT_BINDS_GEOMETRY))
         hasSwallowsScroll = has(LOOM_FACT_SWALLOWS_SCROLL)
         (hasDragThresholds, hasBusy) = (has(LOOM_FACT_HAS_DRAG_THRESHOLDS), has(LOOM_FACT_BUSY))
-        (hasTransitions, hasOpacity) = (has(LOOM_FACT_HAS_TRANSITIONS), has(LOOM_FACT_HAS_OPACITY))
+        hasTransitions = has(LOOM_FACT_HAS_TRANSITIONS)
         guard opening != .borrowed else { return }
         (hoverHandlers, scrubHandlers, pressHandlers) = (has(LOOM_FACT_HEARS_HOVER), has(LOOM_FACT_HEARS_SCRUB), has(LOOM_FACT_HEARS_PRESS))
         (dropTargets, pinchHandlers) = (has(LOOM_FACT_TAKES_DROPS), has(LOOM_FACT_HEARS_PINCH))
@@ -1384,7 +1346,7 @@ public final class LoomRustSession {
             stats.fontTables &+= 1
             mode += [.string("fonts"), fonts.table]
         }
-        if trust < .app, maximumElements < LoomRuntimeLimits.elements { mode += [.string("elementLimit"), .int(maximumElements)] }
+        if maximumElements < LoomRuntimeLimits.elements, trust < .app || opening == .direct { mode += [.string("elementLimit"), .int(maximumElements)] }
         if !lazyAllowed { mode.append(.string("eagerRows")) }
         if let id = scope.map({ Value.int(Int(truncatingIfNeeded: $0.id)) }) {
             mode += isScoped ? [.string("documentScope"), reopening ? .list([id]) : id] : [.string("swipedRows"), id]
@@ -1438,9 +1400,9 @@ public final class LoomRustSession {
                 answer = LoomRustPacket(environment?.host(index, args) ?? .null).bytes
             }
         case 4:
-            guard let session else { return }
+            guard session != nil else { return }
             let message = String(decoding: bytes, as: UTF8.self)
-            if let owner = session.owner { owner.reason = message } else { NSLog("Loom page session %@", message) }
+            NSLog("Loom page session %@", message)
         case 12: answer = environment.map { Array($0.localized(String(decoding: bytes, as: UTF8.self)).utf8) }
         case 32:
             session?.answering = wasAnswering
@@ -1493,7 +1455,7 @@ public final class LoomRustSession {
         default:
             guard let session else { return }
             if kind == 5 { var media = reader; session.measuringMedia = media.slice(16).flatMap { _ in media.integer(8) } }
-            answer = session.owner?.answer(kind, reader) ?? session.text?.pageMeasurement(kind, reader)
+            answer = session.text?.pageMeasurement(kind, reader)
             session.measuringMedia = nil
         }
         if session?.projection?.environment.takeRefusal() == true { return }
@@ -1587,12 +1549,10 @@ public final class LoomRustSession {
     }
     package var beforeRowChange: (() -> Void)?
     package func deliver(_ event: [Value], timed: Bool = true, reply: ((inout LoomRustReader) -> Void)? = nil) -> [Int]? {
-        if event.first == .int(0), event.count >= 3, case let .list(rows) = event[2], runtime?.trust == .app, Thread.isMainThread { owner?.prepareTail(spans: rows) }
-        if event.first == .int(7) { owner?.captureMoves(event) }
         beforeRowChange?()
         let eventTime = elapsed
         clock = max(clock, event.first != .int(2) && eventTime == due ? due.nextDown : eventTime)
-        if timers == nil, windowClock == nil, owner == nil, timerClock != nil || runtime != nil && LoomActionTimers.scheduleFactory != nil {
+        if timers == nil, windowClock == nil, timerClock != nil || runtime != nil && LoomActionTimers.scheduleFactory != nil {
             timers = LoomActionTimers(clock: timerClock)
         }
         return accept([.string("send"), timed ? moment() : .null, .list(event), .bool(timers != nil)], reply: reply)
@@ -1612,13 +1572,12 @@ public final class LoomRustSession {
         _ = request([.string("leaseLists"), .list([])])
         _ = request([.string("retireRows"), .list([])])
         runtime.releasePageRows()
-        finishPageRows(runtime)
+        runtime.finishLazyRowRemovals()
     }
-    private func finishPageRows(_ runtime: LoomRustSession) { if runtime.hasPendingLazyRowRemovals, owner?.finishPageRows() == nil { runtime.finishLazyRowRemovals([]) } }
     package func retirePageRows(afterProjection: Bool = false) {
         guard let runtime, runtime.hasLazyRowResources, var reply = request([.string("retireRows"), .list(leasedLists.map { .int(Int($0)) })]) else { return }
         while let id = reply.integer(8) { runtime.releasePageRow(id) }
-        if !afterProjection { finishPageRows(runtime) }
+        if !afterProjection { runtime.finishLazyRowRemovals() }
     }
     package func leasePageRows(_ nodes: [Int32]) -> Bool {
         guard nodes != leasedLists else { return true }
@@ -1633,7 +1592,6 @@ public final class LoomRustSession {
     }
 
     package func render(_ settings: [Value], _ scrolls: [Value], theme: (Value, Value)? = nil, pins: LoomPinLayers? = nil) -> Bool {
-        if let owner, !leasePageRows(owner.leasedLists) { return false }
         if let runtime, usesHeightHints != (runtime.rowHeightHint != nil) || dirty && usesHeightHints {
             let hints = runtime.lazyForEaches.compactMap { list -> Value? in
                 let node = Value.int(Int(list.node))
@@ -1885,7 +1843,6 @@ public final class LoomRustSession {
         let pageID = actions.isEmpty ? nil : handle?.id
         schedule(deadline)
         runtime?.pageChanged(changed, animation: Double(ms) / 1000, previous: previous)
-        if activated, command.first != .string("send") { owner?.actionStarts() }
         for action in actions {
             guard accepts(pageID) else { return nil }
             action()
@@ -1893,7 +1850,7 @@ public final class LoomRustSession {
         if ranAction, command.first == .string("projectChanges"), currentBindings?.pure.contains(where: { $0 != nil }) == true {
             send([.int(10)])
         }
-        if owner == nil, runtime?.delegate != nil || page?.onNeedsFlush != nil {
+        if runtime?.delegate != nil || page?.onNeedsFlush != nil {
             let settled = awaitingReply && pendingAwaitCount == 0
             awaitingReply = pendingAwaitCount > 0
             if settled, changed.isEmpty, let runtime { runtime.delegate?.loomRuntimeNeedsFlush(runtime) }

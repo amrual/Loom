@@ -129,23 +129,24 @@ final class MeshGradientTests: XCTestCase {
                   animated: true, animatesArgs: true, clock: ["speed": 0.5, "boost": 0.5, "boostDuration": 2, "key": index])
             .frame(width: 40, height: 30).animation(duration: 0.3, curve: "easeInOut").id("bg")
         """, trust: .user)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 40, height: 30), trust: .user, rendersInitially: false)
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 40, height: 30), trust: .user, rendersInitially: false)
         let window = makeWindow(frame: view.frame, style: [.titled])
-        view.adoptBacking(of: window)
+        view.renderer.space = LoomRasterSpace.of(window)
         window.contentView = view
         defer { window.close() }
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 30))
-        let shader = try XCTUnwrap((view.element(id: "bg")?.renderObject as? LoomLayer)?.shader)
-        for _ in 0..<30 { clock.advance() }
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 30)
+        let shader = try XCTUnwrap((view.mountedLayer("bg"))?.shader)
+        for _ in 0..<30 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         var phase = shader.shaderTime
-        XCTAssertEqual(phase, 0.5 * clock.time, accuracy: 0.02, "the phase advances half a step a second")
+        XCTAssertEqual(phase, 0.5 * (clock.frameTarget - 1), accuracy: 0.02, "the phase advances half a step a second")
         let first = shader.list
         var early: LoomShaderList?
         view.runtime.set("index", .int(2))
         var telegram = phase
         var acceleration: [Double] = []
         for frame in 0..<75 {
-            clock.advance()
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
             let progress = min(1, Double(frame + 1) / 60)
             acceleration.append(1 - LoomCurve(kind: .timing("easeInOut"), duration: 1, delay: 0).progress(at: progress))
             telegram += (0.5 / 30) * (1 + 0.5 * acceleration.last!)
@@ -159,12 +160,13 @@ final class MeshGradientTests: XCTestCase {
         XCTAssertEqual(shader.list, target.state.list)
     }
 
-    @MainActor private func windowed(_ document: Document, width: CGFloat, height: CGFloat, fps: Int) throws -> (LoomView, LoomTestAnimationClock, NSWindow) {
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: width, height: height), trust: .user, rendersInitially: false)
+    @MainActor private func windowed(_ document: Document, width: CGFloat, height: CGFloat, fps: Int) throws -> (LoomMacPageView, LoomFrameClock, NSWindow) {
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: width, height: height), trust: .user, rendersInitially: false)
         let window = makeWindow(frame: view.frame, style: [.titled])
-        view.adoptBacking(of: window)
+        view.renderer.space = LoomRasterSpace.of(window)
         window.contentView = view
-        return (view, try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: fps)), window)
+        view.frameClock.useManualTime(period: 1.0 / Double(fps))
+        return (view, view.frameClock, window)
     }
 
     @MainActor func testNamedClockIsSharedByAViewMountedLater() throws {
@@ -180,11 +182,11 @@ final class MeshGradientTests: XCTestCase {
         """, trust: .user)
         let (view, clock, window) = try windowed(document, width: 20, height: 20, fps: 30)
         defer { window.close() }
-        for _ in 0..<30 { clock.advance() }
+        for _ in 0..<30 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         view.runtime.set("second", .bool(true))
-        for _ in 0..<3 { clock.advance() }
-        let a = try XCTUnwrap((view.element(id: "a")?.renderObject as? LoomLayer)?.shader)
-        let b = try XCTUnwrap((view.element(id: "b")?.renderObject as? LoomLayer)?.shader)
+        for _ in 0..<3 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
+        let a = try XCTUnwrap((view.mountedLayer("a"))?.shader)
+        let b = try XCTUnwrap((view.mountedLayer("b"))?.shader)
         XCTAssertGreaterThan(a.shaderTime, 0.5)
         XCTAssertEqual(a.shaderTime, b.shaderTime, "the copy mounted a second later shows the same phase")
     }
@@ -201,7 +203,7 @@ final class MeshGradientTests: XCTestCase {
         """, trust: .user)
         let (view, clock, window) = try windowed(document, width: 200, height: 200, fps: 60)
         defer { window.close() }
-        for _ in 0..<4 { clock.advance() }
+        for _ in 0..<4 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         let image = try XCTUnwrap(view.snapshotImage(scale: 1))
         let pixels = bytes(image)
         let scale = image.width / 200

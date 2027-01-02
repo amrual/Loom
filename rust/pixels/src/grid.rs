@@ -44,8 +44,17 @@ impl<'a> Image<'a> {
             return draw(self);
         }
         let size = (self.width as u32, self.height as u32);
-        let (w, h, pixels) = crate::reduction::reduce_pixels::<true>(limit, size, |y| self.row(y));
-        draw(Image { pixels: &pixels, width: w as usize, height: h as usize, bytes_per_row: w as usize * 4 });
+        let (w, h) = crate::reduction::reduced_size(limit, size);
+        let row_bytes = w as usize * 4;
+        let mut pixels = vec![0_u8; row_bytes * h as usize];
+        let worker_count = crate::strips::workers(self.width.saturating_mul(self.height), h as usize);
+        let chunk_rows = (h as usize).div_ceil(worker_count);
+        crate::strips::share(pixels.chunks_mut(chunk_rows * row_bytes).enumerate(), worker_count, |(part, out)| {
+            let start = (part * chunk_rows) as u32;
+            let end = (start + (out.len() / row_bytes) as u32).min(h);
+            crate::reduction::reduce_pixels_rows::<true>(size, (w, h), start..end, |y| self.row(y), out);
+        });
+        draw(Image { pixels: &pixels, width: w as usize, height: h as usize, bytes_per_row: row_bytes });
     }
 
     pub fn tinted(&self, rgba: u32) -> Vec<u8> {

@@ -167,3 +167,17 @@ fn the_finder_walks_picks_returns_shows_drops_and_takes_the_latest_search() {
     assert_eq!((page.state("phase"), page.state("query")), (Is::text("idle"), Is::text("")));
     assert!(!shows(&page, "finder.question"));
 }
+
+#[test]
+fn the_returning_finder_advances_eight_steps_at_120_hz() {
+    let mut page = filled();
+    search(&mut page, "found it!");
+    phase(&mut page, "return");
+    assert!(shows(&page, "finder.placard"));
+    let began = page.scene(|scene| scene.frame_time().unwrap());
+    for step in 1..=8 {
+        page.tick(1. / 120.);
+        let elapsed = page.scene(|scene| scene.frame_time().unwrap()) - began;
+        assert!((elapsed - step as f64 / 120.).abs() <= 0.000001, "{step}: {elapsed}");
+    }
+}

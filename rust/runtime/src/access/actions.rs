@@ -256,7 +256,10 @@ pub(crate) fn turn(
             let from = layout.scroll_goal(e).unwrap_or(position.value);
             position.turning(direction, Some(layout.from_leading(e, from)))
         }
-        AccessAction::ScrollTo(percent) if percent.is_finite() => Some(position.at_percent(percent)),
+        AccessAction::ScrollTo(percent) if percent.is_finite() => {
+            let leading = ScrollPosition { value: layout.from_leading(e, position.value), ..position };
+            Some(if percent == leading.scrolled_percent() { leading.value } else { leading.at_percent(percent) })
+        }
         _ => None,
     };
     let Some(offset) = target else { return false };

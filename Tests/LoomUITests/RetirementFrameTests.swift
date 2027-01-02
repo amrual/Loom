@@ -10,8 +10,8 @@ final class RetirementFrameTests: LoomUITestCase {
         super.tearDown()
     }
 
-    private func makeView(_ source: String, structural: Double = 0, shown: Bool = false) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 100)
+    private func makeView(_ source: String, structural: Double = 0, shown: Bool = false) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 100)
         view.structuralAnimation = structural
         let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 100), deferred: true)
         if shown { window.orderFrontRegardless() }
@@ -51,13 +51,14 @@ final class RetirementFrameTests: LoomUITestCase {
         (layer.sublayers ?? []).reduce(layer.masksToBounds ? 1 : 0) { $0 + clippedLayers(in: $1) }
     }
 
-    @MainActor private func manualView(_ source: String) throws -> (view: LoomView, clock: LoomTestAnimationClock) {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 100), rendersInitially: false)
+    @MainActor private func manualView(_ source: String) throws -> (view: LoomMacPageView, clock: LoomFrameClock) {
+        let view = openPage(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 100), rendersInitially: false)
         let window = keepWindow(frame: view.frame, deferred: true)
         view.structuralAnimation = 0.1
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
         window.contentView = view
-        clock.advance()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         return (view, clock)
     }
 
@@ -72,7 +73,7 @@ final class RetirementFrameTests: LoomUITestCase {
     func testLeavingLayersNeedNoCommitOfTheirOwn() throws {
         for transition in ["", ".transition(\"grow|shrink\").animation(duration: 0.1)", ".transition(\"slideRight|slideLeft\").animation(duration: 0.1)"] {
             let view = try makeView(rows.replacingOccurrences(of: ".id(", with: transition + ".id("), structural: 0.1)
-            let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+            let gone = try XCTUnwrap(view.mountedLayer("gone"))
             XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: view, frames: 60) { frame in
                 if frame % 30 == 0 { view.runtime.set("show", .bool(frame == 0)) }
             }, 0, transition)
@@ -85,14 +86,14 @@ final class RetirementFrameTests: LoomUITestCase {
         XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: view, frames: 60) { frame in
             guard frame % 30 == 0 else { return }
             view.runtime.set("tall", .bool(frame == 0))
-            view.updateNow(movingRows: 0.1)
+            view.updateQuietly(movingRows: 0.1)
         }, 0)
     }
 
     func testExitingChildLeavesInsideTheNextFrameWhileFramesRun() throws {
         for exit in ["shrink", "shrink/0.1/spring"] {
             let view = try makeView(cluster.replacingOccurrences(of: "|shrink", with: "|" + exit))
-            let a = try XCTUnwrap(view.element(id: "a")?.renderObject as? LoomLayer)
+            let a = try XCTUnwrap(view.mountedLayer("a"))
             let host = try XCTUnwrap(a.superlayer)
             LoomFrameCommit.beginFrames()
             defer { LoomFrameCommit.endFrames() }
@@ -107,7 +108,7 @@ final class RetirementFrameTests: LoomUITestCase {
 
     func testFadedRowLeavesInsideTheNextFrameWhileFramesRun() throws {
         let view = try makeView(rows, structural: 0.1)
-        let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+        let gone = try XCTUnwrap(view.mountedLayer("gone"))
         let host = try XCTUnwrap(gone.superlayer)
         LoomFrameCommit.beginFrames()
         defer { LoomFrameCommit.endFrames() }
@@ -126,7 +127,7 @@ final class RetirementFrameTests: LoomUITestCase {
         weak var copy: CALayer?
         autoreleasepool {
             view.runtime.set("tall", .bool(true))
-            view.updateNow(movingRows: 0.1)
+            view.updateQuietly(movingRows: 0.1)
             copy = fadingCopy(in: root)
             CATransaction.flush()
             waitPastAnimations()
@@ -167,7 +168,7 @@ final class RetirementFrameTests: LoomUITestCase {
     func testALeavingLayerIsNotHeldByAPausedView() throws {
         for pausesFirst in [false, true] {
             let view = try makeView(rows, structural: 0.3, shown: true)
-            let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+            let gone = try XCTUnwrap(view.mountedLayer("gone"))
             if pausesFirst { view.setPlaybackActive(false) }
             set(view, "show", .bool(false))
             CATransaction.flush()
@@ -184,7 +185,7 @@ final class RetirementFrameTests: LoomUITestCase {
         try XCTSkipIf(NSScreen.screens.isEmpty, "Core Animation starts no animation without a display")
         let view = try makeView(resizedRow, shown: true), root = try XCTUnwrap(view.layer)
         view.runtime.set("tall", .bool(true))
-        view.updateNow(movingRows: 0.1)
+        view.updateQuietly(movingRows: 0.1)
         CATransaction.flush()
         view.setPlaybackActive(false)
         let copy = try XCTUnwrap(fadingCopy(in: root)), row = try XCTUnwrap(appearing(in: root))
@@ -213,16 +214,16 @@ final class RetirementFrameTests: LoomUITestCase {
         }
     }
 
-    private func capture(of view: LoomView) -> CGImage? {
-        (view.element(id: "shaded")?.renderObject as? LoomLayer)?.shader?.lastCapture
+    private func capture(of view: LoomMacPageView) -> CGImage? {
+        (view.mountedLayer("shaded"))?.shader?.lastCapture
     }
 
-    private func waitForPictures(of views: [LoomView]) {
+    private func waitForPictures(of views: [LoomMacPageView]) {
         let deadline = Date().addingTimeInterval(30)
         while views.contains(where: { capture(of: $0) == nil }), Date() < deadline { nextTurn() }
     }
 
-    private func picture(of view: LoomView) throws -> Data {
+    private func picture(of view: LoomMacPageView) throws -> Data {
         let image = try XCTUnwrap(capture(of: view))
         let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
@@ -230,10 +231,10 @@ final class RetirementFrameTests: LoomUITestCase {
     }
 
     func testALayerLeavesAtOnceWithoutAWindow() throws {
-        let view = try loomView(rows, width: 300, height: 100)
+        let view = try openPage(rows, width: 300, height: 100)
         view.structuralAnimation = 60
         view.updateNow()
-        let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+        let gone = try XCTUnwrap(view.mountedLayer("gone"))
         set(view, "show", .bool(false))
         XCTAssertNotNil(gone.superlayer)
         waitPastAnimations()
@@ -244,7 +245,7 @@ final class RetirementFrameTests: LoomUITestCase {
         try XCTSkipIf(NSScreen.screens.isEmpty, "Core Animation starts no animation without a display")
         for wasShown in [false, true] {
             let view = try makeView(rows.replacingOccurrences(of: ".id(", with: ".transition(\"slideRight|slideLeft\").animation(duration: 0.3).id("), shown: wasShown)
-            let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+            let gone = try XCTUnwrap(view.mountedLayer("gone"))
             view.window?.orderOut(nil)
             set(view, "show", .bool(false))
             CATransaction.flush()
@@ -259,7 +260,7 @@ final class RetirementFrameTests: LoomUITestCase {
     func testALeavingLayerGoesWithTheWindowOfItsView() throws {
         let view = try makeView(rows, structural: 60, shown: true)
         let window = try XCTUnwrap(view.window)
-        let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+        let gone = try XCTUnwrap(view.mountedLayer("gone"))
         set(view, "show", .bool(false))
         window.contentView = nil
         window.contentView = view
@@ -271,7 +272,7 @@ final class RetirementFrameTests: LoomUITestCase {
     }
 
     func testALongExitDoesNotKeepTheRenderer() throws {
-        weak var renderer: LoomPipelineHost?
+        weak var renderer: LoomPageLayers?
         try autoreleasepool {
             let view = try makeView(rows, structural: 60, shown: true)
             renderer = view.renderer
@@ -285,7 +286,7 @@ final class RetirementFrameTests: LoomUITestCase {
     func testAnExitThatDoesNotBeginIsWaitedForOnceMore() throws {
         for visible in [true, false] {
             let view = try makeView(rows, structural: 0.1, shown: visible)
-            let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+            let gone = try XCTUnwrap(view.mountedLayer("gone"))
             LoomFrameCommit.beginFrames()
             CATransaction.begin()
             defer {
@@ -304,9 +305,9 @@ final class RetirementFrameTests: LoomUITestCase {
 
     @MainActor func testAManualClockKeepsALeavingLayer() throws {
         let (view, clock) = try manualView(rows)
-        let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+        let gone = try XCTUnwrap(view.mountedLayer("gone"))
         view.runtime.set("show", .bool(false))
-        clock.advance()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         waitPastAnimations()
         XCTAssertNotNil(gone.superlayer)
     }
@@ -314,7 +315,7 @@ final class RetirementFrameTests: LoomUITestCase {
     @MainActor func testAManualClockKeepsTheCopyOfAResizedRow() throws {
         let (view, _) = try manualView(resizedRow)
         view.runtime.set("tall", .bool(true))
-        view.updateNow(movingRows: 0.1)
+        view.updateQuietly(movingRows: 0.1)
         let copy = try XCTUnwrap(view.layer.flatMap(fadingCopy))
         waitPastAnimations()
         XCTAssertNotNil(copy.superlayer)
@@ -322,10 +323,9 @@ final class RetirementFrameTests: LoomUITestCase {
 
     func testALeavingLayerGoesUnderADrivenClock() throws {
         let view = try makeView(rows, structural: 0.1)
-        let clock = LoomFrameClock(view: view)
-        view.frameClock = clock
+        let clock = view.frameClock
         clock.drive(period: 1.0 / 60, from: 1)
-        let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
+        let gone = try XCTUnwrap(view.mountedLayer("gone"))
         view.runtime.set("show", .bool(false))
         clock.advanceManual(to: 1 + 1.0 / 60)
         CATransaction.flush()
@@ -337,7 +337,7 @@ final class RetirementFrameTests: LoomUITestCase {
 
     func testRetiredLayersStillLeaveWithoutFrames() throws {
         let view = try makeView(cluster)
-        let a = try XCTUnwrap(view.element(id: "a")?.renderObject as? LoomLayer)
+        let a = try XCTUnwrap(view.mountedLayer("a"))
         set(view, "items", .list([.string("b"), .string("c")]))
         CATransaction.flush()
         XCTAssertNotNil(a.superlayer)
@@ -347,7 +347,7 @@ final class RetirementFrameTests: LoomUITestCase {
 
     func testRetiredLayersLeaveWhenFramesStopBeforeTheirFrame() throws {
         let view = try makeView(cluster)
-        let a = try XCTUnwrap(view.element(id: "a")?.renderObject as? LoomLayer)
+        let a = try XCTUnwrap(view.mountedLayer("a"))
         LoomFrameCommit.beginFrames()
         set(view, "items", .list([.string("b"), .string("c")]))
         CATransaction.flush()

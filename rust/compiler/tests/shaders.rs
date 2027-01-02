@@ -368,3 +368,36 @@ fn shader_metadata_ignores_numbers_outside_the_integer_range() {
     assert_eq!(glow.get("colors").and_then(Value::as_list), None);
     assert_eq!(glow.get("line").and_then(Value::as_int).unwrap_or(1), 1);
 }
+
+#[test]
+fn the_clock_and_blur_passes_accept_only_their_own_fields() {
+    use loom_compiler::{Options, Trust, compile, libraries::Libraries};
+    let libraries = Libraries::standard();
+    let run = |source: &str, trust| compile(source, &Options {
+        trust, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false,
+    });
+    let clock = r##"state since = 0.0
+state from = 0.0
+Rect().fill("#FF0000").frame(width: 8, height: 4)
+    .layerEffect("mosaic", [2, 1], 0.08, animated: true, clock: ["since": since, "from": from, "to": 2.1, "duration": 0.15, "curve": [0.333333, 0, 0.666667, 1]])"##;
+    run(clock, Trust::App).unwrap();
+    for pass in [
+        r#"["blur": [4, 0], "edge": "extend", "scale": [1, 0.5]]"#,
+        r#"["blur": [4, 2], "within": [10, 0, 20, 30], "linear": true]"#,
+    ] {
+        run(&format!(r#"Rect().layerEffect("identity", passes: [{pass}])"#), Trust::User).unwrap();
+    }
+    let invalid_clock = r#"Rect().layerEffect("mosaic", [2, 1], animated: true, clock: ["start": 1])"#;
+    assert!(run(invalid_clock, Trust::App).err().unwrap().message.starts_with("unknown shader clock field start;"));
+    for (pass, expected) in [
+        (r#"["blur": [1, 2, 3]]"#, "a pass blur is one number or [x, y]"),
+        (r#"["blur": 2, "edge": "wrap"]"#, r#"a blur edge is "clear" or "extend""#),
+        (r#"["shader": "grayscale", "edge": "extend"]"#, "edge:, within: and linear: apply to blur passes only"),
+        (r#"["blur": 2, "within": [1, 2]]"#, "a blur within is [x, y, width, height] in points"),
+        (r#"["blur": 2, "linear": 1]"#, "a blur linear is true or false"),
+        (r#"["shader": "grayscale", "within": [0, 0, 1, 1]]"#, "edge:, within: and linear: apply to blur passes only"),
+    ] {
+        let source = format!(r#"Rect().layerEffect("identity", passes: [{pass}])"#);
+        assert_eq!(run(&source, Trust::App).err().unwrap().message, expected, "{pass}");
+    }
+}

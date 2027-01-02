@@ -7,10 +7,10 @@ import XCTest
 final class NativeSnapshotTests: XCTestCase {
     func testDetachedSnapshotSamplesElapsedKeyframesWithoutAnotherUpdate() throws {
         let doc = try LoomCompiler.compile(##"Rect().fill("#ff0000").frame(width: 20, height: 20).keyframes(width: [2, 20], opacity: [0, 1], duration: 1)"##)
-        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 20, height: 20), trust: .app)
-        view.rustPage?.clock = { Date().timeIntervalSince1970 + 2 }
+        let view = openPage(document: doc, frame: CGRect(x: 0, y: 0, width: 20, height: 20), trust: .app)
+        _ = view.display.advance(to: Date().timeIntervalSince1970 + 2)
         XCTAssertEqual(pixel(try XCTUnwrap(view.snapshotImage(scale: 1)), 16, 10), [255, 0, 0, 255])
-        XCTAssertEqual(view.frameClock?.subscriberCount ?? 0, 0)
+        XCTAssertEqual(view.frameClock.subscriberCount, 0)
     }
 
     private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {

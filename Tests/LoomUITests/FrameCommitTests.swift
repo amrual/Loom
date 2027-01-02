@@ -21,15 +21,13 @@ final class FrameCommitTests: XCTestCase {
         return layer.animation(forKey: "mark")?.beginTime == 0
     }
 
-    static func commitsBetweenFrames(of view: LoomView, frames: Int, step: (Int) -> Void) -> Int {
-        let clock = LoomFrameClock(view: view), previous = view.frameClock
-        view.frameClock = clock
+    static func commitsBetweenFrames(of view: LoomMacPageView, frames: Int, step: (Int) -> Void) -> Int {
+        let clock = view.frameClock
         clock.drive(period: 1.0 / 120, from: CACurrentMediaTime())
         view.window?.animationBehavior = .none
         view.window?.orderFrontRegardless()
         defer {
             clock.visibilityOverride = false
-            view.frameClock = previous
             view.window?.orderOut(nil)
         }
         var fewest = Int.max
@@ -150,32 +148,32 @@ final class FrameCommitTests: XCTestCase {
     func testDeferredWorkRunsBeforeTheStepInOneFrame() {
         var order: [String] = []
         LoomFrameCommit.beginFrames()
-        XCTAssertTrue(LoomFrameCommit.deferWork { order.append("prefetch") })
+        LoomFrameCommit.perform { order.append("host") }
         LoomFrameCommit.deliver { order.append("delivery") }
         LoomFrameCommit.frame { order.append("step") }
-        XCTAssertEqual(order, ["prefetch", "delivery", "step"])
+        XCTAssertEqual(order, ["host", "delivery", "step"])
         LoomFrameCommit.endFrames()
     }
 
-    func testTickDrainsOnlyWhenNoStepRanSinceTheLastTick() {
+    func testRequestedFrameDrainsOnlyOncePerClockStep() {
+        let clock = visibleClock()
         let layer = CALayer()
-        LoomFrameCommit.beginFrames()
-        LoomFrameCommit.frame {}
-        LoomFrameCommit.deliver { layer.opacity = 0.25 }
-        LoomFrameCommit.tick(active: false) {}
+        LoomFrameCommit.deliver {
+            LoomFrameCommit.deliver { layer.opacity = 0.25 }
+        }
+        clock.advanceManual(to: 1 + 1.0 / 60)
         XCTAssertEqual(layer.opacity, 1)
-        LoomFrameCommit.tick(active: false) {}
+        clock.advanceManual(to: 1 + 2.0 / 60)
         XCTAssertEqual(layer.opacity, 0.25)
-        LoomFrameCommit.endFrames()
     }
 
-    func testActiveTickDrainsBeforeItsStep() {
+    func testBracketedFrameDrainsBeforeItsStep() {
         let layer = CALayer()
         LoomFrameCommit.beginFrames()
         LoomFrameCommit.frame {}
         LoomFrameCommit.deliver { layer.opacity = 0.25 }
         var seen: Float = 0
-        LoomFrameCommit.tick(active: true) { seen = layer.opacity }
+        LoomFrameCommit.frame(bracket: true) { seen = layer.opacity }
         XCTAssertEqual(seen, 0.25)
         LoomFrameCommit.endFrames()
     }
@@ -228,8 +226,8 @@ final class FrameCommitTests: XCTestCase {
         XCTAssertFalse(LoomFrameCommit.hasPending)
     }
 
-    func testDeferWorkIsRefusedWithoutFrames() {
-        XCTAssertFalse(LoomFrameCommit.deferWork {})
+    func testNextFrameIsRefusedWithoutFrames() {
+        XCTAssertFalse(LoomFrameCommit.inNextFrame {})
     }
 
     func testFinalImageDoesNotGetOverwrittenByTheLastScrollFrame() {
@@ -248,14 +246,14 @@ final class FrameCommitTests: XCTestCase {
 
     func testHostWorkRunsAtOnceWithoutFrames() {
         var ran = false
-        LoomView.performOnScrollFrame { ran = true }
+        LoomFrameCommit.perform { ran = true }
         XCTAssertTrue(ran)
     }
 
     func testHostWorkWaitsForTheNextFrameAndRunsBeforeTheStep() {
         var order: [String] = []
         LoomFrameCommit.beginFrames()
-        LoomView.performOnScrollFrame { order.append("host") }
+        LoomFrameCommit.perform { order.append("host") }
         XCTAssertEqual(order, [])
         LoomFrameCommit.deliver { order.append("delivery") }
         LoomFrameCommit.frame { order.append("step") }
@@ -267,7 +265,7 @@ final class FrameCommitTests: XCTestCase {
         var order: [String] = []
         LoomFrameCommit.beginFrames()
         LoomFrameCommit.frame(bracket: true) {
-            LoomView.performOnScrollFrame { order.append("host") }
+            LoomFrameCommit.perform { order.append("host") }
             order.append("step")
         }
         XCTAssertEqual(order, ["host", "step"])
@@ -277,13 +275,13 @@ final class FrameCommitTests: XCTestCase {
     func testHostWorkKeepsItsOrderAfterFramesEnd() {
         var order: [String] = []
         LoomFrameCommit.beginFrames()
-        LoomView.performOnScrollFrame { order.append("first") }
+        LoomFrameCommit.perform { order.append("first") }
         LoomFrameCommit.endFrames()
-        LoomView.performOnScrollFrame { order.append("second") }
+        LoomFrameCommit.perform { order.append("second") }
         XCTAssertEqual(order, [])
         waitForDrain()
         XCTAssertEqual(order, ["first", "second"])
-        LoomView.performOnScrollFrame { order.append("third") }
+        LoomFrameCommit.perform { order.append("third") }
         XCTAssertEqual(order, ["first", "second", "third"])
     }
 
@@ -301,7 +299,7 @@ final class FrameCommitTests: XCTestCase {
         var ran = false
         autoreleasepool {
             let clock = visibleClock()
-            XCTAssertTrue(LoomFrameCommit.deferWork { ran = true })
+            LoomFrameCommit.deliver { ran = true }
             XCTAssertTrue(LoomFrameCommit.defers)
             XCTAssertEqual(clock.subscriberCount, 1)
         }
@@ -313,7 +311,7 @@ final class FrameCommitTests: XCTestCase {
     func testAClockWithoutAWindowIsNotAskedForAFrame() {
         let clock = LoomFrameClock(view: NSView())
         clock.drive(period: 1.0 / 60, from: 1)
-        XCTAssertFalse(LoomFrameCommit.deferWork {})
+        XCTAssertFalse(LoomFrameCommit.inNextFrame {})
         XCTAssertEqual(clock.subscriberCount, 0)
     }
 
@@ -322,14 +320,14 @@ final class FrameCommitTests: XCTestCase {
         let layer = CALayer()
         var order: [String] = []
         LoomFrameCommit.deliver { layer.opacity = 0.5 }
-        XCTAssertTrue(LoomFrameCommit.deferWork { order.append("prefetch") })
+        LoomFrameCommit.perform { order.append("host") }
         XCTAssertTrue(LoomFrameCommit.inNextFrame { order.append("retired") })
         XCTAssertEqual(layer.opacity, 1)
         XCTAssertEqual(order, [])
         XCTAssertEqual(clock.subscriberCount, 1)
         clock.advanceManual(to: 1 + 1.0 / 60)
         XCTAssertEqual(layer.opacity, 0.5)
-        XCTAssertEqual(order, ["retired", "prefetch"])
+        XCTAssertEqual(order, ["retired", "host"])
         XCTAssertEqual(clock.subscriberCount, 0)
         XCTAssertFalse(LoomFrameCommit.hasPending)
         XCTAssertFalse(LoomFrameCommit.defers)
@@ -341,7 +339,7 @@ final class FrameCommitTests: XCTestCase {
         let layer = CALayer()
         LoomFrameCommit.deliver { layer.opacity = 0.5 }
         XCTAssertEqual(layer.opacity, 0.5)
-        XCTAssertFalse(LoomFrameCommit.deferWork {})
+        XCTAssertFalse(LoomFrameCommit.queuesHostWork)
         XCTAssertFalse(LoomFrameCommit.inNextFrame {})
         XCTAssertEqual(clock.subscriberCount, 0)
     }
@@ -362,10 +360,10 @@ final class FrameCommitTests: XCTestCase {
     func testWorkAddedWhileARequestedFrameDrainsRunsInTheNextOne() {
         let clock = visibleClock()
         var order: [String] = []
-        XCTAssertTrue(LoomFrameCommit.deferWork {
+        LoomFrameCommit.deliver {
             order.append("first")
-            XCTAssertTrue(LoomFrameCommit.deferWork { order.append("second") })
-        })
+            LoomFrameCommit.deliver { order.append("second") }
+        }
         clock.advanceManual(to: 1 + 1.0 / 60)
         XCTAssertEqual(order, ["first"])
         clock.advanceManual(to: 1 + 2.0 / 60)

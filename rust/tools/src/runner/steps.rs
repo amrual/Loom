@@ -564,6 +564,170 @@ impl Rows<'_, '_> {
     }
 }
 
+#[derive(Default)]
+pub struct ActionPlan {
+    pub command: String,
+    pub id: String,
+    pub text: String,
+    pub first: bool,
+    pub absolute: bool,
+    pub number: f64,
+    pub point: Option<Point>,
+    pub issue: Option<String>,
+    pub expression: Option<String>,
+    pub select_text: String,
+    pub set_values: Option<Value>,
+    pub handle_args: Vec<Value>,
+    pub expect_args: Option<Vec<Value>>,
+    pub expected_count: Option<i64>,
+}
+
+impl ActionPlan {
+    pub fn to_value(&self) -> Value {
+        use loom_compiler::Record;
+        let mut result = Record::empty();
+        result.set("command", Value::string(&self.command));
+        result.set("id", Value::string(&self.id));
+        result.set("text", Value::string(&self.text));
+        result.set("first", Value::Bool(self.first));
+        result.set("absolute", Value::Bool(self.absolute));
+        result.set("number", Value::Double(self.number));
+        if let Some(point) = self.point {
+            result.set(
+                "point",
+                Value::list(vec![Value::Double(point.x), Value::Double(point.y)]),
+            );
+        }
+        if let Some(issue) = &self.issue {
+            result.set("issue", Value::string(issue));
+        }
+        if let Some(expression) = &self.expression {
+            result.set("expression", Value::string(expression));
+        }
+        if !self.select_text.is_empty() {
+            result.set("selectText", Value::string(&self.select_text));
+        }
+        if let Some(set_values) = &self.set_values {
+            result.set("set", set_values.clone());
+        }
+        if !self.handle_args.is_empty() {
+            result.set("args", Value::list(self.handle_args.clone()));
+        }
+        if let Some(expect_args) = &self.expect_args {
+            result.set("expectArgs", Value::list(expect_args.clone()));
+        }
+        if let Some(expected) = self.expected_count {
+            result.set("expected", Value::Int(expected));
+        }
+        Value::Record(result)
+    }
+}
+
+pub fn plan_action(action: &Value) -> Result<ActionPlan, String> {
+    let Some(record) = action.as_record() else {
+        return Err("each scenario action must contain one command".into());
+    };
+    let mut entries = record.iter();
+    let (Some((name, value)), None) = (entries.next(), entries.next()) else {
+        return Err("each scenario action must contain one command".into());
+    };
+    let command = name.as_ref();
+    if command == "expect"
+        && let Some(source) = value.as_str()
+    {
+        return Ok(ActionPlan {
+            command: command.to_owned(),
+            expression: Some(source.to_owned()),
+            ..Default::default()
+        });
+    }
+    let mut args = Args::new(command);
+    if command == "set"
+        && let Some(fields) = value.as_record()
+    {
+        args.named = fields
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
+    } else if command == "handle"
+        && let Some(fields) = value.as_record()
+    {
+        let Some(handler) = fields.get("name") else {
+            return Err(
+                "a handle action is {\"handle\": \"name\"} or {\"handle\": {\"name\": \"name\", \"args\": […]}}".into(),
+            );
+        };
+        if !fields
+            .iter()
+            .all(|(k, _)| matches!(k.as_ref(), "name" | "args"))
+        {
+            return Err(
+                "a handle action is {\"handle\": \"name\"} or {\"handle\": {\"name\": \"name\", \"args\": […]}}".into(),
+            );
+        }
+        args.pos.push(handler.clone());
+        if let Some(handle_args) = fields.get("args") {
+            args.named.insert("args".into(), handle_args.clone());
+        }
+    } else {
+        args.pos = value
+            .as_list()
+            .map(<[Value]>::to_vec)
+            .unwrap_or_else(|| vec![value.clone()]);
+    }
+    let plan = args.plan()?;
+    if command == "expect" && !args.pos[0].is_truthy() {
+        return Err(format!("expectation failed (got {})", args.pos[0].text()));
+    }
+    let select_text = if command == "select" {
+        args.pos.get(1).map(Value::text).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let handle_args = if command == "handle" {
+        args.named
+            .get("args")
+            .and_then(Value::as_list)
+            .map(<[Value]>::to_vec)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let expect_args = if matches!(command, "expectEvent" | "expectCall") {
+        args.named
+            .get("args")
+            .and_then(Value::as_list)
+            .map(<[Value]>::to_vec)
+    } else {
+        None
+    };
+    let expected_count = if matches!(command, "expectEvent" | "expectCall") {
+        match args.named.get("count") {
+            Some(Value::Int(n)) => Some(*n),
+            None => Some(1),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    Ok(ActionPlan {
+        command: command.to_owned(),
+        id: plan.id.to_owned(),
+        text: plan.text.to_owned(),
+        first: plan.first,
+        absolute: plan.absolute,
+        number: plan.number,
+        point: plan.point,
+        issue: plan.issue,
+        expression: None,
+        select_text,
+        set_values: (command == "set").then(|| value.clone()),
+        handle_args,
+        expect_args,
+        expected_count,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,3 +831,91 @@ mod identifier_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod action_plan_tests {
+    use super::*;
+    use loom_compiler::{Record, language::Fields};
+
+    fn record<const N: usize>(pairs: [(&str, Value); N]) -> Value {
+        Value::Record(Record::from_pairs(
+            pairs.into_iter().map(|(k, v)| (k.into(), v)),
+        ))
+    }
+
+    #[test]
+    fn plan_action_parses_single_command_records_and_rejects_malformed_shapes() {
+        assert_eq!(
+            plan_action(&Value::Int(1)).err().as_deref(),
+            Some("each scenario action must contain one command")
+        );
+        assert_eq!(
+            plan_action(&record([])).err().as_deref(),
+            Some("each scenario action must contain one command")
+        );
+        assert_eq!(
+            plan_action(&record([("tap", Value::string("a")), ("key", Value::string("return"))]))
+                .err()
+                .as_deref(),
+            Some("each scenario action must contain one command")
+        );
+
+        let expect_expr = plan_action(&record([("expect", Value::string("state(\"n\") == 1"))])).unwrap();
+        assert_eq!(expect_expr.command, "expect");
+        assert_eq!(expect_expr.expression.as_deref(), Some("state(\"n\") == 1"));
+        assert!(plan_action(&record([("expect", Value::Bool(true))])).is_ok());
+        assert_eq!(
+            plan_action(&record([("expect", Value::Bool(false))])).err().as_deref(),
+            Some("expectation failed (got false)")
+        );
+
+        let set_ok = plan_action(&record([("set", record([("count", Value::Int(3))]))])).unwrap();
+        assert_eq!(set_ok.command, "set");
+        assert_eq!(set_ok.to_value().field("set").field("count"), &Value::Int(3));
+        assert!(plan_action(&record([("set", record([]))])).is_err());
+
+        let handle_short = plan_action(&record([("handle", Value::string("refresh"))])).unwrap();
+        assert_eq!(handle_short.id, "refresh");
+        assert!(handle_short.handle_args.is_empty());
+        let handle_full = plan_action(&record([(
+            "handle",
+            record([
+                ("name", Value::string("open")),
+                ("args", Value::list(vec![Value::Int(9)])),
+            ]),
+        )]))
+        .unwrap();
+        assert_eq!(handle_full.id, "open");
+        assert_eq!(handle_full.handle_args, vec![Value::Int(9)]);
+        assert!(plan_action(&record([("handle", record([("extra", Value::Int(1))]))])).is_err());
+        assert!(
+            plan_action(&record([(
+                "handle",
+                record([("name", Value::string("x")), ("extra", Value::Int(1))]),
+            )]))
+            .is_err()
+        );
+
+        let moved = plan_action(&record([(
+            "move",
+            Value::list(vec![Value::string("row"), Value::Int(1)]),
+        )]))
+        .unwrap();
+        assert_eq!(moved.command, "move");
+        assert_eq!(moved.id, "row");
+        assert_eq!(moved.number, 1.);
+
+        let selected = plan_action(&record([(
+            "select",
+            Value::list(vec![Value::string("tabs"), Value::Int(2)]),
+        )]))
+        .unwrap();
+        assert_eq!(selected.select_text, "2");
+        assert_eq!(selected.number, 2.);
+
+        let scrolled = plan_action(&record([("scroll", Value::Int(1500))])).unwrap();
+        assert!(scrolled.first);
+        assert_eq!(scrolled.number, 1500.);
+    }
+}
+

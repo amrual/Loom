@@ -195,7 +195,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         if code == Remainder && (at.scalar == Scalar::Float || bt.scalar == Scalar::Float) {
             return Err(loc.error("% takes integers; use fmod(x, y) or mod(x, y) for floats"));
         }
-        if (at.scalar == Scalar::Bool || bt.scalar == Scalar::Bool) && !matches!(code, Equal | NotEqual) {
+        if (at.scalar == Scalar::Bool || bt.scalar == Scalar::Bool)
+            && (!matches!(code, Equal | NotEqual) || at.scalar != bt.scalar)
+        {
             return Err(loc.error(message()));
         }
         let s = if at.scalar == Scalar::Bool { Scalar::Bool } else { unified(&[&a, &b]) };

@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomUI
 
 final class InteractionProxyTests: XCTestCase {
-    private func makeView(_ source: String, images: [String: CGImage] = [:]) throws -> LoomView {
+    private func makeView(_ source: String, images: [String: CGImage] = [:]) throws -> LoomMacPageView {
         var theme = LoomTheme.light
         theme.images = { images[$0] }
         return try rendered(source, width: 120, height: 120, theme: theme)
@@ -13,7 +13,7 @@ final class InteractionProxyTests: XCTestCase {
 
     private func pixels(_ image: CGImage) throws -> Data { try XCTUnwrap(image.dataProvider?.data) as Data }
 
-    private func reference(_ view: LoomView, _ id: String, scale: CGFloat) throws -> CGImage {
+    private func reference(_ view: LoomMacPageView, _ id: String, scale: CGFloat) throws -> CGImage {
         let frame = view.rect(of: try XCTUnwrap(view.element(id: id)))
         let width = Int((frame.width * scale).rounded(.up)), height = Int((frame.height * scale).rounded(.up))
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(width),
@@ -46,7 +46,7 @@ final class InteractionProxyTests: XCTestCase {
     }
 
     func testAHiddenElementIsDrawnAndStaysHidden() throws {
-        let view = try makeView(card), layer = try XCTUnwrap(view.element(id: "card")?.renderObject as? CALayer)
+        let view = try makeView(card), layer = try XCTUnwrap(view.attachmentLayer(id: "card"))
         let shown = try pixels(XCTUnwrap(view.snapshot(id: "card")))
         view.setInteractionHidden(true, id: "card")
         XCTAssertTrue(layer.isHidden)
@@ -80,18 +80,17 @@ final class InteractionProxyTests: XCTestCase {
         })
         let view = try makeView("VStack { Image(\"photo\").frame(width: 40, height: 40).id(\"photo\") }", images: ["photo": picture])
         XCTAssertTrue(view.snapshot(id: "photo") === picture)
-        XCTAssertNotNil(view.interactionView(id: "photo", capturesSnapshot: false))
-        let proxy = try XCTUnwrap(view.interactionProxies["photo"])
+        let proxy = try XCTUnwrap(view.interactionView(id: "photo") as? LoomInteractionView)
+        proxy.capturesSnapshot = false
         XCTAssertNil(proxy.elementSnapshot)
-        XCTAssertNotNil(view.interactionView(id: "photo"))
-        XCTAssertTrue(view.interactionProxies["photo"] === proxy)
+        proxy.capturesSnapshot = true
+        XCTAssertTrue(view.interactionView(id: "photo") === proxy)
         XCTAssertTrue(proxy.elementSnapshot === picture)
     }
 
     func testAProxyHoldsItsElementWhileItIsHiddenOrTransparent() throws {
-        let view = try makeView(card), layer = try XCTUnwrap(view.element(id: "card")?.renderObject as? CALayer)
-        XCTAssertNotNil(view.interactionView(id: "card"))
-        let proxy = try XCTUnwrap(view.interactionProxies["card"])
+        let view = try makeView(card), layer = try XCTUnwrap(view.attachmentLayer(id: "card"))
+        let proxy = try XCTUnwrap(view.interactionView(id: "card") as? LoomInteractionView)
         XCTAssertFalse(proxy.isHeld)
         proxy.isHidden = true
         XCTAssertTrue(proxy.isHeld)
@@ -110,8 +109,7 @@ final class InteractionProxyTests: XCTestCase {
 
     func testAProxyIsPlacedOverItsElementAndCopiesItsPicture() throws {
         let view = try makeView(card)
-        XCTAssertNotNil(view.interactionView(id: "card"))
-        let proxy = try XCTUnwrap(view.interactionProxies["card"])
+        let proxy = try XCTUnwrap(view.interactionView(id: "card") as? LoomInteractionView)
         XCTAssertTrue(proxy.superview === view)
         XCTAssertEqual(proxy.frame, view.rect(of: try XCTUnwrap(view.element(id: "card"))))
         XCTAssertEqual(proxy.layer?.cornerRadius, 5)

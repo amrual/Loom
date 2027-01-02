@@ -31,6 +31,16 @@ fn arcs_end_exactly_on_their_point() {
 }
 
 #[test]
+fn an_arc_with_a_radius_too_small_to_square_is_a_line() {
+    for radii in ["1e-154 1e-154", "1e-200 1e-200", "1e-200 5", "5 1e-200"] {
+        let (verbs, points) = read(&format!("M0 0 A{radii} 0 0 1 10 10")).unwrap();
+        assert_eq!(verbs, "ML", "{radii}");
+        assert_eq!(points, [[0., 0.], [10., 10.]], "{radii}");
+    }
+    assert_eq!(read("M0 0 A10 10 0 0 1 10 10").unwrap().0, "MC");
+}
+
+#[test]
 fn arc_continuations_and_degenerate_inputs() {
     use loom_vectors::path::{ArcSegment, arc};
     let segments = |start, radii, rotation, large, sweep, end| {

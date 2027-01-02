@@ -1,3 +1,4 @@
+import CLoomMacDisplay
 import AppKit
 import XCTest
 @testable import LoomCompiler
@@ -139,8 +140,8 @@ final class TextCacheLRUTests: XCTestCase {
         view.updateNow()
         for index in 0..<20 {
             let id = "t\(index)"
-            let frame = try XCTUnwrap(view.rustPage?.frame(of: id), id)
-            let box = try XCTUnwrap(view.rustPage?.drawnText(id), id)
+            let frame = try XCTUnwrap(view.pageRect(id, skipHidden: false, layoutOnly: true), id)
+            let box = try XCTUnwrap(view.attachmentLayers(id: id).lazy.compactMap(LoomMacKeptPaint).compactMap { ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 }.first, id)
             XCTAssertTrue(box.key.strike, id)
             XCTAssertLessThanOrEqual(box.size.width, frame.width + 0.5, id)
         }
@@ -158,7 +159,7 @@ final class TextCacheLRUTests: XCTestCase {
         let view = try rendered(source, width: 200, height: 200, encoded: true)
         view.runtime.set("page", .int(1))
         view.updateNow()
-        let layer = try XCTUnwrap(view.rustPage?.layers(id: "box").first)
+        let layer = try XCTUnwrap(view.attachmentLayers(id: "box").first)
         XCTAssertNotNil(layer.animation(forKey: kCATransition))
     }
 

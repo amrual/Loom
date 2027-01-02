@@ -13,26 +13,29 @@ final class MenuRuntimePlanTests: XCTestCase {
 
     func testAMenuScrollsOnlyWhenItIsTallerThanItsLimit() throws {
         let document = try LoomCompiler.compile("state scrolls = false\nRect().frame(width: 120, height: 300).opacity(scrolls ? 1 : 0.5)")
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app)
+        let app = LoomApplicationPage(id: "menu", document: document, context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: .zero, trust: .app)
+        let view = try XCTUnwrap(app.platformView)
         for (limit, scrolls) in [(600, false), (200, true), (200, true), (600, false)] as [(CGFloat, Bool)] {
             XCTAssertEqual(LoomMenuLayout.measure(view, maxHeight: limit, screenHeight: 900, screenWidth: 900), CGSize(width: 120, height: min(300, limit)))
-            XCTAssertEqual(view.runtime.value(of: "scrolls"), .bool(scrolls))
+            XCTAssertEqual(app.value(of: "scrolls"), .bool(scrolls))
         }
     }
 
     func testMeasureCapsWideContentToTheScreenWidthAndStillScrollsWhenNeeded() throws {
         let document = try LoomCompiler.compile("state scrolls = false\nRect().frame(width: 400, height: 300).opacity(scrolls ? 1 : 0.5)")
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app)
+        let app = LoomApplicationPage(id: "menu", document: document, context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: .zero, trust: .app)
+        let view = try XCTUnwrap(app.platformView)
         XCTAssertEqual(LoomMenuLayout.measure(view, maxHeight: 600, screenHeight: 900), CGSize(width: 400, height: 300))
         XCTAssertEqual(LoomMenuLayout.measure(view, maxHeight: 600, screenHeight: 900, screenWidth: 350), CGSize(width: 150, height: 300))
-        XCTAssertEqual(view.runtime.value(of: "scrolls"), .bool(false))
+        XCTAssertEqual(app.value(of: "scrolls"), .bool(false))
         XCTAssertEqual(LoomMenuLayout.measure(view, maxHeight: 200, screenHeight: 900, screenWidth: 350), CGSize(width: 150, height: 200))
-        XCTAssertEqual(view.runtime.value(of: "scrolls"), .bool(true))
+        XCTAssertEqual(app.value(of: "scrolls"), .bool(true))
     }
 
     func testAMenuWhoseRowsFillTheWidthIsNotAsWideAsTheScreen() throws {
         let document = try LoomCompiler.compile("HStack(spacing: 0) { Rect().frame(width: 120, height: 30) Spacer() }")
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app)
+        let app = LoomApplicationPage(id: "menu", document: document, context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: .zero, trust: .app)
+        let view = try XCTUnwrap(app.platformView)
         XCTAssertEqual(LoomMenuLayout.measure(view, maxHeight: 600, screenHeight: 900, screenWidth: 900), CGSize(width: 120, height: 30))
     }
 }

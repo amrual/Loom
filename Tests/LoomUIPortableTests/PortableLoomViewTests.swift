@@ -308,7 +308,13 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         var updates = 0
         view.onUpdate = { XCTAssertGreaterThanOrEqual($0.lastLayout, 0); updates += 1 }
         view.performPresentationUpdate {
-            view.update(theme: LoomUIContext(theme: .dark, localize: { $0 }))
+            view.theme = .light
+            view.performPresentationUpdate {
+                view.update(theme: LoomUIContext(theme: .dark, localize: { $0 }))
+                view.updateNow()
+            }
+            XCTAssertTrue(view.theme.isDark)
+            XCTAssertEqual(updates, 0)
             view.updateNow()
         }
         XCTAssertEqual(updates, 1)
@@ -326,6 +332,11 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         view.needsLayout = true
         root.layoutSubtreeIfNeeded()
         XCTAssertEqual(updates, 3)
+        view.performPresentationUpdate {
+            view.updateNow()
+            view.updateNow()
+        }
+        XCTAssertEqual(updates, 4)
     }
 
     func testTextInputResponderFollowsTheMountedControl() throws {

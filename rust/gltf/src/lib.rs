@@ -194,15 +194,6 @@ pub fn read_buffers<'a>(
         resolve.map(ResourceSource::Local),
     )
 }
-pub fn ask_for_buffers(data: &[u8], options: Options, resolve: &Resolver<'_>) -> Result<()> {
-    let input = container(data, options)?;
-    buffers::ask_ahead(
-        &input.root,
-        input.bin,
-        options,
-        ResourceSource::Local(resolve),
-    )
-}
 mod math;
 mod scene;
 pub use scene::{Instances, Node, Scene, Skin};

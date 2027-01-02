@@ -1782,7 +1782,9 @@ impl Codegen<'_> {
         let Some(LoomType::Named(name)) = self.file.state.get(*slot as usize)
             .and_then(|state| self.file.state_types.get(&state.0)).map(LoomType::unwrapped) else { return Ok(()) };
         let (expected, wrong): (_, &[&str]) = match kind {
-            NodeKind::Toggle | NodeKind::CheckBox => ("bool", &["string", "int", "double", "number"]),
+            NodeKind::Toggle | NodeKind::CheckBox | NodeKind::RadioButton => {
+                ("bool", &["string", "int", "double", "number"])
+            }
             NodeKind::TextField | NodeKind::SearchField | NodeKind::TokenField | NodeKind::CodeField => {
                 ("string", &["bool", "int", "double", "number"])
             }

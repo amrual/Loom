@@ -321,7 +321,7 @@ impl Layout {
             frame(
                 h.x + self.inset() - 2.,
                 h.y + 2.,
-                self.size.x - 30. - self.clear_size.x * 2. - 5.,
+                (self.size.x - 30. - self.clear_size.x * 2. - 5.).max(0.),
                 h.height,
             )
         }

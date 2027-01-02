@@ -35,7 +35,9 @@ public final class LoomCodeEditorView: LoomHostView {
     public var theme: LoomTheme? { didSet { wearTheme() } }
 
     let page: LoomApplicationPage
+    #if LOOM_PORTABLE
     var view: LoomView! { page.view }
+    #endif
     private(set) var isFocused = false
     var completionSource = CodeCompletionSource()
     private var ink = CodeEditorInk(isDark: false)
@@ -197,7 +199,11 @@ public final class LoomCodeEditorView: LoomHostView {
             while hasRest, page.handle("rest") {}
             hasRest = false
             onChange?(text)
+        #if LOOM_PORTABLE
         case "scroll": if view?.scroll(id: values.first?.asString ?? "", toOffset: values.last?.asDouble ?? 0, animated: false) == nil { page.handle("move", values) }
+        #else
+        case "scroll": page.handle("move", values)
+        #endif
         case "focus": focus(values.first?.asString ?? "")
         case "focused": isFocused = values.first == .bool(true)
         case "save": onSave?()

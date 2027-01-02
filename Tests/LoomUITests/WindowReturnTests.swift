@@ -133,7 +133,7 @@ final class WindowReturnTests: XCTestCase {
         guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let holder = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100)), shown = window(holder)
         XCTAssertTrue(shown.isVisible)
-        let view = LoomView(document: try LoomCompiler.compile("Text(\"x\").shader(\"shimmer\", animated: true).id(\"v\")"), frame: holder.bounds, trust: .app)
+        let view = openPage(document: try LoomCompiler.compile("Text(\"x\").shader(\"shimmer\", animated: true).id(\"v\")"), frame: holder.bounds, trust: .app)
         view.updateNow()
         let shader = try XCTUnwrap(view.mountedLayer("v")?.shader)
         XCTAssertFalse(LoomShaderTicker.shared.isRunning)

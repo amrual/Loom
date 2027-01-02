@@ -5,10 +5,14 @@ import LoomCoreAnimation
 public final class LoomKeyframePlayer {
     public typealias Target = LoomKeyframePlaybackTarget<any LoomKeyframeTarget>
 
-    private let view: LoomView?
+    private let view: LoomChromePage?
 
     public init(document: Document?) {
+#if LOOM_PORTABLE
         view = document.map { LoomView(document: $0, frame: CGRect(x: 0, y: 0, width: 1, height: 1), trust: .app, startsSources: false, rendersInitially: false) }
+#else
+        view = document.map { LoomMacPageView.chrome($0, context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 1, height: 1)) }
+#endif
     }
 
     public convenience init(bundled id: String, bundle: Bundle) {

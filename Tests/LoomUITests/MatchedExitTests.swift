@@ -5,8 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class MatchedExitTests: XCTestCase {
-    private func make(blockTransition: String) throws -> LoomView {
-        let view = try loomView("""
+    private func make(blockTransition: String) throws -> LoomMacPageView {
+        let view = try openPage("""
         state big = false
         ZStack(alignment: .topLeading) {
             if big {
@@ -34,8 +34,8 @@ final class MatchedExitTests: XCTestCase {
         }
     }
 
-    private func makeUnstyled() throws -> LoomView {
-        let view = try loomView("""
+    private func makeUnstyled() throws -> LoomMacPageView {
+        let view = try openPage("""
         state big = false
         ZStack(alignment: .topLeading) {
             if big {

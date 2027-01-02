@@ -2,9 +2,13 @@ import Foundation
 import LoomCore
 
 public protocol LoomMediaSlot: AnyObject {
+    #if LOOM_PORTABLE
     func release(from view: LoomView)
-    var frame: CGRect { get }
     func rect(in view: LoomView) -> CGRect
+    #else
+    func release(from view: any LoomPageView)
+    #endif
+    var frame: CGRect { get }
     var image: String { get }
     var value: Double { get }
     var tint: ColorRef? { get }
@@ -18,8 +22,6 @@ public protocol LoomMediaSlot: AnyObject {
     var background: ColorRef? { get }
     var slotId: String { get }
     func bottom(in scroll: any LoomScrollMetrics) -> CGFloat?
-    var containerId: String? { get }
-    var mountedSize: CGSize? { get }
     var scrollViewport: (y: CGFloat, height: CGFloat)? { get }
     func hostedLayer(using factory: LoomHostedLayerFactory) -> LoomHostedLayer?
     var isMedia: Bool { get }
@@ -30,8 +32,12 @@ public protocol LoomMediaSlot: AnyObject {
 }
 
 extension Element: LoomMediaSlot {
+    #if LOOM_PORTABLE
     public func release(from view: LoomView) { _ = view.releaseNative(for: self) }
     public func rect(in view: LoomView) -> CGRect { view.rect(of: self) }
+    #else
+    public func release(from view: any LoomPageView) { _ = view.releaseNative(id: style.id) }
+    #endif
     public var image: String { style.image }
     public var value: Double { style.value }
     public var tint: ColorRef? { style.tint }
@@ -52,8 +58,6 @@ extension Element: LoomMediaSlot {
         }
         return node === scroll ? y : nil
     }
-    public var containerId: String? { layoutParent?.style.id }
-    public var mountedSize: CGSize? { appKitLayer?.bounds.size }
     public func hostedLayer(using factory: LoomHostedLayerFactory) -> LoomHostedLayer? { factory(self) }
     public var scrollViewport: (y: CGFloat, height: CGFloat)? {
         var y: CGFloat = 0, node: Element? = self

@@ -20,13 +20,13 @@ private final class PlainProbe: LoomNativeControl {
 @MainActor
 final class NativeHandoffTests: LoomUITestCase {
     func testANativeHandedOverToAnotherDocumentKeepsItsViewWithoutTheFactory() throws {
-        let source = try loomView("""
+        let source = try openPage("""
         VStack { Media("diamond").frame(width: 40, height: 40).id("flying") }.frame(width: 300, height: 300)
         """, width: 300, height: 300, trust: .app)
         let flying = PlainProbe()
         source.media = { _, _ in flying }
         var built = 0
-        let target = try loomView("""
+        let target = try openPage("""
         VStack { Spacer().frame(height: 100); Media("transfer:1").frame(width: 30, height: 30).id("slot") }.frame(width: 300, height: 300)
         """, width: 300, height: 300, trust: .app)
         target.media = { _, _ in built += 1; return PlainProbe() }
@@ -38,21 +38,21 @@ final class NativeHandoffTests: LoomUITestCase {
         target.updateNow()
         XCTAssertEqual(built, 1)
         XCTAssertTrue(flying.view.superview === source)
-        let control = try XCTUnwrap(source.releaseNativeControl(id: "flying"))
-        XCTAssertTrue(target.adoptNative(control, forElementId: "slot"))
+        XCTAssertTrue(source.releaseNative(id: "flying") === flying.view)
+        target.media = { _, _ in flying }
+        target.updateNow()
         XCTAssertEqual(built, 1)
-        let slot = try XCTUnwrap(target.element(id: "slot"))
-        XCTAssertTrue(target.nativeView(for: slot) === flying.view)
+        XCTAssertTrue(target.nativeView(id: "slot") === flying.view)
         XCTAssertTrue(flying.view.superview === target)
-        XCTAssertEqual(flying.view.frame, target.rect(of: slot))
+        XCTAssertEqual(flying.view.frame, try XCTUnwrap(target.pageRect(id: "slot")))
         source.updateNow()
         target.updateNow()
         XCTAssertTrue(flying.view.superview === target)
-        XCTAssertNil(source.nativeView(for: try XCTUnwrap(source.element(id: "flying"))))
+        XCTAssertNil(source.nativeView(id: "flying"))
     }
 
     func testAWindowOverlayHandsItsNativeToThePresenter() throws {
-        let presenter = try loomView("""
+        let presenter = try openPage("""
         VStack { Media("transfer:1").frame(width: 30, height: 30).id("slot") }.frame(width: 300, height: 300)
         """, width: 300, height: 300, trust: .app)
         presenter.media = { _, _ in PlainProbe() }
@@ -64,8 +64,10 @@ final class NativeHandoffTests: LoomUITestCase {
         """), media: { _, _ in flying }))
         XCTAssertTrue(flying.view.superview === overlay.view)
         XCTAssertEqual(overlay.rect(ofElement: "slot", in: presenter), overlay.view.convert(try XCTUnwrap(presenter.frame(ofElement: "slot")), from: presenter))
-        XCTAssertTrue(overlay.handOff(elementId: "flying", to: presenter, elementId: "slot"))
-        XCTAssertTrue(presenter.nativeView(for: try XCTUnwrap(presenter.element(id: "slot"))) === flying.view)
+        XCTAssertTrue(overlay.view.releaseNative(id: "flying") === flying.view)
+        presenter.media = { _, _ in flying }
+        presenter.updateNow()
+        XCTAssertTrue(presenter.nativeView(id: "slot") === flying.view)
         overlay.close()
         XCTAssertTrue(flying.view.superview === presenter)
     }

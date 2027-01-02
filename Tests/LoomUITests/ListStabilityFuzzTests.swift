@@ -68,7 +68,7 @@ final class ListStabilityFuzzTests: XCTestCase {
 
     func testElasticOverscrollWithFollowingHostedViews() throws {
         try run("elastic-responsive") { seed, rng in
-            let h = try ListStabilityHarness(mode: seed % 2 == 0 ? .top : .chat, spacing: 0, seed: seed, initial: initial(&rng, count: rng.int(20...300), sticky: seed % 3 == 0 ? 0.1 : 0), follows: true)
+            let h = try ListStabilityHarness(mode: seed % 2 == 0 ? .top : .chat, spacing: 0, seed: seed, initial: initial(&rng, count: rng.int(20...300), sticky: seed % 3 == 0 ? 0.1 : 0))
             h.elasticStream(&rng, steps: ListStabilityFuzzTests.steps)
             return h
         }

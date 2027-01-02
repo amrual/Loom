@@ -116,6 +116,11 @@ impl Render for Carried {
     }
 }
 
+#[cfg(test)]
+pub(super) fn picture_frame() -> Option<Bounds<Pixels>> {
+    PICTURE.with_borrow(|picture| picture.as_ref().map(|picture| picture.frame))
+}
+
 fn forget() {
     FILES.take();
     TEXT.take();
@@ -331,6 +336,12 @@ pub fn loom_host_drag_file(path: char_p::Ref<'_>) -> bool {
                 files.push(path);
             }
         });
+        if PICTURE.with_borrow(Option::is_none)
+            && let Some((image, [x, y, w, h])) = super::program::held_picture()
+        {
+            loom_host_drag_picture(image, x, y, w, h);
+            media::loom_image_close(image);
+        }
         window::redraw_for(273);
         window::loom_host_signal();
     }
@@ -407,6 +418,34 @@ mod tests {
             cx.simulate_mouse_up(point(px(130.), px(100.)), MouseButton::Left, Modifiers::default());
             assert!(!drags(cx));
             assert!(PRESS.get().is_none());
+        });
+    }
+
+    #[test]
+    fn no_tap_follows_a_file_drag() {
+        thread_local! {
+            static MOUSE: RefCell<Vec<u32>> = RefCell::default();
+        }
+        extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
+        extern "C" fn mouse(kind: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
+            MOUSE.with_borrow_mut(|mouse| mouse.push(kind));
+        }
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
+        extern "C" fn key(_: u32, _: u32, _: u32) {}
+        with_window(|cx| {
+            window::install_hooks(frame, mouse, scroll, key);
+            for (is_dragged, ends) in [(true, [4].as_slice()), (false, [2].as_slice())] {
+                press(cx);
+                if is_dragged {
+                    assert!(ask("/tmp/a.png"));
+                }
+                MOUSE.take();
+                cx.simulate_mouse_move(point(px(130.), px(100.)), HELD, Modifiers::default());
+                assert_eq!(drags(cx), is_dragged);
+                cx.simulate_mouse_up(point(px(130.), px(100.)), MouseButton::Left, Modifiers::default());
+                let heard = MOUSE.take();
+                assert_eq!(heard.into_iter().filter(|kind| matches!(kind, 2 | 4)).collect::<Vec<_>>(), ends, "{is_dragged}");
+            }
         });
     }
 

@@ -22,7 +22,7 @@ final class LoomRecording {
     }
 
     private func start(_ target: any LoomPageView) throws {
-        guard (target as? LoomView)?.traceFrame == nil, (target as? LoomMacPageView)?.traceFrame == nil else {
+        guard (target as? LoomMacPageView)?.traceFrame == nil else {
             throw LoomToolError("Cannot record a secure or already recorded view")
         }
         try trace.attach(to: target.runtime)
@@ -32,7 +32,6 @@ final class LoomRecording {
 
     func attach(_ target: any LoomPageView) throws {
         try start(target)
-        (target as? LoomView)?.traceFrame = { [weak self] in self?.capture($0) }
         (target as? LoomMacPageView)?.traceFrame = { [weak self] in self?.capture($0) }
         if trace.live { capture(target) }
     }
@@ -48,7 +47,6 @@ final class LoomRecording {
     }
 
     func detach(discard: Bool = false) {
-        (view as? LoomView)?.traceFrame = nil
         (view as? LoomMacPageView)?.traceFrame = nil
         view = nil
         if discard { trace.reset() } else { trace.detach() }
@@ -77,12 +75,12 @@ final class LoomRecording {
         sandbox.localize = { strings[$0]?.asString ?? baseLocalize($0) }
         sandbox.libraries = mocks.libraries(registry, document: document, responses: scenario.libraries)
         LoomTestState.stubActions(in: sandbox.libraries, for: document, registry: registry)
-        let view = LoomView(document: document, context: sandbox, initialState: state, frame: CGRect(origin: .zero, size: frame.size), trust: trust, startsSources: false, rendersInitially: false)
+        guard trust == .app else { return ([], []) }
+        let view = LoomMacPageView.chrome(document, context: sandbox, state: state, frame: CGRect(origin: .zero, size: frame.size), startsSources: false)
         LoomTestState.disableTimers(on: view.runtime)
         view.userInterfaceLayoutDirection = rtl ? .rightToLeft : .leftToRight
-        view.shapesOffMain = false
         view.updateNow()
-        if let scroll = frame.scroll { view.setScrollPosition(scroll) }
+        if let scroll = frame.scroll { view.holdRows(at: scroll) }
         return (view.agentTree(limit: Trace.snapshotRowLimit), view.agentTree(limit: Trace.detailTreeLimit, details: true, element: element, tokens: Trace.detailTreeTokens))
     }
 }

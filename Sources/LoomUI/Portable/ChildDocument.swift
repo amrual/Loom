@@ -29,12 +29,17 @@ public final class LoomChildDocument {
         self.configure = configure
     }
 
-    func makeView(parentTrust: LoomTrust, theme: LoomTheme, state: Value) -> any LoomPageView {
+    func makeView(parentTrust: LoomTrust, theme: LoomTheme, state: Value) -> (any LoomPageView)? {
         let trust = LoomChildDocumentPolicy.trust(self.trust, parent: parentTrust)
         let initial = LoomChildDocumentPolicy.initialState(initialState, state: state)
         var next = context ?? LoomUIContext(theme: theme, localize: { $0 })
         next.theme = theme
+        #if LOOM_PORTABLE
         let view = LoomView.openPage(id: "child", document: document, context: next, initialState: initial, images: images, media: media, layers: layers, trust: trust)
+        #else
+        guard trust == .app else { return nil }
+        let view = LoomMacPageView.chrome(document, context: next, state: initial, images: images, media: media, layers: layers)
+        #endif
         configure?(view)
         return view
     }

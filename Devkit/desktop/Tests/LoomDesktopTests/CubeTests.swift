@@ -66,9 +66,12 @@ final class CubeTests: XCTestCase {
         view.runtime.set("settle", .bool(true))
         view.runtime.set("progress", .double(1.0))
         view.updateNow()
-        XCTAssertTrue(LoomHostMotion.isRunning(in: window))
+        let settling = placedPages()
+        XCTAssertEqual(settling.count, 2)
         clock += 0.1
-        XCTAssertEqual(placedPages().count, 2)
+        let advanced = placedPages()
+        XCTAssertEqual(advanced.count, 2)
+        XCTAssertNotEqual(advanced.map { $0["opacity"] }, settling.map { $0["opacity"] })
         clock += 0.2
         let end = placedPages()
         XCTAssertEqual(end.count, 1)

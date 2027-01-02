@@ -2014,7 +2014,7 @@ public final class DesktopStage: LoomWindowSystem {
     private static func id(_ object: AnyObject) -> String { "view\(UInt(bitPattern: ObjectIdentifier(object)))" }
 
     private func collect(_ layer: SimpleLayer, at origin: CGPoint, scale outer: CGSize = CGSize(width: 1, height: 1), clip: CGRect, cuts: [Cut] = [], opacity: Double, into placed: inout [Placed]) {
-        let blend = LoomBlendMode.desktopLayerFilter(layer.compositingFilter) == nil ? nil : layer.compositingFilter
+        let blend = layer.compositingFilter.flatMap { $0.hasPrefix("plus") || $0.hasSuffix("BlendMode") ? $0 : nil }
         let shadow = layer as? LoomMenuShadowLayer, mask = layer.shownTurn == 0 && blend == nil ? shadow?.hole ?? layer.shownMask : nil
         if mask == nil, layer.needsFlattening || blend != nil && (layer.sublayers?.isEmpty == false || layer.paintedBorder != nil) {
             guard !layer.isHidden, outer.width > 0, outer.height > 0 else { return }

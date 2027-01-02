@@ -205,43 +205,36 @@ pub(crate) fn nodes(document: &Document<'_>) -> Vec<u32> {
     facts
 }
 
-/// The decoder takes only trees, so each node has one node above it.
+/// The decoder takes only trees, so each node that the page reaches has one node above it.
 fn mark_above(document: &Document<'_>, facts: &mut [u32]) {
     const NONE: u32 = u32::MAX;
+    let (root, nodes) = (document.root.0 as usize, &document.tree.nodes);
     let mut parents = vec![NONE; facts.len()];
-    for (i, node) in document.tree.nodes.iter().enumerate() {
-        for child in node
-            .children
-            .slice(&document.tree.children)
-            .unwrap_or_default()
-        {
-            if let Some(parent) = parents.get_mut(child.0 as usize) {
-                *parent = i as u32;
+    let mut pending = vec![root];
+    while let Some(at) = pending.pop() {
+        for child in children(document, at) {
+            parents[child] = at as u32;
+            if nodes[child].children.count > 0 {
+                pending.push(child);
             }
         }
     }
-    let above = |at: usize| {
-        Some(parents[at])
-            .filter(|&parent| parent != NONE)
-            .map(|parent| parent as usize)
-    };
+    let above = |at: usize| Some(parents[at]).filter(|&parent| parent != NONE).map(|parent| parent as usize);
     for i in 0..facts.len() {
-        if facts[i] & SCROLLS != 0 {
-            let mut at = i;
-            while let Some(parent) =
-                above(at).filter(|&parent| facts[parent] & HOLDS_SCROLLS == 0)
-            {
-                facts[parent] |= HOLDS_SCROLLS;
-                at = parent;
-            }
+        if facts[i] & (TIP | SCROLLS) == 0 {
+            continue;
         }
         // A tooltip counts only on a node that the page shows: one below the root.
-        if facts[i] & TIP != 0
-            && std::iter::successors(Some(i), |&at| above(at)).last()
-                == Some(document.root.0 as usize)
-        {
-            for at in std::iter::successors(Some(i), |&at| above(at)) {
-                facts[at] |= HOLDS_TOOLTIP;
+        if facts[i] & TIP != 0 && (i == root || above(i).is_some()) {
+            facts[i] |= HOLDS_TOOLTIP;
+        }
+        for (mark, holds) in [(SCROLLS, HOLDS_SCROLLS), (HOLDS_TOOLTIP, HOLDS_TOOLTIP)] {
+            let mut at = i;
+            while facts[i] & mark != 0
+                && let Some(parent) = above(at).filter(|&parent| facts[parent] & holds == 0)
+            {
+                facts[parent] |= holds;
+                at = parent;
             }
         }
     }

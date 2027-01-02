@@ -42,7 +42,7 @@ final class MediaGridZoomTests: LoomUITestCase {
         view.scroll(scroll, by: 400)
         view.updateNow()
         CATransaction.flush()
-        guard let hidden = view.element(id: "c0")?.renderObject as? LoomLayer else { return }
+        guard let hidden = view.mountedLayer("c0") else { return }
         view.runtime.set("columns", .int(6), animation: 0.3)
         view.updateNow()
         if hidden.superlayer != nil, hidden.frame.maxY < scroll.scrollOffset.y - 20 {
@@ -194,16 +194,4 @@ final class MediaGridZoomTests: LoomUITestCase {
         }
     }
 
-    func testFollowHubTracksStampsFollowsNativeControls() throws {
-        let plainView = try loomView("""
-        ZStack { Rect().fill("#3366cc").frame(width: 40, height: 40) }
-        """, width: 80, height: 80)
-        XCTAssertFalse(plainView.renderer.followHub.tracksStamps)
-
-        let fieldView = try loomView("""
-        state q = ""
-        VStack { TextField("Query", text: $q) }
-        """, width: 120, height: 60)
-        XCTAssertTrue(fieldView.renderer.followHub.tracksStamps)
-    }
 }

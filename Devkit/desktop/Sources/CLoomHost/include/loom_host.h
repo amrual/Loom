@@ -354,7 +354,6 @@ typedef struct { double x, y, width, height, scale, r, g, b, a; } LoomPageTextIm
 typedef struct { double x, y, width, height; uint32_t handle; bool in_line, covered; } LoomPageTextImage;
 typedef struct { const LoomPageTextImage *_Nonnull data; size_t length; } LoomPageTextImages;
 typedef void (*LoomPageTextImagesAsk)(const char *_Nonnull host, uint64_t generation, LoomPageTextImageRequest request);
-void loom_host_page_text_images_source(LoomPageTextImagesAsk _Nullable source);
 void loom_host_page_text_images(double width, double height, uint32_t tint, const char *_Nonnull names, LoomPageTextImages places);
 static inline void loom_host_page_text_images_set(double width, double height, uint32_t tint,
                                                   const char *_Nonnull names, const LoomPageTextImage *_Nullable places, size_t count) {
@@ -362,20 +361,17 @@ static inline void loom_host_page_text_images_set(double width, double height, u
     loom_host_page_text_images(width, height, tint, names, (LoomPageTextImages){places && count ? places : &empty, places ? count : 0});
 }
 typedef void (*LoomInlineMediaSource)(uint64_t owner, uint32_t tint, uint32_t index, uint32_t count, const char *_Nonnull name, double x, double y, double width, double height, bool covered);
-void loom_host_page_inline_media(LoomInlineMediaSource _Nullable source);
 bool loom_host_page_inline_reply(uint32_t index, uint32_t handle, double x, double y, double width, double height);
 uint64_t loom_host_page_image_child(void);
 typedef uint8_t (*LoomImageRelation)(const char *_Nonnull oldName, const char *_Nonnull newName);
-void loom_host_page_image_relation(LoomImageRelation _Nullable relation);
 void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 typedef void (*LoomPageModelSource)(const char *_Nonnull name, uint64_t ticket);
-void loom_host_page_model_source(LoomPageModelSource _Nullable source);
 bool loom_ca_scene_asset(uint64_t id, size_t width, size_t height, const uint8_t *_Nonnull data, size_t count);
 typedef struct { uint64_t version; uint32_t handle; } LoomRegisteredAsset;
 typedef LoomRegisteredAsset (*LoomPageImageVersion)(const char *_Nonnull name);
-void loom_host_page_image_versions(LoomPageImageVersion _Nullable source);
 void loom_host_page_registered_image_changed(void);
-void loom_host_page_media_source(LoomPageImageSource _Nullable source);
+void loom_host_page_media_source(LoomPageTextImagesAsk _Nullable text, LoomPageImageVersion _Nullable versions, LoomImageRelation _Nullable relation,
+                                 LoomInlineMediaSource _Nullable inlineMedia, LoomPageImageSource _Nullable source, LoomPageModelSource _Nullable models);
 void loom_host_stage_frame(float width, float height, float scale, double time, void (*_Nonnull frame)(float width, float height, float scale, double time));
 typedef struct { uint32_t rows, count, id, tint, stamp; } LoomKeptPicture;
 LoomKeptPicture loom_host_page_kept_picture(uint64_t handle, uint32_t index);
@@ -617,9 +613,6 @@ bool loom_share_show(uint32_t id, uint64_t window, const char *_Nonnull text, co
                      void (*_Nonnull reply)(uint32_t id, bool shared));
 LoomNetwork loom_network_state(void);
 void loom_network_observe(void (*_Nonnull changed)(void));
-void loom_proxy_settings(uint32_t id, void (*_Nonnull found)(uint32_t id, bool detects, const char *_Nonnull script, const char *_Nonnull proxy, const char *_Nonnull bypass));
-void loom_proxy_automatic(uint32_t id, const char *_Nonnull url, bool detects, const char *_Nonnull script, void (*_Nonnull found)(uint32_t id, const char *_Nonnull proxy));
-void loom_proxy_observe(void (*_Nullable changed)(void));
 int32_t loom_capability_access(const char *_Nonnull name);
 void loom_capability_request(uint32_t id, const char *_Nonnull name, void (*_Nonnull reply)(uint32_t id, int32_t status));
 void loom_location_find(uint32_t id, uint32_t meters, void (*_Nonnull reply)(uint32_t id, LoomPlace place));
@@ -814,6 +807,9 @@ static inline bool loom_tray_publish_menu(uint32_t connection, const char *_Nonn
     return loom_tray_publish(connection, id, title, icon, tooltip, (LoomTrayEntries){entries, count}, (LoomTrayText){text, length});
 }
 void loom_tray_withdraw(uint32_t connection);
+typedef enum : uint32_t { LoomProxyDirect, LoomProxySocks, LoomProxyHTTP, LoomProxyUnavailable } __attribute__((enum_extensibility(closed))) LoomProxyRoute;
+void loom_proxy_resolve(uint32_t id, const char *_Nonnull url, void (*_Nonnull found)(uint32_t id, LoomProxyRoute route, const char *_Nonnull host, uint16_t port));
+void loom_proxy_observe(void (*_Nullable changed)(void));
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
 typedef enum : uint32_t {
@@ -883,7 +879,6 @@ void loom_portal_inhibit(const char *_Nonnull token, const char *_Nonnull reason
 void loom_portal_access_camera(uint32_t id);
 void loom_portal_network(uint32_t id);
 void loom_portal_screencast(uint32_t id);
-void loom_portal_proxies(uint32_t id, const char *_Nonnull uri);
 void loom_portal_close(const char *_Nonnull handle);
 bool loom_portal_open(const char *_Nonnull target);
 void loom_portal_reveal(const char *_Nonnull paths);
@@ -1074,17 +1069,12 @@ typedef struct { uint8_t *data; size_t length; } LoomFrameKeyBuffer;
 
 LoomFrameAsk loom_frames_take_ask(LoomFrameKeyBuffer key);
 void loom_frames_opened(LoomPixels key, uint32_t width, uint32_t height, uint32_t frames, uint32_t rate, bool tintable);
-void loom_frames_open_failed(LoomPixels key);
 bool loom_frames_deliver(LoomFrameAsk ask, uint32_t row_bytes, LoomPixels bytes);
-void loom_frames_failed(uint64_t request);
 static inline LoomFrameAsk loom_frames_ask_into(uint8_t *_Nonnull data, size_t length) {
     return loom_frames_take_ask((LoomFrameKeyBuffer){data, length});
 }
 static inline void loom_frames_source_opened(const uint8_t *_Nonnull key, size_t length, uint32_t width, uint32_t height, uint32_t frames, uint32_t rate, bool tintable) {
     loom_frames_opened((LoomPixels){key, length}, width, height, frames, rate, tintable);
-}
-static inline void loom_frames_source_failed(const uint8_t *_Nonnull key, size_t length) {
-    loom_frames_open_failed((LoomPixels){key, length});
 }
 static inline bool loom_frames_answer(LoomFrameAsk ask, uint32_t row_bytes, const uint8_t *_Nonnull data, size_t length) {
     return loom_frames_deliver(ask, row_bytes, (LoomPixels){data, length});

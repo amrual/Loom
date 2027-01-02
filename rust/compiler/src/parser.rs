@@ -933,7 +933,12 @@ impl Parser {
         if self.is_symbol("(") {
             self.next();
             while !self.is_symbol(")") {
-                params.push(self.ident()?);
+                let at = self.loc();
+                let parameter = self.ident()?;
+                if params.contains(&parameter) {
+                    return Err(Self::error_at(format!("duplicate parameter {parameter}"), at));
+                }
+                params.push(parameter);
                 self.comma_or(")")?;
             }
             self.next();

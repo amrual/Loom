@@ -7,15 +7,20 @@ import XCTest
 final class RustFirstBounceTests: XCTestCase {
     private func withList(rows: Int, opensAtEnd: Bool = false, _ body: (EventStage, Element, () -> CGFloat?) throws -> Void) throws {
         try EventStage.open(.list((0 ..< rows).map { 30 + $0 % 7 * 5 }, opensAtEnd: opensAtEnd)) { stage in
-            try body(stage, stage.element(.scroll)) { stage.view.rustPage?.firstVisibleRow()?.place }
+            try body(stage, stage.element(.scroll)) { stage.view.visibleRows().first?.rect.minY }
         }
     }
 
-    private func pull(_ stage: EventStage, _ scroll: Element, by distance: CGFloat, atEnd: Bool = false) {
-        let edge = atEnd ? scroll.maxScrollOffset : 0
-        placeScroll(stage.view, scroll, edge + distance)
+    private func pull(_ stage: EventStage, _ scroll: Element, by distance: CGFloat, atEnd: Bool = false, previous: Int32 = 0) -> Int32 {
+        let height = scroll.frame.height, target = abs(distance)
+        let drag = Int32(ceil(target * height / (0.075 * (height - target)))) * (distance > 0 ? -1 : 1)
+        let point = CGPoint(x: scroll.frame.midX, y: scroll.frame.midY)
+        stage.clock += EventStage.frame
+        stage.view.scrollWheel(with: wheel(dy: drag - previous, phase: previous == 0 ? 1 : 2, at: stage.clock), at: point)
         stage.show()
-        XCTAssertEqual(scroll.overscroll, distance)
+        _ = stage.view.readElements()
+        XCTAssertEqual(scroll.scrollOffset.y - (atEnd ? scroll.maxScrollOffset : 0), distance)
+        return drag
     }
 
     private func checkPulls(_ distances: [CGFloat], rows: Int = 300, opensAtEnd: Bool = false) throws {
@@ -23,8 +28,9 @@ final class RustFirstBounceTests: XCTestCase {
             XCTAssertEqual(scroll.scrollOffset.y, opensAtEnd ? scroll.maxScrollOffset : 0)
             XCTAssertTrue(rows > 3 ? scroll.maxScrollOffset > 1000 : scroll.maxScrollOffset == 0)
             let rest = try XCTUnwrap(place())
+            var previous: Int32 = 0
             for distance in distances {
-                pull(stage, scroll, by: distance, atEnd: opensAtEnd)
+                previous = pull(stage, scroll, by: distance, atEnd: opensAtEnd, previous: previous)
                 XCTAssertEqual(try XCTUnwrap(place()), rest - distance, "\(distance)")
             }
         }
@@ -50,7 +56,7 @@ final class RustFirstBounceTests: XCTestCase {
                 return try sizes.map { height in
                     if inside { set(view, "bar", .int(500 - Int(height))) } else { view.window?.setContentSize(CGSize(width: 300, height: height)) }
                     stage.clock += EventStage.frame
-                    view.stepGlideReplay(EventStage.frame)
+                    _ = view.display.advance(to: stage.opened + stage.clock - EventStage.start)
                     stage.show()
                     return try ShownRows(stage)
                 }
@@ -64,13 +70,13 @@ final class RustFirstBounceTests: XCTestCase {
 
     func testAPullThatGoesOverIntoAScrollEndsWhereTheScrollEnds() throws {
         try withList(rows: 300) { stage, scroll, place in
-            pull(stage, scroll, by: -40)
+            _ = pull(stage, scroll, by: -40)
             for offset in [10, 300, 25] as [CGFloat] {
-                placeScroll(stage.view, scroll, offset)
+                stage.view.scroll(scroll, toOffset: offset)
                 stage.show()
-                let row = try XCTUnwrap(stage.view.rustPage?.firstVisibleRow())
+                let row = try XCTUnwrap(stage.view.visibleRows().first)
                 let above = (0 ..< row.index).reduce(CGFloat(0)) { $0 + CGFloat(30 + $1 % 7 * 5) }
-                XCTAssertEqual(row.place, above - offset, accuracy: 0.01, "\(offset)")
+                XCTAssertEqual(row.rect.minY, above - offset, accuracy: 0.01, "\(offset)")
             }
         }
     }

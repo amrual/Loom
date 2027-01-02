@@ -3413,50 +3413,6 @@ fn desktop_recipes_run_through_the_headless_commands() {
     }
 }
 
-fn host_response(root: &std::path::Path, args: &[&str]) -> loom_tools::Value {
-    let arguments = std::iter::once("loomc")
-        .chain(args.iter().copied())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let output = loom_tools::arguments::launch(&arguments, root, "loomc", &[]).unwrap();
-    json::parse(&output).unwrap()
-}
-
-#[test]
-fn host_redirects_commands_and_names_the_remaining_desktop_options() {
-    let dir = support::Folder::new();
-    for name in [
-        "test", "tree", "validate", "run", "profile", "budget", "record", "shot", "query",
-        "previews", "task", "bench", "new", "check", "contract-test", "graph", "diff", "find", "ast", "docs",
-    ] {
-        let reply = host_response(&dir, &[name, "screen.loom"]);
-        let expected = match name {
-            "shot" | "query" | "previews" => format!(
-                "loomc {name} is only in the macOS loomc. On Linux and Windows use LoomDesktop --{name} from Devkit/desktop\n"
-            ),
-            "task" | "bench" => format!("loomc {name} is only in the macOS loomc\n"),
-            _ => format!("Use the Rust compiler for this command: loomc {name}\n"),
-        };
-        assert_eq!(reply.integer("exitCode"), Some(2), "{name}");
-        assert_eq!(reply.string("stderr"), Some(expected.as_str()));
-        assert_eq!(reply.string("stdout"), Some(""));
-    }
-}
-
-#[test]
-fn host_redirect_is_one_json_object_on_stdout() {
-    let dir = support::Folder::new();
-    let reply = host_response(&dir, &["test", "screen.loom", "--json"]);
-    assert_eq!(reply.integer("exitCode"), Some(2));
-    assert_eq!(reply.string("stderr"), Some(""));
-    let report = json::parse(reply.string("stdout").unwrap()).unwrap();
-    assert_eq!(report.field("ok"), &loom_tools::Value::Bool(false));
-    assert_eq!(
-        report.string("error"),
-        Some("Use the Rust compiler for this command: loomc test")
-    );
-}
-
 #[test]
 fn editor_panels_open_with_their_initial_bindings() {
     let fixtures =
@@ -3670,6 +3626,17 @@ ScrollView {
 }
 
 #[test]
+fn a_tap_with_only_x_fails_once() {
+    let dir = document_cases(&[
+        ("status.loom", r#"Text("Ready").onTap { emit("tapped") }.id("title")"#),
+        ("status.test.loom", r#"test "half a point" { tap("title", x: 3) }"#),
+    ]);
+    let report = runner::run(&dir.join("status.loom"), &Environment::default(), None, None).unwrap();
+    assert_eq!(report.failed(), 1);
+    assert!(report.summary().contains("x and y together"));
+}
+
+#[test]
 fn developer_fixtures_count_haptics_and_reject_partial_points() {
     let dir = document_cases(&[
         (
@@ -3868,4 +3835,456 @@ fn a_timer_is_reported_only_when_its_block_never_runs() {
         let found = compile(&page, &options).unwrap().warnings;
         assert_eq!((runs, found.is_empty()), (expected, expected), "{timer}: {found:?}");
     }
+}
+
+#[test]
+fn a_collapsing_header_tracks_scroll_and_content_size() {
+    let dir = document_cases(&[
+        ("header.loom", r#"
+        state y = 0
+        state g = ["width": 0, "height": 0]
+        state rows = map(range(60), i => ["id": i + 1])
+        func p(v) = clamp(v / 140, 0, 1)
+        VStack(spacing: 0) {
+            VStack(spacing: 6) {
+                Circle().fill(.accent).frame(width: 96 - 64 * p(y), height: 96 - 64 * p(y)).id("avatar")
+                Text("Alex Morgan").opacity(1 - p(y))
+            }.frame(height: 200 - 144 * p(y)).fillWidth().id("header")
+            ScrollView(offset: $y) {
+                List { for r in rows key r.id { Text("Row \(r.id)").padding(h: 16, v: 12).fillWidth().id("r-\(r.id)") } }
+            }.grow().geometry($g).id("scroll")
+            Text("w \(g.width) h \(g.height) y \(y)").id("info")
+        }
+        "#),
+        ("header.test.loom", r#"
+        test "header follows the real scroll offset" {
+            expect(element("header").frame.height == 200 && element("avatar").frame.width == 96)
+            scroll(70, id: "scroll")
+            expect(state("y") == 70)
+            expect(element("header").frame.height == 128 && element("avatar").frame.width == 64)
+            scroll(500, id: "scroll")
+            expect(element("header").frame.height == 56 && element("avatar").frame.width == 32)
+        }
+        test "geometry publishes the scroll size" {
+            expect(state("g").width > 0 && state("g").contentHeight > 1000)
+        }
+        "#),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.0.len(), 2, "{}", report.summary());
+    assert_eq!(report.failed(), 0, "{}", report.summary());
+}
+
+#[test]
+fn a_chat_jumps_to_new_rows_and_unbuilt_history() {
+    let dir = document_cases(&[
+        ("chat.loom", r#"
+        import scroll
+        state rows = map(range(300), i => ["id": i + 1])
+        state g = ["fromBottom": 0]
+        state unread = 0
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
+                ScrollView(anchor: .bottom) {
+                    List { for r in rows key r.id { Text("Row \(r.id)").frame(height: 30).fillWidth().id("r-\(r.id)") } }
+                }.grow().geometry($g).id("s")
+                Button("add") {
+                    rows.append(["id": count(rows) + 1])
+                    if g.fromBottom > 40 { unread += 1 } else { scroll.to("s", "bottom") }
+                }.id("add")
+            }
+            if g.fromBottom > 40 {
+                Button("Jump \(unread)") { unread = 0; scroll.to("s", "bottom") }.padding(12).id("jump")
+            }
+        }
+        on go() { scroll.to("r-5", "top", false) }
+        "#),
+        ("chat.test.loom", r#"
+        test "opens at the bottom, no jump button" {
+            expect(element("r-300").visible && !element("r-1").exists)
+            expect(!element("jump").exists)
+        }
+        test "scrolled up shows the jump button; jump returns to the bottom" {
+            scroll(-3000, id: "s")
+            expect(element("jump").exists && !element("r-300").visible)
+            tap("add")
+            expect(element("jump").text == "Jump 1" || state("unread") == 1)
+            tap("jump")
+            expect(state("unread") == 0)
+            advance(1000)
+            expect(element("r-301").visible && !element("jump").exists)
+        }
+        test "scroll.to a row far above realises it" {
+            handle("go")
+            expect(element("r-5").visible)
+        }
+        "#),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.0.len(), 3, "{}", report.summary());
+    assert_eq!(report.failed(), 0, "{}", report.summary());
+}
+
+#[test]
+fn a_lazy_grid_sizes_its_columns_from_geometry() {
+    let dir = document_cases(&[
+        ("grid.loom", r#"
+        state items = map(range(300), i => ["id": i + 1])
+        state size = ["width": 0, "height": 0]
+        func columns(w) = w >= 800 ? 5 : (w >= 500 ? 4 : 3)
+        ScrollView {
+            LazyGrid(columns: columns(size.width), spacing: 2, rowSpacing: 2) {
+                for it in items key it.id { Rect().fill(.accent).frame(width: "100%").aspect(1).id("tile-\(it.id)") }
+            }.fillWidth().id("grid")
+        }.geometry($size).id("s")
+        "#),
+        ("grid.test.loom", r#"
+        test "three columns at 400 pt, lazy" {
+            expect(element("tile-3").frame.y == element("tile-1").frame.y && element("tile-4").frame.y > element("tile-1").frame.y)
+            expect(!element("tile-300").exists)
+            expect(element("tile-1").frame.width == element("tile-1").frame.height)
+        }
+        "#),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.0.len(), 1, "{}", report.summary());
+    assert_eq!(report.failed(), 0, "{}", report.summary());
+}
+
+#[test]
+fn a_menu_reads_root_and_local_points_without_shadowing_state() {
+    let dir = document_cases(&[
+        ("menu.loom", r#"
+        state menu = ["open": false, "x": 0, "y": 0, "id": ""]
+        state x = 7
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 8) {
+                for i in range(5) {
+                    Text("Message \(i)").padding(12).fillWidth().background(.card)
+                        .onMenu { menu = ["open": true, "x": rootX, "y": rootY, "id": "m\(i)", "lx": x, "ly": y] }.id("m\(i)")
+                }
+                Text("other").onMenu { x = x + 1 }.id("other")
+            }.padding(16)
+            if menu.open {
+                Rect().fill(.clear).onTap { menu = ["open": false, "x": 0, "y": 0, "id": ""] }.id("scrim")
+                VStack(spacing: 0) {
+                    Button("Reply") { menu.open = false }.id("reply")
+                    Button("Copy") { menu.open = false }.id("copy")
+                }.padding(6).background(.surface).cornerRadius(8).shadow().offset(x: menu.x, y: menu.y).id("popup")
+            }
+        }
+        "#),
+        ("menu.test.loom", r#"
+        test "the menu opens at the pointer" {
+            menu("m2", x: 30, y: 10)
+            expect(state("menu").open && state("menu").id == "m2")
+            expect(state("menu").ly == 10 && state("menu").lx == 7)
+            expect(state("menu").x == element("m2").frame.x + 30 && state("menu").y == element("m2").frame.y + 10)
+        }
+        test "an onMenu that uses a state named x keeps the state" {
+            menu("other")
+            expect(state("x") == 8)
+        }
+        "#),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.0.len(), 2, "{}", report.summary());
+    assert_eq!(report.failed(), 0, "{}", report.summary());
+}
+
+#[test]
+fn a_viewer_handles_navigation_modifiers_and_escape() {
+    let dir = document_cases(&[
+        ("viewer.loom", r#"
+        state open = true
+        state index = 3
+        state last = ""
+        VStack {
+            if open {
+                Text("Photo \(index)").font(.title).id("photo")
+            } else {
+                Text("Grid").id("grid")
+            }
+            Text(last).id("last")
+        }
+        on key(name, mods) {
+            last = name + (count(mods) > 0 ? "+" + mods[0] : "")
+            if name == "left" { index = max(0, index - 1) }
+            else if name == "right" { index = min(9, index + 1) }
+            else if name == "escape" { open = false }
+            else if name == "end" { index = 9 }
+        }
+        "#),
+        ("viewer.test.loom", r#"
+        test "arrows step and Escape closes" {
+            key("right")
+            key("right")
+            expect(state("index") == 5)
+            key("left")
+            expect(state("index") == 4 && element("photo").text == "Photo 4")
+            key("shift+left")
+            expect(state("last") == "left+shift")
+            key("end")
+            expect(state("index") == 9)
+            key("escape")
+            expect(!state("open") && element("grid").exists)
+        }
+        "#),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.0.len(), 1, "{}", report.summary());
+    assert_eq!(report.failed(), 0, "{}", report.summary());
+}
+
+const FUNCTION_PAGE: &str = r#"
+    import time
+    state unit = "bot"
+    state peers = [["name": "Ann", "online": true], ["name": "Bo", "online": false], ["name": "Cy", "online": true]]
+    let suffix = "s"
+    func unitFor(n) = n == 1 ? unit : unit + suffix
+    func statusText(info) = info.kind == "bot" ? "\(info.count) \(unitFor(info.count))" : "\(info.count) members"
+    func onlineNames(limit) {
+        let names = map(filter(peers, p => p.online), p => upper(p.name))
+        return join(slice(names, 0, limit), ", ")
+    }
+    func clamp(x, lo, hi) = "document clamp"
+    func half(n: int) -> double = n / 2.0
+    func pair(a, b) = [a, b, ["sum": a + b]]
+    func unused() = 42
+    func applyLabel(value, formatLabel: fn) = formatLabel(value)
+    func reset() { unit = "bot" }
+    async func load() { await time.sleep(10) }
+    on rename(name) { unit = name }
+    VStack {
+        Text(statusText(["kind": "bot", "count": 2])).id("status")
+        Text(onlineNames(5)).id("online")
+    }
+"#;
+
+#[test]
+fn document_functions_accept_literals_state_and_scenario_expectations() {
+    let dir = document_cases(&[
+        ("c.loom", FUNCTION_PAGE),
+        ("c.mock.json", r#"{"scenarios": {"renamed": {"actions": [{"set": {"unit": "user"}}, {"expect": "statusText([\"kind\": \"bot\", \"count\": 2]) == \"2 users\""}]}}}"#),
+        ("c.test.loom", r#"
+        test "record argument" {
+            expect(statusText(["kind": "bot", "count": 3]) == "3 bots")
+            expect(statusText(["kind": "bot", "count": 1]) == "1 bot")
+            expect(statusText(["kind": "group", "count": 7]) == "7 members")
+        }
+        test "reads state and lets" {
+            set(unit: "user")
+            expect(unitFor(2) == "users")
+            handle("rename", args: ["admin"])
+            expect(unitFor(1) == "admin" && unitFor(4) == "admins")
+        }
+        test "lambdas and locals" {
+            expect(onlineNames(5) == "ANN, CY")
+            expect(onlineNames(1) == "ANN")
+            set(peers: [])
+            expect(onlineNames(5) == "")
+        }
+        test "document beats a newer built-in" {
+            expect(clamp(5, 0, 3) == "document clamp")
+        }
+        test "numbers lists and records" {
+            expect(half(3) == 1.5)
+            expect(pair(1, 2) == [1, 2, ["sum": 3]])
+            expect(pair(1, 2)[2].sum == 3)
+            expect(unused() == 42)
+        }
+        test "explicit call" {
+            expect(call("statusText", [["kind": "bot", "count": 3]]) == "3 bots")
+            expect(call("unused") == 42)
+            expect(call("clamp", [1, 2, 3]) == "document clamp")
+        }
+        test "arguments from state" {
+            set(unit: unitFor(5))
+            expect(state("unit") == "bots")
+            expect(statusText(["kind": "bot", "count": count(state("peers"))]) == "3 botss")
+        }
+        test "renamed" {
+            scenario("renamed")
+            expect(unitFor(2) == "users")
+        }
+        "#),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "8 passed, 0 failed");
+}
+
+#[test]
+fn function_failures_report_values_and_reject_invalid_calls() {
+    let dir = document_cases(&[
+        ("c.loom", FUNCTION_PAGE),
+        ("c.test.loom", r#"
+        test "wrong" {
+            expect(statusText(["kind": "bot", "count": 3]) == "3 bot")
+        }
+        test "arity" { expect(unitFor(1, 2) == "") }
+        test "handler" { expect(rename("x") == nil) }
+        test "action" { expect(reset() == nil) }
+        test "async" { expect(load() == nil) }
+        test "higher order" { expect(applyLabel(1, 2) == nil) }
+        test "library" { expect(time.now() == nil) }
+        test "unknown" { expect(shownCount() == 3) }
+        test "call form" { expect(call(1) == nil) }
+        test "call list" { expect(call("unitFor", 1) == nil) }
+        "#),
+    ]);
+    let report = cli_tests(&dir, &["c.loom"]);
+    let cases = report.field("tests").as_list().unwrap();
+    let error = |name| cases.iter().find(|t| t.string("name") == Some(name)).unwrap().string("error").unwrap();
+    assert_eq!(error("wrong"), r#"expectation failed: statusText(["kind": "bot", "count": 3]) == "3 bot": statusText(["kind": "bot", "count": 3]) is "3 bots", expected "3 bot""#);
+    assert_eq!(error("arity"), "unitFor takes 1 argument, the test passes 2");
+    for (name, reason) in [
+        ("handler", r#"rename is an on handler, and a test expression calls only pure functions; run it with handle("rename", args: […])"#),
+        ("action", "reset is an action function"),
+        ("async", "load is an async func"),
+        ("higher order", "applyLabel takes a function argument"),
+        ("library", "time.now is a library function"),
+        ("unknown", "unknown function shownCount in a test: the document has no func shownCount."),
+        ("call form", "call takes a function name and a list of arguments"),
+        ("call list", r#"the arguments of call("unitFor", …) must be a list"#),
+    ] {
+        assert!(error(name).starts_with(reason), "{name}: {}", error(name));
+    }
+}
+
+#[test]
+fn a_module_fixture_can_call_local_functions_and_report_a_mismatch() {
+    let dir = document_cases(&[
+        ("m.loom", "func double(n) = n * 2\nfunc label(n) = \"x\" + str(double(n))\n"),
+        ("m.test.loom", r#"test "module" { expect(label(2) == "x4") }
+test "fails" { expect(double(1) == 3) }"#),
+    ]);
+    let report = runner::run(&dir.join("m.test.loom"), &Environment::default(), None, None).unwrap();
+    assert_eq!(report.0.len(), 2);
+    assert_eq!(report.failed(), 1);
+    assert!(report.summary().contains("fails: expectation failed: double(1) == 3"), "{}", report.summary());
+}
+
+const MOVABLE_ROWS: &str = r#"
+    state items = [["id": 1, "t": "A", "missed": true], ["id": 2, "t": "B", "missed": false], ["id": 3, "t": "C", "missed": true], ["id": 4, "t": "D", "missed": false]]
+    state moves = []
+    func moved(l, from, to) {
+        let rest = slice(l, 0, from) + slice(l, from + 1, count(l))
+        return slice(rest, 0, to) + [l[from]] + slice(rest, to, count(rest))
+    }
+    func visible(l, q) = l
+    on move(from, to) { items = moved(items, from, to); moves.append([from, to]) }
+    ScrollView {
+        List {
+            for it in items key it.id {
+                Text(it.t).padding(12).fillWidth().moveDisabled(it.id == 4).id("row-\(it.id)")
+            }.onMove { emit("move", from, to) }
+        }
+    }.grow()
+"#;
+
+#[test]
+fn moving_a_row_uses_its_final_index_and_explains_unavailable_moves() {
+    let dir = document_cases(&[
+        ("r.loom", MOVABLE_ROWS),
+        ("r.test.loom", r#"
+        test "down" {
+            move("row-1", to: 2)
+            expect(state("items")[2].id == 1 && state("items")[0].id == 2 && state("items")[1].id == 3)
+            expect(state("moves")[0] == [0, 2])
+            expect(element("row-1").frame.y > element("row-3").frame.y)
+        }
+        test "up" {
+            move("row-3", to: 0)
+            expect(state("items")[0].id == 3)
+        }
+        test "out of range" { move("row-1", to: 9) }
+        test "fixed" { move("row-4", to: 0) }
+        test "no loop" { move("nothing", to: 0) }
+        test "form" { move("row-1") }
+        "#),
+    ]);
+    let report = cli_tests(&dir, &["r.loom"]);
+    let cases = report.field("tests").as_list().unwrap();
+    let error = |name| cases.iter().find(|t| t.string("name") == Some(name)).unwrap().string("error");
+    assert_eq!(error("down"), None);
+    assert_eq!(error("up"), None);
+    assert_eq!(error("out of range"), Some("cannot move #row-1: index 9 is outside 0…2, where its row can move"));
+    assert_eq!(error("fixed"), Some("cannot move #row-4: its row cannot move (.moveDisabled)"));
+    assert!(error("no loop").unwrap().starts_with("cannot move #nothing: no element has this id"));
+    assert_eq!(error("form"), Some(r#"move takes a row id and its new index: move("row-id", to: 2)"#));
+}
+
+#[test]
+fn test_expressions_describe_supported_syntax_and_commands() {
+    let dir = document_cases(&[
+        ("r.loom", MOVABLE_ROWS),
+        ("r.test.loom", r#"test "document function" {
+    expect(count(visible(state("items"), "cat")) == 2)
+}
+test "unknown" {
+    expect(shownCount() == 3)
+}
+test "each op" {
+    expect(count(filter(state("items"), "missed")) == 2)
+}
+test "lambda" {
+    expect(count(where(state("items"), x => x.missed, true)) == 2)
+}
+test "where" {
+    expect(count(where(state("items"), "missed", true)) == 2)
+}
+test "drag" { drag("row-1") }
+"#),
+    ]);
+    let report = cli_tests(&dir, &["r.loom"]);
+    let cases = report.field("tests").as_list().unwrap();
+    let error = |name| cases.iter().find(|t| t.string("name") == Some(name)).unwrap().string("error");
+    assert_eq!(error("document function"), Some(r#"expectation failed: count(visible(state("items"), "cat")) == 2: count(visible(state("items"), "cat")) is 4, expected 2"#));
+    assert!(error("unknown").unwrap().starts_with("unknown function shownCount in a test: the document has no func shownCount. A test expression holds literals"));
+    assert!(error("each op").unwrap().starts_with(r#"8:18: filter takes a lambda (x => …), which a test expression cannot hold; count matching records with count(where(list, "field", value))"#));
+    assert!(error("lambda").unwrap().starts_with("11:40: a test expression cannot hold a lambda"));
+    assert_eq!(error("where"), None);
+    assert!(cases.iter().filter_map(|t| t.string("error")).all(|e| !e.contains("positional arguments")));
+    assert_eq!(error("drag"), Some("unknown test command drag; commands: scenario, set, tap, select, menu, type, focus, key, scroll, swipe, move, handle, advance, expect, expectEvent, expectCall"));
+}
+
+#[test]
+fn a_watched_status_restarts_its_timer_when_the_flags_change() {
+    let dir = document_cases(&[
+        ("tip.loom", r#"state weak = false
+state battery = false
+state statusTick = 0
+state job = nil
+state created = 0
+func statusFlagsKey(w, b) = (w ? "w" : "") + (b ? "b" : "")
+func shownKind(w, b, t) = w && b ? (t % 2 == 0 ? "weak" : "battery") : (w ? "weak" : (b ? "battery" : ""))
+VStack {
+    if shownKind(weak, battery, statusTick) != "" {
+        Text(shownKind(weak, battery, statusTick)).onAppear { created += 1 }.id("tip")
+    }
+}.onChange(of: statusFlagsKey(weak, battery)) {
+    statusTick = 0
+    job.cancel()
+    job = every(4) { statusTick += 1 }
+}"#),
+        ("tip.test.loom", r#"test "restarts the alternation when the set changes" {
+    set(weak: true)
+    expect(element("tip").text == "weak")
+    set(battery: true)
+    expect(statusTick == 0)
+    advance(4000)
+    expect(element("tip").text == "battery")
+    advance(4000)
+    expect(element("tip").text == "weak")
+    advance(4000)
+    expect(statusTick == 3)
+    set(weak: false)
+    expect(statusTick == 0)
+    expect(element("tip").text == "battery")
+    advance(4000)
+    expect(statusTick == 1)
+}"#),
+    ]);
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed");
 }

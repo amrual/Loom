@@ -204,6 +204,21 @@ Text("hi").colorEffect("wash", passes: [["shader": "other"]])"#);
 }
 
 #[test]
+fn shader_pass_rejects_place_shader() {
+    let source = r#"shader wash """
+LOOM_COLOR_EFFECT(wash) { return color; }
+"""
+shader other """
+LOOM_PLACE(other) { return float4x4(1); }
+"""
+Text("hi").colorEffect("wash", passes: [["shader": "other"]])"#;
+    assert_diagnostic_contains(
+        source,
+        "other is a LOOM_PLACE shader; a shader pass takes a colour, distortion, layer or fill shader",
+    );
+}
+
+#[test]
 fn shader_material_checks_argument_count_and_types() {
     for (args, expected) in [
         (r##"["#ff0000", 1]"##, "reads 1 argument but gets 2"),

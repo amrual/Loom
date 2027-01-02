@@ -118,31 +118,26 @@ pub fn blur_reduced(bytes: &[u8], [source_width, source_height]: [usize; 2], [wi
         extend(&mut pixels, source_width, source_height, within);
     }
     if smaller {
-        let input = bytes.as_chunks::<4>().0;
-        let across = source_width as f32 / width as f32;
-        let down = source_height as f32 / height as f32;
-        let source = pixels.as_chunks_mut::<4>().0;
-        for index in 0..width * height {
-            let mut color = [0.; 4];
-            let left = (index % width) as f32 * across;
-            let top = (index / width) as f32 * down;
-            let right = left + across;
-            let bottom = top + down;
-            for y in top.floor() as usize..(bottom.ceil() as usize).min(source_height) {
-                let dy = bottom.min(y as f32 + 1.) - top.max(y as f32);
-                for x in left.floor() as usize..(right.ceil() as usize).min(source_width) {
-                    let dx = right.min(x as f32 + 1.) - left.max(x as f32);
-                    let weight = dx * dy / (across * down);
-                    let at = y * source_width + x;
-                    let pixel = if direct { crate::grid::color(input[at]) } else { source[at] };
-                    for (sum, component) in color.iter_mut().zip(pixel) {
-                        *sum += weight * component;
-                    }
-                }
-            }
-            source[index] = color;
+        if direct {
+            let levels = &*BYTE_COLORS;
+            reduce_plane(
+                bytes.as_chunks::<4>().0,
+                [source_width, source_height],
+                pixels.as_chunks_mut::<4>().0,
+                [width, height],
+                |pixel| pixel.map(|value| levels[usize::from(value)]),
+            );
+        } else {
+            let mut reduced = vec![[0.0; 4]; width * height];
+            reduce_plane(
+                pixels.as_chunks::<4>().0,
+                [source_width, source_height],
+                &mut reduced,
+                [width, height],
+                |pixel| pixel,
+            );
+            pixels = reduced.into_flattened();
         }
-        pixels.truncate(width * height * 4);
     }
     if !blur(&mut pixels, width, height, &look) {
         return None;
@@ -318,6 +313,105 @@ fn each_color(pixels: &mut [f32], change: impl Fn(f32) -> f32 + Sync) {
     });
 }
 
+struct Span {
+    start: usize,
+    end: usize,
+    first: f32,
+    last: f32,
+}
+
+fn reduce_spans(source: usize, target: usize, scale: f32) -> Vec<Span> {
+    (0..target)
+        .map(|index| {
+            let low = index as f32 * scale;
+            let high = low + scale;
+            let start = low.floor() as usize;
+            let end = (high.ceil() as usize).min(source);
+            let first = if start < end {
+                high.min(start as f32 + 1.0) - low.max(start as f32)
+            } else {
+                0.0
+            };
+            let last = if start + 1 < end {
+                let at = end - 1;
+                high.min(at as f32 + 1.0) - low.max(at as f32)
+            } else {
+                0.0
+            };
+            Span { start, end, first, last }
+        })
+        .collect()
+}
+
+fn reduce_plane<T: Copy + Sync>(
+    input: &[T],
+    [source_width, source_height]: [usize; 2],
+    output: &mut [[f32; 4]],
+    [width, height]: [usize; 2],
+    read: impl Fn(T) -> [f32; 4] + Sync,
+) {
+    let across = source_width as f32 / width as f32;
+    let down = source_height as f32 / height as f32;
+    let area = across * down;
+    let exact_spans = source_width <= (1 << 24) && source_height <= (1 << 24);
+    let xs = reduce_spans(source_width, width, across);
+    let worker_count = workers(source_width.saturating_mul(source_height), height);
+    let chunk_rows = height.div_ceil(worker_count);
+    share(
+        output.chunks_mut(chunk_rows * width).enumerate(),
+        worker_count,
+        |(part, rows)| {
+            let base_y = part * chunk_rows;
+            for (local_y, out_row) in rows.chunks_exact_mut(width).enumerate() {
+                let top = (base_y + local_y) as f32 * down;
+                let bottom = top + down;
+                let y0 = top.floor() as usize;
+                let y1 = (bottom.ceil() as usize).min(source_height);
+                for y in y0..y1 {
+                    let dy = bottom.min(y as f32 + 1.0) - top.max(y as f32);
+                    let mid_w = dy / area;
+                    let row = &input[y * source_width..][..source_width];
+                    for (ox, (color, span)) in out_row.iter_mut().zip(&xs).enumerate() {
+                        if span.start >= span.end {
+                            continue;
+                        }
+                        if exact_spans {
+                            let w0 = if span.first == 1.0 { mid_w } else { span.first * dy / area };
+                            for (sum, component) in color.iter_mut().zip(read(row[span.start])) {
+                                *sum += w0 * component;
+                            }
+                            if span.start + 1 < span.end {
+                                for &pixel in &row[span.start + 1..span.end - 1] {
+                                    for (sum, component) in color.iter_mut().zip(read(pixel)) {
+                                        *sum += mid_w * component;
+                                    }
+                                }
+                                let w1 = if span.last == 1.0 { mid_w } else { span.last * dy / area };
+                                for (sum, component) in color.iter_mut().zip(read(row[span.end - 1])) {
+                                    *sum += w1 * component;
+                                }
+                            }
+                        } else {
+                            let left = ox as f32 * across;
+                            let right = left + across;
+                            for (x, &pixel) in (span.start..span.end).zip(&row[span.start..span.end]) {
+                                let dx = right.min(x as f32 + 1.0) - left.max(x as f32);
+                                let weight = dx * dy / area;
+                                for (sum, component) in color.iter_mut().zip(read(pixel)) {
+                                    *sum += weight * component;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    );
+}
+
+static BYTE_COLORS: LazyLock<[f32; 256]> =
+    LazyLock::new(|| std::array::from_fn(|value| crate::grid::color([value as u8; 4])[0]));
+
 static LINEAR_POWER: LazyLock<Power> = LazyLock::new(|| Power::new(2.4));
 static GAMMA_POWER: LazyLock<Power> = LazyLock::new(|| Power::new(1.0 / 2.4));
 static LINEAR_STEPS: LazyLock<[f32; 256]> = LazyLock::new(|| {
@@ -386,6 +480,65 @@ mod tests {
         to_gamma(&mut pixels);
         for (a, b) in pixels.iter().zip(&original) {
             assert!((a - b).abs() < 1e-5, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn reduce_plane_matches_naive_box_average_bit_for_bit() {
+        let cases = [
+            ([257, 19], [64, 7]),
+            ([128, 64], [32, 16]),
+            ([65, 33], [17, 11]),
+            ([16, 16], [16, 1]),
+            ([16, 16], [1, 16]),
+            ([16, 16], [1, 1]),
+            ([31, 29], [30, 28]),
+        ];
+        for ([sw, sh], [w, h]) in cases {
+            let mut state = 0x1234_5678u32;
+            let bytes: Vec<u8> = (0..sw * sh * 4)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (state >> 24) as u8
+                })
+                .collect();
+            let across = sw as f32 / w as f32;
+            let down = sh as f32 / h as f32;
+            let input_px = bytes.as_chunks::<4>().0;
+            let mut expected = vec![[0.0f32; 4]; w * h];
+            for index in 0..w * h {
+                let mut color = [0.0f32; 4];
+                let left = (index % w) as f32 * across;
+                let top = (index / w) as f32 * down;
+                let right = left + across;
+                let bottom = top + down;
+                for y in top.floor() as usize..(bottom.ceil() as usize).min(sh) {
+                    let dy = bottom.min(y as f32 + 1.0) - top.max(y as f32);
+                    for x in left.floor() as usize..(right.ceil() as usize).min(sw) {
+                        let dx = right.min(x as f32 + 1.0) - left.max(x as f32);
+                        let weight = dx * dy / (across * down);
+                        let pixel = crate::grid::color(input_px[y * sw + x]);
+                        for (sum, component) in color.iter_mut().zip(pixel) {
+                            *sum += weight * component;
+                        }
+                    }
+                }
+                expected[index] = color;
+            }
+            let levels = &*BYTE_COLORS;
+            let mut actual_bytes = vec![[0.0f32; 4]; w * h];
+            reduce_plane(input_px, [sw, sh], &mut actual_bytes, [w, h], |pixel| {
+                pixel.map(|value| levels[usize::from(value)])
+            });
+            for (i, (a, b)) in actual_bytes.as_flattened().iter().zip(expected.as_flattened()).enumerate() {
+                assert_eq!(a.to_bits(), b.to_bits(), "byte path {sw}x{sh}->{w}x{h} at {i}");
+            }
+            let float_src: Vec<[f32; 4]> = input_px.iter().copied().map(crate::grid::color).collect();
+            let mut actual_floats = vec![[0.0f32; 4]; w * h];
+            reduce_plane(&float_src, [sw, sh], &mut actual_floats, [w, h], |pixel| pixel);
+            for (i, (a, b)) in actual_floats.as_flattened().iter().zip(expected.as_flattened()).enumerate() {
+                assert_eq!(a.to_bits(), b.to_bits(), "float path {sw}x{sh}->{w}x{h} at {i}");
+            }
         }
     }
 }

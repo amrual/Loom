@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomUI
 
 final class ProgressTests: XCTestCase {
-    func view(_ source: String) throws -> LoomView {
+    func view(_ source: String) throws -> LoomMacPageView {
         return try rendered(source, width: 100, height: 100, encoded: true)
     }
 
@@ -17,14 +17,14 @@ final class ProgressTests: XCTestCase {
         for seek in [1e300, -1e300, Double.infinity, Double.nan] {
             v.runtime.set("seek", .double(seek))
             v.updateNow()
-            XCTAssertNotNil(v.rustPage)
+            XCTAssertTrue(v.isLive)
         }
     }
 }
 
-func linearBarState(_ view: LoomView, id: String) throws -> (progress: CGFloat, wait: Double) {
-    let page = try XCTUnwrap(view.rustPage)
-    page.flushPendingSync()
+func linearBarState(_ view: LoomMacPageView, id: String) throws -> (progress: CGFloat, wait: Double) {
+    let page = try XCTUnwrap(view.session.handle)
+    view.updateNow()
     var bar = try XCTUnwrap(page.observe([.string("linearBar"), .string(id)]))
     let wait = try XCTUnwrap(bar.double())
     XCTAssertEqual(bar.byte(), 0)
@@ -84,7 +84,7 @@ final class RustPageProgressTests: RustPageTestCase {
     """
 
     func testProgressLayersAreReleased() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         try autoreleasepool {
             let hand = try playPage("""
             state s = "fetching"
@@ -110,13 +110,13 @@ final class RustPageProgressTests: RustPageTestCase {
 
     func testRingsSettleWhereverTheyAreInTheScroll() throws {
         _ = try playPage(rings, size: CGSize(width: 100, height: 100)) { hand in
-            let view = hand.view, page = try XCTUnwrap(view.rustPage)
+            let view = hand.view
             let scroll = try XCTUnwrap(view.element(id: "scroll"))
             view.scroll(scroll, toOffset: 340, animated: false)
             view.updateNow()
             view.scroll(scroll, toOffset: 0, animated: false)
             view.updateNow()
-            func shown() -> [CAShapeLayer] { arcs(in: page.shownContent ?? view.layer) }
+            func shown() -> [CAShapeLayer] { arcs(in: view.content) }
             func resting(_ ring: CAShapeLayer) -> Bool { ring.strokeEnd == 0.9 && ring.presentation()?.strokeEnd == 0.9 }
             view.runtime.set("p", .double(0.9))
             view.updateNow()
@@ -134,7 +134,7 @@ final class RustPageProgressTests: RustPageTestCase {
             }
             XCTAssertTrue(shown().allSatisfy(resting))
             XCTAssertEqual(zip(shown().map { $0.animation(forKey: "strokeEnd") }, landed).filter { $0 === $1 }.count, 2, "a ring at rest is animated again")
-            XCTAssertFalse(view.frameClockRunning, "frames are still running for rings at rest")
+            XCTAssertFalse(view.frameClock.isRunning, "frames are still running for rings at rest")
         }
     }
 }

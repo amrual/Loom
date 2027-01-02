@@ -64,6 +64,17 @@ fn bare_field_fills_its_insets_and_clears_from_the_trailing_edge() {
 }
 
 #[test]
+fn narrow_search_field_input_width_never_goes_negative() {
+    let narrow = Layout {
+        size: Point { x: 40., y: 30. },
+        clear_size: Point { x: 16., y: 16. },
+        left: true,
+        ..layout()
+    };
+    assert_eq!(narrow.input().width, 0.);
+}
+
+#[test]
 fn clear_and_spinner_replace_each_other() {
     let empty = Search::default();
     let focused = Search {

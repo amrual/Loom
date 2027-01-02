@@ -86,7 +86,7 @@ final class ListStabilityHarness {
     let mode: Mode
     let spacing: Int
     let seed: UInt64
-    let view: LoomView
+    let view: LoomMacPageView
     let window: NSWindow
     private let testRenderer: ListTestRenderer?
     var items: [FuzzItem] = []
@@ -119,29 +119,27 @@ final class ListStabilityHarness {
                     }
                 }
             }
-        }
+        }.id("feed")
         """
     }
 
     var held = false
     var spacerShort = 0
 
-    init(mode: Mode, spacing: Int, seed: UInt64, initial: [FuzzItem], size: NSSize = NSSize(width: 400, height: 600), open: (id: Int, y: CGFloat)? = nil, follows: Bool = false) throws {
+    init(mode: Mode, spacing: Int, seed: UInt64, initial: [FuzzItem], size: NSSize = NSSize(width: 400, height: 600), open: (id: Int, y: CGFloat)? = nil) throws {
         self.mode = mode
         self.spacing = spacing
         self.seed = seed
         let doc = try Document(data: LoomCompiler.compile(ListStabilityHarness.source(mode: mode, spacing: spacing)).encoded())
-        view = LoomView(document: doc, frame: NSRect(origin: .zero, size: size))
+        view = openPage(document: doc, frame: NSRect(origin: .zero, size: size))
         window = RetinaTestWindow(view, style: .titled)
-        view.adoptBacking(of: window)
-        testRenderer = NSScreen.screens.isEmpty ? ListTestRenderer(layer: view.content) : nil
-        view.content.speed = 0
-        view.content.timeOffset = t
-        view.hostedViewsFollowScroll = follows
+        testRenderer = NSScreen.screens.isEmpty ? ListTestRenderer(layer: view.renderer.root) : nil
+        view.renderer.root.speed = 0
+        view.renderer.root.timeOffset = t
         items = initial
         nextID = (initial.map(\.id).max() ?? 0) + 1
         view.structuralAnimation = 0.2
-        if let o = open { view.setScrollPosition(LoomView.LoomScrollPosition(key: .int(o.id), offset: o.y)) }
+        if let o = open { view.setScrollPosition(LoomScrollPosition(key: .int(o.id), offset: o.y)) }
         push()
         flushLayers()
         if let o = open {
@@ -180,7 +178,7 @@ final class ListStabilityHarness {
     }
 
     var scroll: Element { view.firstScroll()! }
-    var list: Element? { view.runtime.lazyForEaches.first }
+    var list: LoomListLayout? { view.rowLayout(in: "feed") }
     var viewport: CGRect { view.absoluteFrame(scroll) }
     var maxOffset: CGFloat { max(0, scroll.contentSize.height - scroll.frame.height) }
 
@@ -199,27 +197,16 @@ final class ListStabilityHarness {
         var z: CGFloat
     }
 
-    func id(of row: Element) -> Int? {
-        guard row.locals.count >= 2, case let .record(r) = row.locals[row.locals.count - 2] else { return nil }
-        return r["id"]?.asInt
-    }
-
-    func topLayer(_ e: Element) -> CALayer? {
-        if let l = e.renderObject as? CALayer, l.superlayer != nil { return l }
-        for c in e.children { if let l = topLayer(c) { return l } }
-        return nil
-    }
-
-    func topElement(_ e: Element) -> Element? {
-        if e.renderObject is CALayer { return e }
-        for c in e.children { if let x = topElement(c) { return x } }
-        return nil
+    var pinnedIndex: Int? {
+        guard let layout = list else { return nil }
+        let top = viewport.minY + scroll.scrollOffset.y - layout.originY
+        return items.indices.last { items[$0].sticky && layout.rowOffsets.indices.contains($0) && layout.rowOffsets[$0] <= top }
     }
 
     func screenFrame(_ l: CALayer) -> CGRect {
         var r = (l.presentation() ?? l).frame
         var p = l.superlayer
-        while let x = p, x !== view.content {
+        while let x = p, x !== view.renderer.root {
             let px = x.presentation() ?? x
             r = r.offsetBy(dx: px.frame.minX - px.bounds.minX, dy: px.frame.minY - px.bounds.minY)
             p = x.superlayer
@@ -230,7 +217,7 @@ final class ListStabilityHarness {
     func modelLayerFrame(_ l: CALayer) -> CGRect {
         var r = l.frame
         var p = l.superlayer
-        while let x = p, x !== view.content {
+        while let x = p, x !== view.renderer.root {
             r = r.offsetBy(dx: x.frame.minX - x.bounds.minX, dy: x.frame.minY - x.bounds.minY)
             p = x.superlayer
         }
@@ -238,20 +225,19 @@ final class ListStabilityHarness {
     }
 
     func checkLayers(_ what: String) {
-        guard let fe = list else { return }
-        let pinned = fe.pinnedHeader?.row
+        let pinned = pinnedIndex
         let vp = viewport.insetBy(dx: 0, dy: -100000)
-        for row in fe.children where row !== pinned {
-            guard let id = id(of: row), let e = topElement(row), let l = e.renderObject as? CALayer, l.superlayer != nil else { continue }
-            let m = view.absoluteFrame(e)
+        for row in view.renderedRows() where row.index != pinned {
+            guard let id = row.key.asInt, let l = anchorLayer(id), l.superlayer != nil else { continue }
+            let m = row.rect, i = row.index
             guard m.intersects(vp) else { continue }
-            if let i = row.locals.last?.asInt, let r = rowModelRange(i), abs(r.lowerBound - m.minY) > 0.01 {
+            if let r = rowModelRange(i), abs(r.lowerBound - m.minY) > 0.01 {
                 fail("\(what): row \(id) (index \(i)) element at \(m.minY) but its offset says \(r.lowerBound)")
                 return
             }
             let f = modelLayerFrame(l)
             if abs(f.minY - m.minY) > 0.51 || abs(f.height - m.height) > 0.51 {
-                fail("\(what): row \(id) layer model at \(f.minY)/\(f.height) but element at \(m.minY)/\(m.height) (layer \(ObjectIdentifier(l).hashValue % 100000), owner ok \((l as? LoomLayer)?.owner === e), index \(row.locals.last?.asInt ?? -1), rendered \(e.rendered), renderedRange \(fe.renderedRange), content \(scrollLayer?.content.position.y ?? 0) offset \(scroll.scrollOffset.y) layer.y \(l.frame.minY) e.frame \(e.frame.minY) super \(l.superlayer === scrollLayer?.content), sticky \((try? view.runtime.headers(fe).sticky)?.contains(row.locals.last?.asInt ?? -1) ?? false), pinned \(fe.pinnedHeader.map { $0.row.locals.last?.asInt ?? -1 } ?? -1), z \(l.zPosition))")
+                fail("\(what): row \(id) layer model at \(f.minY)/\(f.height) but element at \(m.minY)/\(m.height), index \(i), pinned \(String(describing: pinned)), z \(l.zPosition)")
                 return
             }
         }
@@ -259,10 +245,9 @@ final class ListStabilityHarness {
 
     func snapshot() -> [Int: Shot] {
         var out: [Int: Shot] = [:]
-        guard let fe = list else { return out }
         let vp = viewport
-        for row in fe.children {
-            guard let id = id(of: row), let l = topLayer(row) else { continue }
+        for row in view.renderedRows() {
+            guard let id = row.key.asInt, let l = anchorLayer(id) else { continue }
             let f = screenFrame(l)
             guard f.maxY > vp.minY + 0.5, f.minY < vp.maxY - 0.5 else { continue }
             guard f.height >= 0.5 else { continue }
@@ -273,12 +258,7 @@ final class ListStabilityHarness {
     }
 
     func modelFrame(_ id: Int) -> CGRect? {
-        guard let fe = list else { return nil }
-        for row in fe.children where self.id(of: row) == id {
-            guard let e = topElement(row) else { return nil }
-            return view.absoluteFrame(e)
-        }
-        return nil
+        view.renderedRows().first { $0.key.asInt == id }?.rect
     }
 
     func layerEnd(_ l: CALayer) -> CFTimeInterval {
@@ -301,7 +281,7 @@ final class ListStabilityHarness {
         for s in l.sublayers ?? [] { prune(s) }
     }
 
-    func refreshBusy() { busyUntil = max(busyUntil, layerEnd(view.content)) }
+    func refreshBusy() { busyUntil = max(busyUntil, layerEnd(view.renderer.root)) }
 
     var atRest: Bool { t > busyUntil + 1e-6 }
 
@@ -310,20 +290,19 @@ final class ListStabilityHarness {
     }
 
     func modelCandidates() -> [(id: Int, y: CGFloat)] {
-        guard let fe = list else { return [] }
         var vp = viewport
-        if navigating { vp = vp.offsetBy(dx: 0, dy: view.visualScrollOffset(of: scroll).y - scroll.scrollPosition) }
-        let pinned = fe.pinnedHeader?.row
+        if navigating { vp = vp.offsetBy(dx: 0, dy: (view.shownScroll(in: scroll.style.id)?.offset ?? .nan) - scroll.scrollPosition) }
+        let pinned = pinnedIndex
         var out: [(id: Int, y: CGFloat)] = []
-        for row in fe.children where row !== pinned {
-            guard let id = id(of: row), let e = topElement(row) else { continue }
-            let m = view.absoluteFrame(e)
+        for row in view.renderedRows() where row.index != pinned {
+            guard let id = row.key.asInt else { continue }
+            let m = row.rect
             if m.height > 0.5 && m.maxY > vp.minY + 0.5 && m.minY < vp.maxY { out.append((id, m.minY)) }
         }
         return out.sorted { $0.y < $1.y }
     }
 
-    var navigating: Bool { view.scrollFlight(of: scroll) != nil }
+    var navigating: Bool { view.shownScroll(in: "feed")?.jumps == true }
 
     func resetExpectations() {
         if held { return }
@@ -367,9 +346,7 @@ final class ListStabilityHarness {
     }
 
     func anchorLayer(_ id: Int) -> CALayer? {
-        guard let fe = list else { return nil }
-        for row in fe.children where self.id(of: row) == id { return topLayer(row) }
-        return nil
+        view.attachmentLayer(id: "r\(id)")
     }
 
     func newMotion(_ l: CALayer, old: Set<String>) -> CGFloat {
@@ -400,7 +377,7 @@ final class ListStabilityHarness {
             for (id, b) in before {
                 guard let a = after[id], b.z == 0, a.z == 0, b.opacity > 0.99 else { continue }
                 if abs((a.y - b.y) + dy) > ListStabilityHarness.tolerance {
-                    if ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil, let l = anchorLayer(id) { print("DEBUG pan row", id, b.y, "->", a.y, "layer", l.frame, "anims", l.animationKeys() ?? [], "offset", scroll.scrollOffset.y, "presented", presentedOffset, "max", maxOffset, "content anims", scrollLayer?.content.animationKeys() ?? []) }
+                    if ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil, let l = anchorLayer(id) { print("DEBUG pan row", id, b.y, "->", a.y, "layer", l.frame, "anims", l.animationKeys() ?? [], "offset", scroll.scrollOffset.y, "presented", presentedOffset, "max", maxOffset, "content anims", scrollLayer?.animationKeys() ?? []) }
                     fail("\(what): row \(id) moved \(a.y - b.y) under a finger delta of \(-dy)")
                     return
                 }
@@ -413,7 +390,7 @@ final class ListStabilityHarness {
                 if abs(a.y - b.y) > ListStabilityHarness.tolerance {
                     let index = items.firstIndex { $0.id == id } ?? -1
                     if ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil, let l = anchorLayer(id) {
-                        print("DEBUG jump row", id, "layer", l.frame, l.superlayer.map { String(describing: type(of: $0)) } ?? "nil", "anims", (l.animationKeys() ?? []).map { k in "\(k) \((l.animation(forKey: k) as? CABasicAnimation)?.keyPath ?? "") from \((l.animation(forKey: k) as? CABasicAnimation)?.fromValue ?? "") begin \(l.animation(forKey: k)!.beginTime)" }, "t", t, "model", modelFrame(id) ?? .zero, "element", list?.children.first { self.id(of: $0) == id }.map { topElement($0)!.frame } ?? .zero)
+                        print("DEBUG jump row", id, "layer", l.frame, l.superlayer.map { String(describing: type(of: $0)) } ?? "nil", "anims", (l.animationKeys() ?? []).map { k in "\(k) \((l.animation(forKey: k) as? CABasicAnimation)?.keyPath ?? "") from \((l.animation(forKey: k) as? CABasicAnimation)?.fromValue ?? "") begin \(l.animation(forKey: k)!.beginTime)" }, "t", t, "model", modelFrame(id) ?? .zero, "element", view.pageRect(id: "r\(id)") ?? .zero)
                     }
                     fail("\(what): row \(id) (index \(index)) jumped \(a.y - b.y) at the update instant (\(b.y) -> \(a.y), anchor \(anchorID ?? -1) at \(anchorY), pinned \(pinnedTop)/\(pinnedBottom), offset \(scroll.scrollOffset.y), presented \(presentedOffset))")
                     return
@@ -454,13 +431,13 @@ final class ListStabilityHarness {
         guard atRest, let fe = list else { return }
         checks += 1
         let vp = viewport
-        let pinned = fe.pinnedHeader?.row
+        let pinned = pinnedIndex
         var rows: [(index: Int, id: Int, model: CGRect, shot: CGRect, pinned: Bool)] = []
-        for row in fe.children {
-            guard let id = id(of: row), let index = row.locals.last?.asInt, let e = topElement(row), let l = e.renderObject as? CALayer, l.superlayer != nil else { continue }
-            let model = view.absoluteFrame(e)
+        for row in view.renderedRows() {
+            guard let id = row.key.asInt, let l = anchorLayer(id), l.superlayer != nil else { continue }
+            let model = row.rect, index = row.index
             let shot = screenFrame(l)
-            let isPinned = row === pinned
+            let isPinned = index == pinned
             if !isPinned && l.zPosition != 0 && shot.intersects(vp) { fail("\(what): row \(id) is a stale sticky layer (z \(l.zPosition))"); return }
             if !isPinned, abs(shot.minY - model.minY) > ListStabilityHarness.tolerance || abs(shot.height - model.height) > ListStabilityHarness.tolerance {
                 if shot.intersects(vp) || model.intersects(vp) { fail("\(what): row \(id) presented at \(shot.minY)/\(shot.height), model \(model.minY)/\(model.height)"); return }
@@ -474,7 +451,7 @@ final class ListStabilityHarness {
         for i in 0..<offsets.count {
             guard let m = rowModelRange(i) else { continue }
             if m.upperBound > vp.minY + 0.5 && m.lowerBound < vp.maxY - 0.5 && m.upperBound - m.lowerBound > 0.5 {
-                if !visible.contains(where: { $0.index == i }) && !(pinned.map { fe.lazyRows?[i] === $0 } ?? false) {
+                if !visible.contains(where: { $0.index == i }) && pinned != i {
                     fail("\(what): row index \(i) is in the viewport but has no layer")
                     return
                 }
@@ -489,19 +466,20 @@ final class ListStabilityHarness {
                 return
             }
         }
-        if let p = fe.pinnedHeader, let l = topLayer(p.row), let e = topElement(p.row) {
+        if let index = pinned, let l = anchorLayer(items[index].id) {
             let shot = screenFrame(l)
-            let expected = view.absoluteFrame(e).minY + p.dy
+            let next = items.indices.first { $0 > index && items[$0].sticky }.flatMap(rowModelRange)
+            let expected = min(vp.minY, (next?.lowerBound ?? .infinity) - items[index].h)
             if abs(shot.minY - expected) > ListStabilityHarness.tolerance { fail("\(what): pinned header at \(shot.minY), expected \(expected)") }
         }
         _ = top
     }
 
     func rowModelRange(_ i: Int) -> ClosedRange<CGFloat>? {
-        guard let fe = list, i < fe.rowOffsets.count, let l = fe.layoutParent else { return nil }
-        let h = fe.rowHeights[i]
-        guard LoomRowGeometry.measured(h) || fe.lazyRows?[i] != nil else { return nil }
-        let listTop = view.absoluteFrame(l).minY + l.style.padding.top
+        guard let fe = list, i < fe.rowOffsets.count, i < fe.rowHeightList.count else { return nil }
+        let h = fe.rowHeightList[i]
+        guard LoomRowGeometry.measured(h) || fe.displayedKeys[i] != nil else { return nil }
+        let listTop = fe.originY - scroll.scrollOffset.y
         let y = listTop + fe.rowOffsets[i]
         return y...(y + h)
     }
@@ -510,8 +488,8 @@ final class ListStabilityHarness {
         for _ in 0..<n {
             t += ListStabilityHarness.frameTime
             frames += 1
-            view.content.timeOffset = t
-            prune(view.content)
+            view.renderer.root.timeOffset = t
+            prune(view.renderer.root)
             flushLayers()
             let mid = snapshot()
             ListStabilityHarness.debugLog.append("frame \(frames) idle")
@@ -523,7 +501,7 @@ final class ListStabilityHarness {
                 guard let b = after[id], a.opacity > 0.01, b.opacity > 0.01, a.z == b.z else { continue }
                 if abs(a.y - b.y) > ListStabilityHarness.tolerance {
                     let l = anchorLayer(id)
-                    fail("idle pass: [layer \(l.map { ObjectIdentifier($0).hashValue % 100000 } ?? 0)] row \(id) (index \(items.firstIndex { $0.id == id } ?? -1)) jumped \(b.y - a.y) (\(a.y) -> \(b.y), h \(a.maxY - a.y) -> \(b.maxY - b.y)), anims \(l?.animationKeys() ?? []), offset \(scroll.scrollOffset.y), presented \(presentedOffset), content anims \(scrollLayer?.content.animationKeys() ?? [])")
+                    fail("idle pass: [layer \(l.map { ObjectIdentifier($0).hashValue % 100000 } ?? 0)] row \(id) (index \(items.firstIndex { $0.id == id } ?? -1)) jumped \(b.y - a.y) (\(a.y) -> \(b.y), h \(a.maxY - a.y) -> \(b.maxY - b.y)), anims \(l?.animationKeys() ?? []), offset \(scroll.scrollOffset.y), presented \(presentedOffset), content anims \(scrollLayer?.animationKeys() ?? [])")
                     break
                 }
             }
@@ -534,13 +512,13 @@ final class ListStabilityHarness {
     }
 
     func update(_ what: String, animated: Bool, moved: Set<Int> = [], _ change: () -> Void) {
-        trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(view.scrollFlight(of: scroll).map { "\(scroll.scrollPosition) end \($0.remaining)" } ?? "-") res \(scrollLayer?.content.animationKeys() ?? [])" : ""))
+        trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(navigating) offset \(presentedOffset)" : ""))
         let before = snapshot()
         view.structuralAnimation = animated ? 0.2 : 0
         let interrupting = navigating
         resetExpectations()
-        let oldKeys = Dictionary(uniqueKeysWithValues: (list?.children ?? []).compactMap { row in id(of: row).flatMap { i in topLayer(row).map { (i, Set($0.animationKeys() ?? [])) } } })
-        let oldAnims = Dictionary(uniqueKeysWithValues: (list?.children ?? []).compactMap { row in id(of: row).flatMap { i in topLayer(row).map { l in (i, (l.animationKeys() ?? []).compactMap { k in (l.animation(forKey: k) as? CABasicAnimation).map { (k, $0) } }) } } })
+        let oldKeys = Dictionary(uniqueKeysWithValues: view.renderedRows().compactMap { row in row.key.asInt.flatMap { i in anchorLayer(i).map { (i, Set($0.animationKeys() ?? [])) } } })
+        let oldAnims = Dictionary(uniqueKeysWithValues: view.renderedRows().compactMap { row in row.key.asInt.flatMap { i in anchorLayer(i).map { l in (i, (l.animationKeys() ?? []).compactMap { k in (l.animation(forKey: k) as? CABasicAnimation).map { (k, $0) } }) } } })
         change()
         reanchor(moved: moved)
         push()
@@ -551,7 +529,7 @@ final class ListStabilityHarness {
         checkInstant(before, after, animated: animated, scrolled: nil, what: what, navigation: interrupting)
         let wasReachable = anchorID.map { reachable($0) } ?? false
         checkAnchor(what)
-        let pinnedNow = list?.pinnedHeader.flatMap { self.id(of: $0.row) }
+        let pinnedNow = pinnedIndex.map { items[$0].id }
         if wasReachable, let id = anchorID, id != pinnedNow, let m = modelFrame(id), abs(m.minY - anchorY) <= ListStabilityHarness.tolerance, let l = anchorLayer(id) {
             var motion = newMotion(l, old: oldKeys[id] ?? [])
             let now = Set(l.animationKeys() ?? [])
@@ -566,16 +544,16 @@ final class ListStabilityHarness {
         }
     }
 
-    var scrollLayer: ScrollLayer? { scroll.renderObject as? ScrollLayer }
-    var presentedOffset: CGFloat { scrollLayer.map { -(($0.content.presentation() ?? $0.content).position.y) } ?? scroll.scrollOffset.y }
+    var scrollLayer: CALayer? { view.attachmentLayers(id: "feed").first }
+    var presentedOffset: CGFloat { view.shownScroll(in: "feed")?.offset ?? scroll.scrollOffset.y }
 
     @discardableResult
     func userScroll(_ dy: CGFloat, fling: Bool = false) -> CGFloat {
         held = false
         let before = snapshot()
         let old = presentedOffset
-        if ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil { ListStabilityHarness.debugLog.append("PAN \(dy) model \(scroll.scrollOffset.y) presented \(old) content anims \(scrollLayer?.content.animationKeys() ?? []) max \(maxOffset)") }
-        view.scrollByUser(scroll, by: dy)
+        if ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil { ListStabilityHarness.debugLog.append("PAN \(dy) model \(scroll.scrollOffset.y) presented \(old) content anims \(scrollLayer?.animationKeys() ?? []) max \(maxOffset)") }
+        view.scroll(scroll, by: dy)
         flushLayers()
         checkLayers("pan")
         if ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil { ListStabilityHarness.debugLog.append("PAN done model \(scroll.scrollOffset.y) presented \(presentedOffset) max \(maxOffset)") }
@@ -771,10 +749,13 @@ final class ListStabilityHarness {
         let before = snapshot()
         let old = presentedOffset
         let start = scroll.scrollOffset.y
-        scroll.elasticOffsets = true
-        scroll.scrollOffset.y = y
-        scroll.sticksToBottom = y >= scroll.maxScrollOffset - 0.5
-        view.applyScroll(scroll)
+        let height = viewport.height
+        let pulls = [start, y].map { offset -> CGFloat in
+            let edge = min(max(offset, 0), maxOffset), over = offset - edge
+            return edge + over * height / (0.075 * max(height - abs(over), 1))
+        }
+        let delta = Int32(clamping: Int((pulls[0] - pulls[1]).rounded()))
+        view.scrollWheel(with: wheel(dy: delta, phase: start >= 0 && start <= maxOffset ? 1 : 2, at: t), at: CGPoint(x: viewport.midX, y: viewport.midY))
         flushLayers()
         refreshBusy()
         let moved = presentedOffset - old
@@ -918,7 +899,7 @@ final class ListStabilityHarness {
                 view.setScrollPosition(nil)
                 held = false
                 if trace.expect.contains(where: { $0.mode == "pinned_bottom" && abs($0.from_ms - trace.expect[k].to_ms) <= 20 }) && scroll.scrollOffset.y < maxOffset - 0.5 {
-                    navigate("host pins the bottom after the reading space fills") { view.scroll(scroll, toOffset: maxOffset, animated: true, duration: 0.2) }
+                    navigate("host pins the bottom after the reading space fills") { view.jumpRows(in: "feed", to: maxOffset, duration: 0.2) }
                 }
                 resetExpectations()
             }
@@ -943,7 +924,7 @@ final class ListStabilityHarness {
                         }
                     } else {
                         reading[k] = (rid, m.minY)
-                        view.setScrollPosition(LoomView.LoomScrollPosition(key: .int(rid), offset: m.minY - viewport.minY))
+                        view.setScrollPosition(LoomScrollPosition(key: .int(rid), offset: m.minY - viewport.minY))
                         held = true
                         anchorID = rid
                         anchorY = m.minY
@@ -1024,7 +1005,7 @@ final class ListStabilityHarness {
                 case "scroll_to_bottom":
                     let d = Double(ev.duration_ms ?? 350) / 1000
                     trace_("toBottom")
-                    navigate("scroll to bottom") { view.scroll(scroll, toOffset: maxOffset, animated: ev.anim ?? true, duration: d) }
+                    navigate("scroll to bottom") { view.jumpRows(in: "feed", to: maxOffset, duration: ev.anim == false ? 0 : d) }
                 default:
                     fail("trace \(trace.name): unknown op \(ev.op)")
                 }

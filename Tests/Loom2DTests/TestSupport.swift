@@ -22,9 +22,9 @@ enum GalleryFixtures {
     }
 }
 
-extension LoomPhysicsPlugin {
+extension LoomMacPageView {
     func solver() throws -> (bodies: Int, steps: Int, held: Bool, running: Bool) {
-        var r = try XCTUnwrap(view?.runtime.handle?.observe([.string("physicsStats")]))
+        var r = try XCTUnwrap(runtime.handle?.observe([.string("physicsStats")]))
         _ = try XCTUnwrap(r.count())
         let count = try XCTUnwrap(r.count())
         let steps = try XCTUnwrap(r.integer(8))
@@ -32,14 +32,8 @@ extension LoomPhysicsPlugin {
         return (count, Int(steps), try XCTUnwrap(r.byte()) == 1, try XCTUnwrap(r.byte()) == 1)
     }
 
-    func sample(_ id: String, _ key: String) -> Double {
-        query("p2d.body", [.string(id)]).asRecord?[key]?.asDouble ?? .nan
-    }
-}
-
-extension LoomView {
     func drawn(_ name: String) throws -> CGRect {
-        let item = try XCTUnwrap(rustPage?.layers(id: name).first)
+        let item = try XCTUnwrap(attachmentLayers(id: name).first)
         XCTAssertNotNil(item.superlayer)
         return item.convert(item.bounds, to: layer)
     }
@@ -47,12 +41,5 @@ extension LoomView {
     func unposed(_ name: String) throws -> CGRect {
         var reader = try XCTUnwrap(runtime.handle?.observe([.string("bodyLayout"), .string(name)]))
         return try XCTUnwrap(reader.rect())
-    }
-}
-
-extension Value {
-    var asRecord: LoomRecord? {
-        if case let .record(r) = self { return r }
-        return nil
     }
 }

@@ -1,4 +1,5 @@
 #if DEBUG && os(macOS)
+import CLoomMacDisplay
 import AppKit
 @testable import LoomCore
 @testable import LoomUI
@@ -10,7 +11,7 @@ final class RustPageKeptLayersTests: RustPageTestCase {
     state name = "peer:1"
     state ink = "#ff0000"
     state fog = 0
-    VStack { Image(name).frame(width: side, height: side).cornerRadius(side / 2).color(ink).blur(fog) }.fillWidth().fillHeight()
+    VStack { Image(name).frame(width: side, height: side).cornerRadius(side / 2).color(ink).blur(fog).id("photo") }.fillWidth().fillHeight()
     """
 
     private func layers<Kind: CALayer>(_ kind: Kind.Type, in root: CALayer?) -> [Kind] {
@@ -18,11 +19,11 @@ final class RustPageKeptLayersTests: RustPageTestCase {
         return ([root as? Kind].compactMap { $0 }) + (root.sublayers ?? []).flatMap { layers(kind, in: $0) }
     }
 
-    private func page(_ hand: Hand) -> CALayer? { hand.view.rustPage?.shownContent ?? hand.view.layer }
+    private func page(_ hand: Hand) -> CALayer? { hand.view.content }
 
-    private func play(_ source: FakeImageSource, _ change: (Hand, ImageLayer) throws -> Void) throws {
+    private func play(_ source: FakeImageSource, _ change: (Hand, CALayer) throws -> Void) throws {
         _ = try playPage(photo, size: CGSize(width: 120, height: 120), images: source) { hand in
-            let layer = try XCTUnwrap(layers(ImageLayer.self, in: page(hand)).first)
+            let layer = try XCTUnwrap(hand.view.attachmentLayers(id: "photo").first)
             XCTAssertTrue(layer.contents as AnyObject? === FakeImageSource.image("peer:1"))
             source.synchronous = false
             try change(hand, layer)
@@ -35,7 +36,7 @@ final class RustPageKeptLayersTests: RustPageTestCase {
         CATransaction.flush()
     }
 
-    private func shown(_ hand: Hand) -> [ImageLayer] { layers(ImageLayer.self, in: page(hand)) }
+    private func shown(_ hand: Hand) -> [CALayer] { hand.view.attachmentLayers(id: "photo") }
 
     func testTextAlongAPathTurnsAndMovesOnWhenItsColorAndSizeChange() throws {
         TextLayer.reducesMotion = { false }
@@ -46,7 +47,7 @@ final class RustPageKeptLayersTests: RustPageTestCase {
         ZStack(alignment: .topLeading) { Text("UQAR EBVW ERER ERER").font(size: 13).color(ink).lineLimit(1).frame(width: side, height: 200).alongPath(rect: [10, 10, 180, 180], radius: 34, speed: 60, repeat: 2) }
         """
         _ = try playPage(ring, size: CGSize(width: 240, height: 220)) { hand in
-            let layer = try XCTUnwrap(layers(TextLayer.self, in: page(hand)).first), letters = try XCTUnwrap(layer.pathLetters)
+            let layer = try XCTUnwrap(layers(CALayer.self, in: page(hand)).filter { LoomMacKeptPaint($0) is TextPathLetters }.first), letters = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
             XCTAssertGreaterThan(Set(letters.clusters.map { atan2($0.layer.transform.m12, $0.layer.transform.m11).rounded() }).count, 2)
             XCTAssertGreaterThan(Set(letters.clusters.map { $0.layer.position.y.rounded() }).count, 8)
             var before = letters
@@ -54,17 +55,18 @@ final class RustPageKeptLayersTests: RustPageTestCase {
                 hand.showFrame()
                 let travelled = try XCTUnwrap(before.travelled(XCTUnwrap(before.placed)))
                 set(name, value, in: hand)
-                let now = try XCTUnwrap(layers(TextLayer.self, in: page(hand)).first?.pathLetters)
+                let now = try XCTUnwrap(LoomMacKeptPaint(layer) as? TextPathLetters)
                 XCTAssertFalse(now === before, name)
                 XCTAssertGreaterThanOrEqual(now.carried, travelled, name)
                 XCTAssertLessThan(now.carried, travelled + 60, name)
                 XCTAssertNotNil(now.clusters.first?.layer.animation(forKey: TextPathLetters.animationKey), name)
                 before = now
             }
-            XCTAssertEqual(layers(TextLayer.self, in: page(hand)).map(ObjectIdentifier.init), [ObjectIdentifier(layer)])
+            XCTAssertEqual(layers(CALayer.self, in: page(hand)).filter { LoomMacKeptPaint($0) is TextPathLetters }.map(ObjectIdentifier.init), [ObjectIdentifier(layer)])
             TextLayer.reducesMotion = { true }
-            hand.view.rustPage?.reducesMotion.toggle()
-            XCTAssertNil(layer.pathLetters?.clusters.first?.layer.animation(forKey: TextPathLetters.animationKey))
+            hand.view.reducedMotion = true
+            hand.view.updateNow()
+            XCTAssertNil((LoomMacKeptPaint(layer) as? TextPathLetters)?.clusters.first?.layer.animation(forKey: TextPathLetters.animationKey))
         }
     }
 

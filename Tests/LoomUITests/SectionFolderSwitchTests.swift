@@ -186,9 +186,6 @@ final class SectionFolderSwitchTests: LoomUITestCase {
         XCTAssertTrue(try swipe(sections, 2, finger: -60))
         XCTAssertIdentical(target(20), contents[1])
         XCTAssertIdentical(target(350), view)
-        view.accessibilityHitFallback = { _ in contents[1] }
-        XCTAssertIdentical(target(350), contents[1])
-        view.accessibilityHitFallback = nil
 
         XCTAssertTrue(try swipe(sections, 2, finger: -120))
         XCTAssertTrue(try swipe(sections, 4, finger: 0))

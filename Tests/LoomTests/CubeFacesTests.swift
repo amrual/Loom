@@ -106,30 +106,49 @@ final class CubeFacesTests: XCTestCase {
         XCTAssertEqual(LoomCubeGeometry.faces(of: loopCube).map(ObjectIdentifier.init), [ObjectIdentifier(a), ObjectIdentifier(b)])
     }
 
-    func testFacePoseReturnsFlatIdentityAtEndsAndHidesBackfaces() throws {
-        let state = try cube(["direction": .string("left")])
-        let box = CGRect(x: 270, y: 20, width: 360, height: 640)
-        let anchor = CGPoint(x: 450, y: 350)
-        let start0 = LoomCubeGeometry.facePose(state: state, face: 0, at: 0, around: box, in: box, anchor: anchor)
-        XCTAssertEqual(start0.transform, .identity)
-        XCTAssertEqual(start0.opacity, 1, accuracy: 1e-6)
-        XCTAssertTrue(start0.isVisible)
+    func testFaceTransformIdentityForFrontAndRotatedForBack() {
+        XCTAssertEqual(LoomCubeGeometry.faceTransform(index: 0, width: 200, direction: 1), .identity)
+        XCTAssertEqual(LoomCubeGeometry.faceTransform(index: 0, width: 200, direction: -1), .identity)
 
-        let start1 = LoomCubeGeometry.facePose(state: state, face: 1, at: 0, around: box, in: box, anchor: anchor)
-        XCTAssertEqual(start1.opacity, 0, accuracy: 1e-6)
-        XCTAssertFalse(start1.isVisible)
+        let right = LoomCubeGeometry.faceTransform(index: 1, width: 200, direction: 1)
+        XCTAssertEqual(right.m11, 0, accuracy: 1e-6)
+        XCTAssertEqual(right.m33, 0, accuracy: 1e-6)
+        XCTAssertEqual(right.m13, 1, accuracy: 1e-6)
 
-        let edge1 = LoomCubeGeometry.facePose(state: state, face: 1, at: 0.01, around: box, in: box, anchor: anchor)
-        XCTAssertGreaterThan(edge1.opacity, 0)
-        XCTAssertFalse(edge1.isVisible)
+        let left = LoomCubeGeometry.faceTransform(index: 1, width: 200, direction: -1)
+        XCTAssertEqual(left.m11, 0, accuracy: 1e-6)
+        XCTAssertEqual(left.m33, 0, accuracy: 1e-6)
+        XCTAssertEqual(left.m13, -1, accuracy: 1e-6)
+    }
 
-        let end1 = LoomCubeGeometry.facePose(state: state, face: 1, at: 1, around: box, in: box, anchor: anchor)
-        XCTAssertEqual(end1.transform, .identity)
-        XCTAssertEqual(end1.opacity, 1, accuracy: 1e-6)
-        XCTAssertTrue(end1.isVisible)
+    func testSublayerTransformStartsAtPerspectiveAndMovesWithProgress() {
+        let start = LoomCubeGeometry.sublayerTransform(progress: 0, direction: 1, half: 100)
+        XCTAssertEqual(start, LoomCubeGeometry.perspective)
 
-        let end0 = LoomCubeGeometry.facePose(state: state, face: 0, at: 1, around: box, in: box, anchor: anchor)
-        XCTAssertEqual(end0.opacity, 0, accuracy: 1e-6)
-        XCTAssertFalse(end0.isVisible)
+        let halfTurn = LoomCubeGeometry.sublayerTransform(progress: 1, direction: 1, half: 100)
+        XCTAssertEqual(halfTurn.m14, -LoomCubeGeometry.perspective.m34, accuracy: 1e-9)
+        XCTAssertEqual(halfTurn.m34, 0, accuracy: 1e-9)
+        XCTAssertEqual(halfTurn.m41, 100, accuracy: 1e-6)
+        XCTAssertEqual(halfTurn.m43, -100, accuracy: 1e-6)
+        XCTAssertEqual(halfTurn.m44, 1 + 100.0 / 3500.0, accuracy: 1e-9)
+    }
+
+    func testPivotedNoOpAtZeroAndShiftsTranslationAroundPivot() {
+        let base = LoomTransform3D.identity.scaledBy(x: 2, y: 2, z: 1)
+        XCTAssertEqual(LoomCubeGeometry.pivoted(base, dx: 0, dy: 0), base)
+
+        let pivoted = LoomCubeGeometry.pivoted(base, dx: 10, dy: -5)
+        XCTAssertEqual(pivoted.m41, -10, accuracy: 1e-6)
+        XCTAssertEqual(pivoted.m42, 5, accuracy: 1e-6)
+    }
+
+    func testFaceTransformMatchesState() throws {
+        let state = try XCTUnwrap(LoomCubeState(.record([
+            "progress": .double(0.5),
+            "direction": .string("left"),
+            "box": .list([.double(10), .double(20), .double(100), .double(60)]),
+        ])))
+        let combined = LoomCubeGeometry.transform(state: state, face: 0, at: 0, in: CGRect(x: 10, y: 20, width: 100, height: 60))
+        XCTAssertEqual(combined.m34, LoomCubeGeometry.perspective.m34, accuracy: 1e-9)
     }
 }

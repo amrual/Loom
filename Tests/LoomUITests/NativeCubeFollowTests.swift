@@ -31,19 +31,19 @@ final class NativeCubeFollowTests: LoomUITestCase {
     }.frame(width: 900, height: 700).cube(on ? ["progress": progress, "direction": direction, "settle": true, "box": [270, 20, 360, 640]] : nil).id("cube").opacity(on ? 1 : 0.5)
     """
 
-    private func host(framesPerSecond: Int = 120) throws -> (LoomView, LoomTestAnimationClock, [String: NSView]) {
+    private func host(framesPerSecond: Int = 120) throws -> (LoomMacPageView, LoomFrameClock, [String: NSView]) {
         let document = try Document(data: LoomCompiler.compile(Self.source).encoded())
         var pages: [String: NSView] = [:]
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 900, height: 700), media: { element, _ in
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 900, height: 700), media: { element, _ in
             let page = CubePage()
             pages[element.style.image] = page.view
             return page
         }, trust: .app, rendersInitially: false)
-        let window = makeWindow(frame: view.frame)
-        view.adoptBacking(of: window)
-        window.contentView = view
-        windows.append(window)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: framesPerSecond))
+        let clock = view.frameClock
+        clock.useManualTime(period: 1 / Double(framesPerSecond))
+        view.layer?.speed = 0
+        view.layer?.timeOffset = clock.frameTarget
+        keepWindow(view)
         view.updateNow()
         return (view, clock, pages)
     }
@@ -148,7 +148,9 @@ final class NativeCubeFollowTests: LoomUITestCase {
             var worst: CGFloat = 0
             let frames = Int((0.25 * Double(framesPerSecond)).rounded(.down))
             for frame in 1..<frames {
-                clock.advance()
+                clock.advanceManual(to: 1 + Double(frame) / Double(framesPerSecond))
+                root.timeOffset = clock.frameTarget
+                CATransaction.flush()
                 let shownRoot = try XCTUnwrap(root.presentation())
                 let fraction = CGFloat(frame) / (0.25 * CGFloat(framesPerSecond))
                 let candidates = Set([(fraction * steps - 0.001).rounded(.down), (fraction * steps + 0.001).rounded(.down)])

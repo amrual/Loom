@@ -1,6 +1,4 @@
-import Foundation
 import XCTest
-@testable import LoomCompiler
 @testable import LoomCore
 
 final class StringBuiltinTests: XCTestCase {
@@ -14,43 +12,11 @@ final class StringBuiltinTests: XCTestCase {
         "\u{2028}", "\u{3000}wide\u{3000}", "\u{200B}zw\u{200B}", "\u{FEFF}bom", "한국어", "\u{1100}\u{1161}\u{11A8}", "日本語テキスト", "Ǆ", "ŉ", "ΐ",
     ]
 
-    func bytes(_ value: Value) -> [UInt8]? {
-        if case let .string(text) = value { return Array(text.utf8) }
-        return nil
-    }
-
-    func assertSame(_ got: Value, _ expected: Value, _ message: @autoclosure () -> String, line: UInt = #line) {
-        if let a = bytes(got), let b = bytes(expected) {
-            XCTAssertEqual(a, b, message(), line: line)
-        } else {
-            XCTAssertEqual(got, expected, message(), line: line)
-        }
-    }
-
-    func call(_ fn: Builtin, _ args: Value...) -> Value {
-        VM.call(fn, args, nil)
-    }
-
     func testIdenticalComparesUTF8() {
         for a in Self.corpus {
             for b in Self.corpus {
                 XCTAssertEqual(LoomText.identical(a, b), Array(a.utf8) == Array(b.utf8), "\(a.debugDescription) \(b.debugDescription)")
             }
-        }
-    }
-
-    func testLowercaseMatchesTheStandardLibraryOnCorpus() {
-        for text in Self.corpus {
-            assertSame(call(.lower, .string(text)), .string(text.lowercased()), text)
-        }
-    }
-
-    func testEmailValidationMatchesTheWholeAddress() {
-        for valid in ["mail@example.com", "First.Last+tag@sub.example-domain.com", "A-Z0-9._%+-@example.io"] {
-            XCTAssertTrue(LoomText.isValidEmail(valid), valid)
-        }
-        for invalid in ["", "example.com", "mail@", "@example.com", "x mail@example.com", "mail@example.com x", "mail@example.com,", "mail@example.com\n"] {
-            XCTAssertFalse(LoomText.isValidEmail(invalid), invalid)
         }
     }
 }

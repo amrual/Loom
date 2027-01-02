@@ -8,11 +8,11 @@ import LoomCore
 
 final class EngineLeakTests: XCTestCase {
     func testHorizontalStripsAndTheirGestureLatchAreFreedWithTheView() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakStrip: Element?
         try autoreleasepool {
             let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-            let view = LoomView(document: try LoomCompiler.compile(HorizontalScrollViewTests.source(count: 20, reveal: "t9")), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+            let view = openPage(document: try LoomCompiler.compile(HorizontalScrollViewTests.source(count: 20, reveal: "t9")), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
             window.contentView = view
             view.updateNow()
             view.scrollWheel(with: wheel(dy: -20, phase: 1), at: CGPoint(x: 150, y: 330))
@@ -23,18 +23,17 @@ final class EngineLeakTests: XCTestCase {
             window.close()
         }
         drain { weakView == nil && weakStrip == nil }
-        XCTAssertNil(weakView, "LoomView with a horizontal strip leaked")
+        XCTAssertNil(weakView, "LoomMacPageView with a horizontal strip leaked")
         XCTAssertNil(weakStrip, "the latched strip element leaked")
     }
 
     func testPagerMidSettleAndItsPagesAreFreedWithTheView() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakPager: Element?
         weak var weakPage: Element?
         try autoreleasepool {
             let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-            let view = LoomView(document: try LoomCompiler.compile(PagerTests.source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-            view.hostedViewsFollowScroll = true
+            let view = openPage(document: try LoomCompiler.compile(PagerSwipeTestCase.source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 330))
             window.contentView = view
             view.updateNow()
             if let p0 = view.element(id: "p0") { view.scroll(p0, toOffset: 100, animated: false) }
@@ -49,7 +48,7 @@ final class EngineLeakTests: XCTestCase {
             window.close()
         }
         drain { weakView == nil && weakPager == nil && weakPage == nil }
-        XCTAssertNil(weakView, "LoomView with a settling pager leaked")
+        XCTAssertNil(weakView, "LoomMacPageView with a settling pager leaked")
         XCTAssertNil(weakPager, "the pager element leaked")
         XCTAssertNil(weakPage, "the leaving page leaked")
     }

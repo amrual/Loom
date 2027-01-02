@@ -32,17 +32,7 @@ extension LoomLayer {
 enum LoomLayerOrder {
     static func reaches(_ l: CALayer, _ top: CALayer) -> Bool { l === top || l.isDescendant(of: top) }
 
-    static func topLayers(_ e: Element) -> [CALayer] {
-        var out: [CALayer] = []
-        func visit(_ x: Element) {
-            if let l = x.renderObject as? CALayer { out.append(l) }
-            else { for c in x.children { visit(c) } }
-        }
-        visit(e)
-        return out
-    }
-
     static func isUnderlay(_ l: CALayer) -> Bool {
-        l is LoomGradientLayer || l is LoomWallpaperLayer || l is LoomPathLayer || l is LoomGlassLayer || l is LoomGlassHostLayer || l is LoomBakedGlassLayer || l is LoomMaterialLayer || l is LoomRippleLayer || (l.superlayer as? LoomLayer)?.surface?.hostedGlass?.layer === l
+        l is LoomGradientLayer || l is LoomWallpaperLayer || l is LoomPathLayer || l is LoomGlassLayer || l is LoomGlassHostLayer || l is LoomBakedGlassLayer || l is LoomMaterialLayer || (l.superlayer as? LoomLayer)?.surface?.hostedGlass?.layer === l
     }
 }

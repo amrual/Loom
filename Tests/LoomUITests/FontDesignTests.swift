@@ -1,3 +1,4 @@
+import CLoomMacDisplay
 import AppKit
 import XCTest
 @testable import LoomCompiler
@@ -81,7 +82,7 @@ final class FontDesignTests: XCTestCase {
     }
 
     func testFontFeaturesDrawTheAlternateGlyph() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state alternate = false
         Text("$").font(size: 48, weight: .bold, design: .rounded).fontFeatures(alternate ? ["cv09"] : []).id("t")
         """, width: 80, height: 80)
@@ -90,7 +91,7 @@ final class FontDesignTests: XCTestCase {
         view.updateNow()
         let e = try XCTUnwrap(view.element(id: "t"))
         func drawn() throws -> (glyphs: [CGGlyph], pixels: Data) {
-            let box = try XCTUnwrap(view.textBox(e))
+            let box = try XCTUnwrap(view.text.box(e, maxWidth: e.frame.width))
             let image = try XCTUnwrap(view.snapshotImage(scale: 2))
             return (glyphs(box.lines), try XCTUnwrap(image.dataProvider?.data) as Data)
         }
@@ -115,12 +116,12 @@ final class FontDesignTests: XCTestCase {
     }
 
     func testSpansFromDataTakeAPostScriptFontName() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state spans = [["text": "Typewriter", "name": "AmericanTypewriter"], ["text": " Missing", "name": "NoSuchFace-Bold"], ["text": " plain"]]
         Text(spans: spans).font(size: 15, weight: .semibold).lineLimit(1).id("t")
         """, width: 400, height: 40)
         view.updateNow()
-        let box = try XCTUnwrap(view.rustPage?.drawnText("t"))
+        let box = try XCTUnwrap(view.attachmentLayers(id: "t").lazy.compactMap(LoomMacKeptPaint).compactMap { ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 }.first)
         var fonts: [String] = []
         for line in box.lines {
             for case let run as CTRun in CTLineGetGlyphRuns(line) as NSArray {
@@ -170,11 +171,11 @@ final class FontDesignTests: XCTestCase {
         Text("1000000").font(size: 20, weight: .bold).fontDesign(round ? "rounded" : "default").id("t")
         """, width: 300, height: 100, encoded: true)
         let e = try XCTUnwrap(view.element(id: "t"))
-        let before = try XCTUnwrap(view.textBox(e)).size.width
+        let before = try XCTUnwrap(view.text.box(e, maxWidth: e.frame.width)).size.width
         view.runtime.set("round", .bool(true))
         view.updateNow()
         XCTAssertEqual(view.element(id: "t")?.effectiveFont.designName, "rounded")
-        let after = try XCTUnwrap(view.textBox(e)).size.width
+        let after = try XCTUnwrap(view.text.box(e, maxWidth: e.frame.width)).size.width
         let rounded = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: "1000000", attributes: [.font: legacy(.boldSystemFont(ofSize: 20), .rounded)])), nil, nil, nil)
         XCTAssertEqual(after, ceil(rounded), accuracy: 1)
         XCTAssertNotEqual(before, after)

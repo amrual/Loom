@@ -1444,3 +1444,45 @@ fn a_costly_pass_settles() {
         for _ in 0..10 { assert!(!view.tilt_frame()); }
     }
 }
+
+#[test]
+fn hover_reports_each_local_point_and_one_exit() {
+    let mut view = Pointer::open(include_str!("../../../../Tests/Fixtures/hover-point-move.loom"));
+    let pad = view.drawn("pad");
+    for (x, y, point, moves) in [
+        (20., 30., "[true, 20, 30]", "1"),
+        (50., 60., "[true, 50, 60]", "2"),
+        (50., -40., "[false, 50, -40]", "3"),
+        (60., -50., "[false, 50, -40]", "3"),
+    ] {
+        view.hover(at(pad.x + x, pad.y + y));
+        assert_eq!(view.state(), [point, moves]);
+    }
+}
+
+#[test]
+fn plain_hover_runs_once_per_edge_and_respects_a_named_x() {
+    let mut view = Pointer::open(include_str!("../../../../Tests/Fixtures/hover-point-enter-leave.loom"));
+    let plain = view.drawn("plain");
+    for d in [10., 20., 30.] {
+        view.hover(at(plain.x + d, plain.y + d));
+        assert_eq!(view.state(), ["1", "7"]);
+    }
+    let named = view.drawn("named");
+    view.hover(at(named.x + 30., named.y + 30.));
+    assert_eq!(view.state(), ["7", "7"]);
+}
+
+#[test]
+fn a_change_watcher_passes_taps_to_the_view_below() {
+    let mut view = Pointer::open(r#"
+        state a = 0
+        state taps = 0
+        ZStack {
+            Rect().frame(width: 100, height: 100).onTap { taps += 1 }
+            Text("over").frame(width: 100, height: 100).onChange(of: a) { a = 0 }
+        }
+    "#);
+    view.click(at(150., 200.));
+    assert_eq!(view.state(), ["0", "1"]);
+}

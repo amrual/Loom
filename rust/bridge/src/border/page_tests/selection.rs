@@ -752,3 +752,26 @@ fn a_shift_click_still_extends_before_and_after_the_selection() {
         assert_eq!(page.copy().as_deref(), Some(copied));
     }
 }
+
+#[test]
+fn double_clicking_the_last_letter_or_next_to_punctuation_selects_the_word() {
+    for (text, rtl, x, expected) in [
+        ("hello world", false, 39, "hello"),
+        ("שלום עולם", true, 41, "שלום"),
+        ("(hello", false, 9, "hello"),
+        ("\"hello world", false, 9, "hello"),
+        ("(hello.", false, 9, "hello"),
+        ("(a", false, 9, "a"),
+        ("(a)", false, 9, "a"),
+        ("hello)", false, 1, "hello"),
+    ] {
+        let source = format!(r#"VStack(alignment: .leading, spacing: 0) {{
+            Text({text:?}).selectable("page").frame(height: 20)
+            Spacer()
+        }}.fillWidth().fillHeight()"#);
+        let page = Direct::open(&source, &[Shown { is_right_to_left: rtl, ..plain(text) }]);
+        page.press([x, 10], 2, 0);
+        page.release([x, 10]);
+        assert_eq!(page.copy().as_deref(), Some(expected), "{text}");
+    }
+}

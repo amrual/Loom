@@ -101,15 +101,14 @@ final class ShaderBlockTests: XCTestCase {
         XCTAssertNil(rawView.renderer.shaderLibrary)
     }
 
-    func view(_ source: String, trust: LoomTrust) throws -> (LoomView, NSWindow) {
-        let view = try loomView(source, width: 100, height: 100, encoded: true)
-        view.trust = trust
+    func view(_ source: String, trust: LoomTrust) throws -> (LoomMacPageView, NSWindow) {
+        let view = try openPage(source, width: 100, height: 100, trust: trust, encoded: true)
         let window = makeWindow(view)
         view.updateNow()
         return (view, window)
     }
 
-    func shaded(_ view: LoomView, _ id: String) -> LoomShaderState? {
+    func shaded(_ view: LoomMacPageView, _ id: String) -> LoomShaderState? {
         view.mountedLayer(id)?.shader
     }
 
@@ -140,14 +139,14 @@ final class ShaderBlockTests: XCTestCase {
         XCTAssertNil(LoomShaderCode.portable(info))
     }
 
-    func testRaisingTrustAfterTheFirstRenderLoadsTheBlocks() throws {
+    func testReopeningAtAppTrustAfterTheFirstRenderLoadsTheBlocks() throws {
         try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
         let source = "shader stripesLate \"\"\"\nLOOM_COLOR_EFFECT(stripesLate) {\n    float band = metal::step(0.5, fract((position.x + position.y) / loom_arg(u, 0, 12.0)));\n    return mix(color, color * 0.6h, half(band));\n}\n\"\"\"\nVStack { Text(\"a\").padding(10).background(\"accent\").colorEffect(\"stripesLate\", 10).id(\"s\") }"
         let (v, w) = try view(source, trust: .untrusted)
         XCTAssertNil(shaded(v, "s"))
-        v.trust = .app
-        wait { shaded(v, "s") != nil }
-        XCTAssertNotNil(shaded(v, "s"))
+        let app = openPage(document: v.session.document, frame: v.frame, trust: .app)
+        wait { shaded(app, "s") != nil }
+        XCTAssertNotNil(shaded(app, "s"))
         w.close()
     }
 
@@ -157,9 +156,9 @@ final class ShaderBlockTests: XCTestCase {
         let p = try XCTUnwrap(shaded(v, "p")), most = try XCTUnwrap(shaded(v, "most")?.list)
         XCTAssertEqual(p.list, most)
         XCTAssertEqual(p.budget, 0.002)
-        v.trust = .app
-        v.updateNow()
-        XCTAssertNotEqual(shaded(v, "p")?.list, most)
+        let app = openPage(document: v.session.document, frame: v.frame, trust: .app)
+        app.updateNow()
+        XCTAssertNotEqual(try XCTUnwrap(shaded(app, "p")?.list), most)
         w.close()
     }
 

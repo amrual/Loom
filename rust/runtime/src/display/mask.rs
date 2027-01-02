@@ -256,4 +256,16 @@ mod moving_tests {
         assert!((half.alpha(0.) - 1.).abs() <= 1e-6);
         assert_eq!(MaskOperand::moving("circle", None, None, None), None);
     }
+
+    #[test]
+    fn a_band_keeps_its_curve_and_its_limits() {
+        let pending = MaskOperand::moving("pending", None, None, None).unwrap();
+        assert!((pending.at(100., 0.5).unwrap().center - 83.2358).abs() <= 1e-4);
+        assert!((pending.at(100., -0.5).unwrap().center - 83.2358).abs() <= 1e-4);
+        let narrow = MaskOperand::moving("pending", Some(0.25), None, None).unwrap();
+        assert_eq!(narrow.at(100., 0.).unwrap().reach, 0.5);
+        let reversed = MaskOperand::Shimmer.at(-10., 0.8).unwrap();
+        assert!(reversed.reach < 0.);
+        assert_eq!(reversed.alpha(reversed.center), 0.35);
+    }
 }

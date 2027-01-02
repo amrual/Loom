@@ -64,6 +64,42 @@ fn rest(screen: &mut Screen) {
     screen.frame_at(screen.now + 5.);
 }
 
+#[test]
+fn revealing_a_card_moves_its_strip_and_then_its_containing_list() {
+    use loom_runtime::controls::batch::Input as Touch;
+
+    let mut screen = open(12, "", false, false);
+    let strip_id = screen.page.named_instance("strip").unwrap();
+    let list_id = screen.page.named_instance("page").unwrap();
+    let reveal = |screen: &mut Screen, name: &str| {
+        let card = screen.page.named_instance(name).unwrap();
+        for (instance, distance) in screen.page.reveal_steps(card).unwrap() {
+            if distance != 0. {
+                screen.input(&[Touch::ScrollBy { instance, distance }]);
+            }
+        }
+    };
+    reveal(&mut screen, "t9");
+    assert_eq!((strip(&screen), screen.offset("page").y), (605., 0.));
+    screen.input(&[Touch::ScrollBy { instance: strip_id, distance: -605. }]);
+    screen.input(&[Touch::ScrollBy { instance: list_id, distance: 374. }]);
+    assert_eq!((strip(&screen), screen.offset("page").y), (0., 374.));
+    reveal(&mut screen, "t1");
+    assert_eq!((strip(&screen), screen.offset("page").y), (0., 300.));
+}
+
+#[test]
+fn a_tap_in_a_scrolled_strip_hits_the_card_under_the_pointer() {
+    use loom_runtime::controls::batch::Input as Touch;
+
+    let mut screen = open(12, "", false, false);
+    let instance = screen.page.named_instance("strip").unwrap();
+    screen.input(&[Touch::ScrollBy { instance, distance: 200. }]);
+    assert_eq!(strip(&screen), 200.);
+    let hit = screen.page.hit_target(ON_STRIP, |_, target| target.control.tap).unwrap().unwrap();
+    assert_eq!(hit.instance, screen.page.named_instance("t3").unwrap());
+}
+
 // testVerticalDeltasMoveTheStripAndNeverTheList
 #[test]
 fn vertical_deltas_move_the_strip_and_never_the_list() {
@@ -618,4 +654,40 @@ ScrollView {{
     assert_eq!(small, work(99_000));
     assert!(small.iter().flatten().all(|&count| count < 1000), "{small:?}");
     assert!(small[1][0] > 0 && small[5][0] > 0, "{small:?}");
+}
+
+fn fill_numbered_items(screen: &mut Screen, count: i64) {
+    let ids: Vec<_> = (0..count).map(|id| [("id", Input::Int(id))]).collect();
+    let items: Vec<_> = ids.iter().map(|row| Input::Record(row)).collect();
+    screen.set("items", Input::List(&items));
+    screen.frame();
+}
+
+#[test]
+fn reveal_finds_both_shapes_of_an_unrealised_row() {
+    let mut screen = Screen::open(include_str!("../../../Tests/Fixtures/platform-scroll-unrealized.loom"), size(347., 400.));
+    fill_numbered_items(&mut screen, 2000);
+    assert_eq!(screen.page.named_instance("c1500"), None);
+    assert!(screen.page.reveal_row("c1500", 1., false, false));
+    screen.frame();
+    let y = screen.place("c1500").y;
+    assert!(y >= -0.5 && y + 40. <= 400.5, "{y}");
+    let scroll = screen.page.scroll_instance(None).unwrap();
+    let id = screen.page.session().instances()[scroll as usize].identity;
+    assert!(screen.page.scroll_offsets(id).unwrap().0.y > 10_000.);
+    assert!(screen.page.reveal_row("c1001", 1., false, false));
+    screen.frame();
+    assert!(screen.page.named_instance("c1001").is_some());
+    assert!(!screen.page.reveal_row("missing", 1., false, false));
+}
+
+#[test]
+fn an_initial_column_target_survives_an_empty_list_then_moves_to_a_distant_column() {
+    let mut screen = Screen::open(include_str!("../../../Tests/Fixtures/platform-scroll-column.loom"), size(300., 30.));
+    fill_numbered_items(&mut screen, 300);
+    let frame = screen.place("c250");
+    assert!(frame.x >= -0.5 && frame.x + frame.width <= 300.5, "{frame:?}");
+    select(&mut screen, "c20");
+    let frame = screen.place("c20");
+    assert!(frame.x >= -0.5 && frame.x + frame.width <= 300.5, "{frame:?}");
 }

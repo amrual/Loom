@@ -22,10 +22,10 @@ public extension LoomModalMorph {
 
 public extension LoomPlatformView {
     static func keyModifiers(_ flags: LoomModifierFlags) -> Value { flags.names }
+    static func releaseActivePointerLock() { LoomView.releasePointerLocks() }
 }
 
 public extension LoomView {
-    static func releaseActivePointerLock() { releasePointerLocks() }
 
     func reload(context: LoomUIContext, document: Document, bindLazyRowResources: ((LoomView) -> Void)?) {
         guard runtime.document != document else {

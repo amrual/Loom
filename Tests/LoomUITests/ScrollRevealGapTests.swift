@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomUI
 
 final class ScrollRevealGapTests: XCTestCase {
-    private func stage() throws -> (LoomView, Element) {
+    private func stage() throws -> (LoomMacPageView, Element) {
         let view = try rendered("""
         state rows = range(200)
         ScrollView { List(spacing: 0) { for r in rows key r { Rect().frame(height: 40).fillWidth().id("r-\\(r)") } } }.id("s")
@@ -17,9 +17,10 @@ final class ScrollRevealGapTests: XCTestCase {
     func testARevealGlidesOnTheSharedCurveAndItsLightWaitsForARowFarAway() throws {
         for (id, near) in [("r-6", true), ("r-150", false)] {
             let (view, scroll) = try stage()
-            XCTAssertTrue(view.reveal(id: id))
+            XCTAssertTrue(view.reveal(id: id, animated: true, flash: true))
             XCTAssertEqual(scroll.scrollOffset.y, near ? 110 : 5870)
-            let content = try XCTUnwrap(scroll.renderObject as? ScrollLayer).content
+            let row = try XCTUnwrap(view.attachmentLayers(id: id).first)
+            let content = try XCTUnwrap(sequence(first: row) { $0.superlayer }.first { $0.animationKeys()?.contains { $0.hasPrefix(LoomRevealMotion.key) } == true })
             let key = try XCTUnwrap(content.animationKeys()?.first { $0.hasPrefix(LoomRevealMotion.key) })
             let glide = try XCTUnwrap(content.animation(forKey: key) as? CABasicAnimation), spring = glide as? CASpringAnimation
             XCTAssertEqual(glide.keyPath, "position")
@@ -29,7 +30,7 @@ final class ScrollRevealGapTests: XCTestCase {
             var points: [Float] = [0, 0]
             glide.timingFunction?.getControlPoint(at: 1, values: &points)
             if !near { XCTAssertEqual(points, [0.5, 1 + 0.4 / 3]) }
-            let light = try XCTUnwrap(content.sublayers?.first { $0.name == LoomRevealMotion.flashName })
+            let light = try XCTUnwrap(view.content.sublayers?.first { $0.name == LoomRevealMotion.flashName })
             XCTAssertEqual(light.backgroundColor?.alpha ?? 0, 0.4, accuracy: 0.001)
             XCTAssertEqual(light.animation(forKey: "opacity")?.fillMode, near ? .forwards : .both)
         }

@@ -221,7 +221,9 @@ impl Codegen<'_> {
     }
 
     fn merges_records(&self, name: &str, scope: &Scope) -> bool {
-        name == "$mergeRecord" || (name == "mergeRecord" && self.pure_declaration(&self.symbol(name, scope.module())).is_none())
+        name == "$mergeRecord" || (name == "mergeRecord"
+            && scope.lookup_param(name).is_none_or(|(value, origin)| self.closure(&value, &origin).is_none())
+            && self.pure_declaration(&self.symbol(name, scope.module())).is_none())
     }
 
     fn check_record_fields(
@@ -248,6 +250,46 @@ impl Codegen<'_> {
             && let Some((missing, _)) = fields.iter().find(|(name, ty)| !matches!(ty, LoomType::Optional(_)) && !found.contains(*name))
         {
             return Err(error(format!("missing field {missing} on {expected}"), loc));
+        }
+        Ok(())
+    }
+
+    fn is_builtin_map(&self, name: &str, arguments: &[Ast], scope: &Scope) -> bool {
+        EachOp::named(name) == Some(EachOp::Map)
+            && arguments.len() == 2
+            && scope.lookup_local(name).is_none()
+            && scope.lookup_param(name).is_none()
+            && self.pure_declaration(&self.symbol(name, scope.module())).is_none()
+    }
+
+    fn check_list_concat(
+        &self,
+        left: &Ast,
+        right: &Ast,
+        expected: &LoomType,
+        scope: &Scope,
+        loc: Option<Location>,
+        depth: usize,
+    ) -> Result<()> {
+        let mut sides = vec![right, left];
+        while let Some(side) = sides.pop() {
+            match side {
+                Ast::Binary(BinaryOp::Add, left, right) => {
+                    sides.extend([right.as_ref(), left.as_ref()]);
+                }
+                Ast::List(..) | Ast::Binary(BinaryOp::Coalesce, ..) | Ast::Ternary(..) => {
+                    self.require_type(side, expected, scope, loc, depth + 1)?;
+                }
+                Ast::Call(name, args, _) if self.is_builtin_map(name, args, scope) => {
+                    self.require_type(side, expected, scope, loc, depth + 1)?;
+                }
+                Ast::Literal(..) | Ast::Record(..) => {}
+                _ => {
+                    if matches!(self.type_of(side, scope, 0).unwrapped(), LoomType::List(_)) {
+                        self.require_type(side, expected, scope, loc, depth + 1)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -291,6 +333,11 @@ impl Codegen<'_> {
                 self.require_type(yes, expected, scope, loc, depth + 1)?;
                 return self.require_type(no, expected, scope, loc, depth + 1);
             }
+            (LoomType::Optional(ty), Ast::Binary(BinaryOp::Add, left, right))
+                if matches!(ty.as_ref(), LoomType::List(_)) =>
+            {
+                self.check_list_concat(left, right, expected, scope, loc, depth)?;
+            }
             (LoomType::Optional(ty), _) => {
                 let actual = self.type_of(e, scope, 0);
                 if actual == LoomType::Null { return Ok(()) }
@@ -315,7 +362,8 @@ impl Codegen<'_> {
                 let elements = [element.as_ref(), element.unwrapped()];
                 for argument in arguments {
                     if let Ast::Record(fields) = argument {
-                        for (_, value) in fields {
+                        for (field_name, value) in fields {
+                            self.require_type(&Ast::Literal(Value::string(field_name)), key, scope, loc, depth + 1)?;
                             self.require_type(value, element, scope, loc, depth + 1)?;
                         }
                         continue;
@@ -324,7 +372,8 @@ impl Codegen<'_> {
                     let base = actual.unwrapped();
                     let matches = if let Some(TypeShape::Record(fields)) = self.declaration(base) {
                         self.charge(fields.len());
-                        fields.values().all(|field| elements.iter().any(|ty| self.compatible(field, ty)))
+                        self.compatible(&named("string"), key)
+                            && fields.values().all(|field| elements.iter().any(|ty| self.compatible(field, ty)))
                     } else {
                         elements.iter().any(|ty| self.compatible(base, &LoomType::Dictionary(key.clone(), (*ty).clone().into())))
                             || *base == LoomType::Null || matches!(base, LoomType::Named(n) if matches!(n.as_str(),"record" | "value" | "any"))
@@ -334,22 +383,13 @@ impl Codegen<'_> {
                 return Ok(());
             }
             (LoomType::List(_), Ast::Binary(BinaryOp::Add, left, right)) => {
-                let mut sides = vec![right.as_ref(), left.as_ref()];
-                while let Some(side) = sides.pop() {
-                    match side {
-                        Ast::Binary(BinaryOp::Add, left, right) => {
-                            sides.extend([right.as_ref(), left.as_ref()]);
-                        }
-                        Ast::List(..) => {
-                            self.require_type(side, expected, scope, loc, depth + 1)?;
-                        }
-                        _ => {}
-                    }
-                }
+                self.check_list_concat(left, right, expected, scope, loc, depth)?;
             }
             (LoomType::List(_), Ast::Binary(BinaryOp::Coalesce, left, right)) => {
                 let left_type = self.type_of(left, scope, 0);
-                if matches!(**left, Ast::Binary(BinaryOp::Coalesce, ..)) || matches!(left_type, LoomType::Optional(_)) {
+                if matches!(**left, Ast::Binary(BinaryOp::Coalesce, ..) | Ast::Ternary(..))
+                    || matches!(left_type, LoomType::Optional(_))
+                {
                     self.require_type(left, &LoomType::Optional(expected.clone().into()), scope, loc, depth + 1)?;
                 } else if left_type != LoomType::Null {
                     self.require_type(left, expected, scope, loc, depth + 1)?;
@@ -357,11 +397,7 @@ impl Codegen<'_> {
                 return self.require_type(right, expected, scope, loc, depth + 1);
             }
             (LoomType::List(element), Ast::Call(name, arguments, call))
-                if EachOp::named(name) == Some(EachOp::Map)
-                    && arguments.len() == 2
-                    && scope.lookup_local(name).is_none()
-                    && scope.lookup_param(name).is_none()
-                    && self.pure_declaration(&self.symbol(name, scope.module())).is_none() =>
+                if self.is_builtin_map(name, arguments, scope) =>
             {
                 let item = self.type_of(&arguments[0], scope, 0).iterated().cloned();
                 if let Some(item) = item.filter(|ty| *ty != LoomType::Unknown) {

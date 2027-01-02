@@ -5,12 +5,12 @@ import XCTest
 @testable import LoomUI
 
 final class TooltipTests: LoomUITestCase {
-    private func makeView(_ source: String, rows: Int = 40) throws -> LoomView {
+    private func makeView(_ source: String, rows: Int = 40) throws -> LoomMacPageView {
         try makeView(document: try Document(data: LoomCompiler.compile(source).encoded()), rows: rows)
     }
 
-    private func makeView(document: Document, rows: Int = 40) throws -> LoomView {
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+    private func makeView(document: Document, rows: Int = 40) throws -> LoomMacPageView {
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1...rows).map { .int($0) }))
         view.updateNow()
@@ -22,29 +22,29 @@ final class TooltipTests: LoomUITestCase {
 
     private static var list: String { get throws { try fixture("tooltip-list") } }
 
-    private func region(_ view: LoomView, _ text: String) -> CGRect? {
-        view.tooltipRegions.first { $0.text == text }?.rect
+    private func region(_ view: LoomMacPageView, _ text: String) -> CGRect? {
+        (view.tooltips?.regions ?? []).first { $0.text == text }?.rect
     }
 
     func testDocumentsWithoutTooltipsRegisterNothing() throws {
         let view = try makeView("state rows = []\nVStack { for r in rows key r { Text(\"\\(r)\") } }")
-        XCTAssertFalse(view.hasTooltips)
-        XCTAssertTrue(view.tooltipRegions.isEmpty)
+        XCTAssertFalse(view.tooltips != nil)
+        XCTAssertTrue((view.tooltips?.regions ?? []).isEmpty)
     }
 
     func testViewsOfOneDocumentKnowItsTooltips() throws {
         let plain = try LoomCompiler.compile("state rows = []\nVStack { for r in rows key r { Text(\"\\(r)\") } }")
         for _ in 0..<3 {
-            let view = LoomView(document: plain, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-            XCTAssertFalse(view.hasTooltips)
+            let view = openPage(document: plain, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+            XCTAssertFalse(view.tooltips != nil)
         }
 
         let helped = try LoomCompiler.compile(Self.stack)
         let views = try (0..<2).map { _ in try makeView(document: helped) }
         for view in views {
-            XCTAssertTrue(view.hasTooltips)
+            XCTAssertTrue(view.tooltips != nil)
             XCTAssertEqual(region(view, "row 3"), CGRect(x: 0, y: 100, width: 300, height: 50))
-            XCTAssertEqual(view.tooltipRegions.count, 8)
+            XCTAssertEqual((view.tooltips?.regions ?? []).count, 8)
         }
     }
 
@@ -53,17 +53,17 @@ final class TooltipTests: LoomUITestCase {
         let plain = try LoomCompiler.compile("Text(\"plain\")")
         let helped = try LoomCompiler.compile("Text(\"new\").tooltip(\"new help\")")
         let view = try makeView(document: plain)
-        XCTAssertFalse(view.hasTooltips)
+        XCTAssertFalse(view.tooltips != nil)
 
         view.update(context: context, document: helped)
         view.updateNow()
-        XCTAssertTrue(view.hasTooltips)
+        XCTAssertTrue(view.tooltips != nil)
         XCTAssertNotNil(region(view, "new help"))
 
         view.update(context: context, document: plain)
         view.updateNow()
-        XCTAssertFalse(view.hasTooltips)
-        XCTAssertTrue(view.tooltipRegions.isEmpty)
+        XCTAssertFalse(view.tooltips != nil)
+        XCTAssertTrue((view.tooltips?.regions ?? []).isEmpty)
 
         var edited = plain
         XCTAssertFalse(edited.uses(.tooltip))
@@ -80,23 +80,23 @@ final class TooltipTests: LoomUITestCase {
 
         view.update(context: context, document: try LoomCompiler.compile("Text(\"plain\")"))
         view.updateNow()
-        XCTAssertFalse(view.hasTooltips)
-        XCTAssertTrue(view.tooltipRegions.isEmpty)
+        XCTAssertFalse(view.tooltips != nil)
+        XCTAssertTrue((view.tooltips?.regions ?? []).isEmpty)
 
         view.update(context: context, document: try LoomCompiler.compile("Text(\"new\").tooltip(\"new help\")"))
         view.updateNow()
-        XCTAssertTrue(view.hasTooltips)
+        XCTAssertTrue(view.tooltips != nil)
         XCTAssertNotNil(region(view, "new help"))
     }
 
     func testRegionsCoverOnlyTheVisibleRows() throws {
         for source in try [Self.stack, Self.list] {
             let view = try makeView(source)
-            XCTAssertTrue(view.hasTooltips)
+            XCTAssertTrue(view.tooltips != nil)
             XCTAssertEqual(region(view, "row 3"), CGRect(x: 0, y: 100, width: 300, height: 50))
             XCTAssertNil(region(view, "row 20"))
-            XCTAssertTrue(view.tooltipRegions.allSatisfy { view.bounds.contains($0.rect) })
-            XCTAssertEqual(view.tooltipRegions.count, 8)
+            XCTAssertTrue((view.tooltips?.regions ?? []).allSatisfy { view.bounds.contains($0.rect) })
+            XCTAssertEqual((view.tooltips?.regions ?? []).count, 8)
         }
     }
 
@@ -115,16 +115,15 @@ final class TooltipTests: LoomUITestCase {
 
     func testCoveredNativeScrollMovesTooltipRegionsWithoutRenderingRows() throws {
         let view = try makeView(Self.list, rows: 10_000)
-        view.hostedViewsFollowScroll = true
         view.renderMargins = (100, 250)
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 120)
-        let renders = view.renderer.renders
+        let renders = view.runtime.stats.rowUpdates
         let previous = try XCTUnwrap(region(view, "row 4"))
 
         view.scroll(scroll, by: 1)
 
-        XCTAssertEqual(view.renderer.renders, renders)
+        XCTAssertEqual(view.runtime.stats.rowUpdates, renders)
         XCTAssertEqual(region(view, "row 4"), previous.offsetBy(dx: 0, dy: -1))
     }
 
@@ -136,10 +135,10 @@ final class TooltipTests: LoomUITestCase {
             XCTAssertNil(region(view, "row 2"))
             view.runtime.set("rows", .list([1, 3].map { .int($0) }))
             view.updateNow()
-            XCTAssertEqual(view.tooltipRegions.map(\.text).sorted(), ["row 1", "row 3"])
+            XCTAssertEqual((view.tooltips?.regions ?? []).map(\.text).sorted(), ["row 1", "row 3"])
             view.runtime.set("rows", .list([]))
             view.updateNow()
-            XCTAssertTrue(view.tooltipRegions.isEmpty)
+            XCTAssertTrue((view.tooltips?.regions ?? []).isEmpty)
         }
     }
 
@@ -147,46 +146,46 @@ final class TooltipTests: LoomUITestCase {
         let source = try Self.list.replacingOccurrences(of: #".tooltip("row \(r)")"#, with: #".tooltip(r == active ? "active" : "")"#)
         let view = try makeView("state active = 1\n" + source, rows: 1_000)
         let scroll = try XCTUnwrap(view.firstScroll())
-        XCTAssertEqual(view.tooltipRegions.map(\.text), ["active"])
+        XCTAssertEqual((view.tooltips?.regions ?? []).map(\.text), ["active"])
         view.scroll(scroll, by: 20_000)
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
         view.runtime.unrealize(list, row: 0)
-        XCTAssertTrue(view.tooltipRegions.isEmpty)
+        XCTAssertTrue((view.tooltips?.regions ?? []).isEmpty)
         view.scroll(scroll, by: -20_000)
-        XCTAssertEqual(view.tooltipRegions.map(\.text), ["active"])
+        XCTAssertEqual((view.tooltips?.regions ?? []).map(\.text), ["active"])
         view.runtime.set("active", .int(0))
         view.updateNow()
-        XCTAssertTrue(view.tooltipRegions.isEmpty)
+        XCTAssertTrue((view.tooltips?.regions ?? []).isEmpty)
         view.runtime.set("active", .int(2))
         view.updateNow()
         XCTAssertEqual(region(view, "active")?.minY, 50)
-        XCTAssertEqual(view.tooltipRegions.map(\.text), ["active"])
+        XCTAssertEqual((view.tooltips?.regions ?? []).map(\.text), ["active"])
     }
 
     func testOwnerAnswersWithTheRegionText() throws {
         let view = try makeView(Self.stack)
-        let tag = try XCTUnwrap(view.tooltips.tags.first)
-        let owner = try XCTUnwrap(view.tooltips.owners[tag])
+        let tag = try XCTUnwrap(view.tooltips!.tags.first)
+        let owner = try XCTUnwrap(view.tooltips!.owners[tag])
         XCTAssertEqual(owner.description, "row 1")
-        let tags = view.tooltips.tags
+        let tags = view.tooltips!.tags
         view.runtime.set("rows", .list((1...40).map { .int($0 == 1 ? 99 : $0) }))
         view.updateNow()
-        XCTAssertEqual(view.tooltips.tags.count, 8)
-        XCTAssertTrue(view.tooltipRegions.contains { $0.text == "row 99" })
-        XCTAssertEqual(view.tooltips.tags, tags)
-        XCTAssertTrue(view.tooltips.owners[tag] === owner)
+        XCTAssertEqual(view.tooltips!.tags.count, 8)
+        XCTAssertTrue((view.tooltips?.regions ?? []).contains { $0.text == "row 99" })
+        XCTAssertEqual(view.tooltips!.tags, tags)
+        XCTAssertTrue(view.tooltips!.owners[tag] === owner)
         XCTAssertEqual(owner.description, "row 99")
     }
 
     func testWheelScrollRegistersTooltipsOnceItSettles() throws {
         let view = try makeView(Self.list)
         let scroll = try XCTUnwrap(view.firstScroll())
-        let tags = view.tooltips.tags
+        let tags = view.tooltips!.tags
         view.scrollWheel(with: wheel(dy: -20), at: CGPoint(x: 100, y: 100))
         XCTAssertEqual(scroll.scrollOffset.y, 20)
         view.runtime.set("hide", .int(3))
         view.updateNow()
-        XCTAssertEqual(view.tooltips.tags, tags)
+        XCTAssertEqual(view.tooltips!.tags, tags)
         awaitMain(after: 0.4)
         XCTAssertEqual(region(view, "row 2")?.minY, 30)
         XCTAssertNil(region(view, "row 3"))

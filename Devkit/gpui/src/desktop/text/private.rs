@@ -42,6 +42,11 @@ pub fn loom_text_private_forget(page: u64) {
     });
 }
 
+pub(in crate::desktop) fn forget_freed() {
+    let pages: Vec<u64> = STATE.with_borrow(|s| s.private.keys().copied().collect());
+    pages.into_iter().filter(|&page| loom_bridge::with_page(page, |_| ()).is_none()).for_each(|page| loom_text_private_forget(page));
+}
+
 pub(in crate::desktop) fn place(page: u64, instance: u64, block: u32, text: String) {
     STATE.with_borrow_mut(|s| {
         let frame = s.private.entry(page).or_default();

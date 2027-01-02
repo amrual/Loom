@@ -82,7 +82,7 @@ final class RedrawMarksTests: XCTestCase {
         let page = window(), view = Drawn(frame: CGRect(x: 10, y: 140, width: 50, height: 20))
         page.window.contentView?.addSubview(view)
         settle()
-        LoomView.showsRedraws = true
+        LoomMacPageView.showsRedraws = true
         settle { view.needsDisplay = true }
         let frame = try XCTUnwrap(view.layer).convert(view.bounds, to: marks(page.window))
         XCTAssertEqual(marked(page.window), frame)

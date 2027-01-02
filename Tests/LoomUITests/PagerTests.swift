@@ -5,26 +5,6 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class PagerTests: PagerSwipeTestCase {
-    static let source = """
-    state page = 0
-    state pos = 0.0
-    state anim = false
-    state positions = []
-    VStack(spacing: 0) {
-        Segments(titles: ["One", "Two", "Three"], selected: page, position: pos, compact: true).frame(width: 300, height: 30).id("tabs")
-        Pager(selection: $page) {
-            ScrollView { VStack(spacing: 0) { for i in range(30) { Text("a\\(i)").frame(height: 40) } } }.id("p0")
-            ScrollView { VStack(spacing: 0) { for i in range(30) { Text("b\\(i)").frame(height: 40) } } }.id("p1")
-            ScrollView { VStack(spacing: 0) { for i in range(30) { Text("c\\(i)").frame(height: 40) } } }.id("p2")
-        }.onPage {
-            pos = position
-            anim = animated
-            positions.append(position)
-        }.fillWidth().fillHeight().id("pager")
-    }
-    on key(name) { if name == "tab" { page = (page + 1) % 3 } }
-    """
-
     func make(native: Bool = false, shown: Bool = false, rtl: Bool = false) throws -> LoomView {
         try make(PagerTests.source, native: native, shown: shown, rtl: rtl)
     }

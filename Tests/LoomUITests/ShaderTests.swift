@@ -15,16 +15,16 @@ final class ShaderTests: XCTestCase {
         LoomShaderState.keepsCaptures = false
     }
 
-    func render(_ source: String, size: CGSize = CGSize(width: 200, height: 120)) throws -> (LoomView, NSWindow) {
+    func render(_ source: String, size: CGSize = CGSize(width: 200, height: 120)) throws -> (LoomMacPageView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(origin: .zero, size: size))
+        let view = openPage(document: doc, theme: .light, frame: NSRect(origin: .zero, size: size))
         let window = makeWindow(view)
         view.updateNow()
         settle()
         return (view, window)
     }
 
-    private func shaded(_ view: LoomView) throws -> [LoomLayer] {
+    private func shaded(_ view: LoomMacPageView) throws -> [LoomLayer] {
         func all(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(all) }
         return all(try XCTUnwrap(view.layer)).compactMap { $0 as? LoomLayer }.filter { $0.shader != nil }
     }
@@ -158,9 +158,9 @@ final class ShaderTests: XCTestCase {
         XCTAssertNil(l.backgroundColor)
         XCTAssertNil(l.contents)
         XCTAssertFalse(state.frameLayer.isHidden)
-        XCTAssertTrue(state.frameLayer.contents.map { $0 as AnyObject } === state.frameSurfaces.first)
+        XCTAssertTrue(state.frameLayer.contents.map { $0 as AnyObject } === state.frames.surfaces.first?.surface)
         XCTAssertEqual(state.draws, 1)
-        XCTAssertFalse(state.holdsTexture)
+        XCTAssertNil(state.texture)
         let image = try XCTUnwrap(state.lastCapture)
         let p = pixels(image)
         let top = (2 * image.width + image.width / 2) * 4
@@ -176,21 +176,21 @@ final class ShaderTests: XCTestCase {
         Text("Hello").padding(8).background("card").colorEffect("grayscale", amount).id("t")
         """)
         let state = try XCTUnwrap(try layer(view, id: "t").shader)
-        let captures = state.captures, draws = state.draws, measures = view.layoutEngine.measureCount
+        let captures = state.captures, draws = state.draws, measures = view.text.layouts
         XCTAssertEqual(captures, 1)
         view.runtime.set("amount", .double(0.8))
         view.updateNow()
         settle()
         XCTAssertEqual(state.captures, captures + 1)
         XCTAssertEqual(state.draws, draws + 1)
-        XCTAssertTrue(state.holdsTexture)
+        XCTAssertNotNil(state.texture)
         let list = state.list
         view.runtime.set("amount", .double(0.5))
         view.updateNow()
         settle()
         XCTAssertEqual(state.captures, captures + 1)
         XCTAssertEqual(state.draws, draws + 2)
-        XCTAssertEqual(view.layoutEngine.measureCount, measures)
+        XCTAssertEqual(view.text.layouts, measures)
         XCTAssertNotEqual(state.list, list)
         view.updateNow()
         settle()
@@ -237,7 +237,7 @@ final class ShaderTests: XCTestCase {
         view.runtime.set("amount", .double(0.8))
         view.updateNow()
         settle()
-        XCTAssertTrue(second.holdsTexture, "a view that redraws keeps its picture")
+        XCTAssertNotNil(second.texture, "a view that redraws keeps its picture")
         let captures = [first.captures, second.captures], width = try XCTUnwrap(second.lastCapture).width
         let root = try XCTUnwrap(view.layer), probe = LayoutProbe()
         root.addSublayer(probe)

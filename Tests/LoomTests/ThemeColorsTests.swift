@@ -144,13 +144,13 @@ final class ThemeColorsTests: XCTestCase {
 
         let fields = try LoomRecordFields(.record(["name": "chat", "count": 3, "flag": true, "null": .null, "items": ["a", "b"]]))
         XCTAssertEqual(try fields.text("name"), "chat")
-        XCTAssertEqual(try fields.integer("count"), 3)
-        XCTAssertEqual(try fields.flag("flag"), true)
+        XCTAssertEqual(try LoomRecordFields.integer(fields.value("count")), 3)
+        XCTAssertEqual(try LoomRecordFields.flag(fields.value("flag")), true)
         XCTAssertNil(try fields.optionalText("null"))
         XCTAssertNil(try fields.optionalText("missing"))
         XCTAssertEqual(try fields.optionalTexts("items"), ["a", "b"])
-        XCTAssertThrowsError(try fields.integer("name"))
-        XCTAssertThrowsError(try fields.flag("count"))
+        XCTAssertThrowsError(try LoomRecordFields.integer(fields.value("name")))
+        XCTAssertThrowsError(try LoomRecordFields.flag(fields.value("count")))
 
         for kind in LoomFunction.Kind.allCases { XCTAssertEqual(LoomFunction.Kind(named: kind.name), kind) }
         for access in LoomAccess.allCases { XCTAssertEqual(LoomAccess(named: access.name), access) }

@@ -32,7 +32,7 @@ private final class LoomDrawerSource {
 }
 
 public final class LoomDrawer {
-    public let view: LoomView
+    public let view: LoomChromePage
     public private(set) var content: any LoomPageView
     public let motion: LoomDrawerMotion
     public var maximumPanelWidth: CGFloat { get { number("maximumWidth") } set { set("maximumWidth", .double(Double(newValue))) } }
@@ -51,7 +51,11 @@ public final class LoomDrawer {
         self.motion = motion
         let source = self.source
         let state: [String: Value] = ["curve": motion.curve.map(Value.string) ?? .null, "milliseconds": motion.milliseconds.map(Value.double) ?? .null, "rtl": .bool(LoomPlatformView.interfaceRightToLeft)]
+#if LOOM_PORTABLE
         view = LoomView(document: LoomPlans.drawer, initialState: state, frame: .zero, media: { _, _ in source.drawer.map { LoomViewSlot($0.content) } }, trust: .app, rendersInitially: false)
+#else
+        view = LoomMacPageView.chrome(LoomPlans.drawer, context: LoomUIContext(theme: .light, localize: { $0 }), state: state, media: { _, _ in source.drawer.map { LoomViewSlot($0.content) } })
+#endif
         source.drawer = self
         view.wantsLayer = true
         view.backgroundToken = "clear"

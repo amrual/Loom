@@ -75,6 +75,15 @@ impl Level {
     }
 }
 
+#[derive(Clone, Copy)]
+struct OpeningPress {
+    start: [f64; 2],
+    under: Option<(usize, usize)>,
+    covers: bool,
+    has_left: bool,
+    is_dragged: bool,
+}
+
 pub(super) struct Popup {
     stack: MenuStack,
     levels: Vec<Level>,
@@ -88,6 +97,7 @@ pub(super) struct Popup {
     pointer: Option<[f64; 2]>,
     over: Option<usize>,
     pressed: Option<usize>,
+    opening: Option<OpeningPress>,
 }
 
 struct Listener {
@@ -214,13 +224,22 @@ impl Page {
         });
         let trigger = anchored.or(self.0.hands.keyed.get()).or(pointer).unwrap_or(view.size.map(|side| side / 2.));
         let stays = anchored.is_some();
+        let is_held = self.tree().iter().any(|page| page.0.hands.is_pressed.get());
         let frame = self.menu_place(size, |place| (place.trigger, place.stays) = (turned(trigger), stays));
         let mut stack = MenuStack::new(true);
         stack.rows(0, first, None, None, false, view.now);
         let levels = vec![Level { page, source: 0, frame }];
+        let opening = pointer.filter(|_| is_held).map(|start| OpeningPress {
+            start, under: None, covers: levels[0].contains(start), has_left: false, is_dragged: false,
+        });
+        let start = opening.map(|press| press.start);
         self.0.popup.replace(Some(Popup {
-            stack, levels, rows, hears_hover, stays, is_sliding: false, is_released: false, trigger, opened: view.now, pointer, over: None, pressed: None,
+            stack, levels, rows, hears_hover, stays, is_sliding: false, is_released: false, trigger, opened: view.now, pointer, over: None, pressed: None, opening,
         }));
+        if let Some(start) = start {
+            let under = self.row_at(start);
+            self.popup(|popup| popup.opening.as_mut().map(|press| press.under = under));
+        }
         self.0.hands.is_pressed.set(false);
         self.touch([0.; 2], 0, &[Input::Int(control::CANCEL_PRESS), Input::Bool(true)]);
         window::loom_host_redraw();
@@ -279,6 +298,7 @@ impl Page {
     fn end_menu(&self) -> bool {
         let Some(popup) = self.0.popup.take() else { return false };
         self.0.hands.pointer.set(popup.pointer);
+        self.0.hands.is_uncovered.set(true);
         self.changed();
         true
     }
@@ -412,12 +432,18 @@ impl Page {
         }
         let pressed = self.popup(|popup| {
             popup.pointer = (kind != 3).then_some(at);
+            if kind == 4 {
+                (popup.opening, popup.is_released) = (None, true);
+            }
             popup.pressed
         });
         let under = self.level_at(at);
         let hold = pressed.flatten().and_then(|pressed| self.level(pressed));
         match kind {
             0 | 3 | 4 => {
+                if kind == 0 && button == 1 {
+                    self.drag_opening(at);
+                }
                 if let Some(level) = hold {
                     return level.page.pointer(kind, level.local(at), button, clicks, modifiers);
                 }
@@ -425,7 +451,7 @@ impl Page {
             }
             1 => {
                 let Some(level) = under.and_then(|under| self.level(under)) else { return self.close_menu() };
-                self.popup(|popup| (popup.pressed, popup.is_released) = (under, true));
+                self.popup(|popup| (popup.pressed, popup.is_released, popup.opening) = (under, true, None));
                 level.page.pointer(kind, level.local(at), button, clicks, modifiers);
             }
             2 => {
@@ -439,7 +465,30 @@ impl Page {
         }
     }
 
+    fn row_at(&self, at: [f64; 2]) -> Option<(usize, usize)> {
+        let level = self.level_at(at)?;
+        Some((level, self.rows_under(level, at, false).hovered?))
+    }
+
+    fn drag_opening(&self, at: [f64; 2]) -> Option<(usize, usize)> {
+        let row = self.row_at(at);
+        self.popup(|popup| {
+            let press = popup.opening.as_mut()?;
+            press.has_left |= row != press.under;
+            press.is_dragged |= (at[0] - press.start[0]).hypot(at[1] - press.start[1]) >= DRAGGED;
+            row.filter(|_| press.has_left && press.is_dragged)
+        })?
+    }
+
     fn release_over(&self, under: Option<usize>, at: [f64; 2]) {
+        if self.popup(|popup| popup.opening.is_some()) == Some(true) {
+            let row = self.drag_opening(at);
+            self.popup(|popup| (popup.opening, popup.is_released) = (None, true));
+            if let Some((level, row)) = row {
+                self.activate(level, row, true);
+            }
+            return;
+        }
         let now = self.0.view.get().now;
         let is_dragged = self.popup(|popup| {
             let [x, y] = [at[0] - popup.trigger[0], at[1] - popup.trigger[1]];
@@ -596,6 +645,12 @@ impl Page {
         }
         let wake = self.popup(|popup| popup.stack.wake(main.now)).flatten();
         wake.map_or(soonest, |left| soonest.min(main.now + left))
+    }
+
+    pub(super) fn menu_focus(&self) -> Option<(usize, u32)> {
+        let (at, row) = self.popup(|popup| (0..popup.levels.len()).rev().find_map(|at| Some((at, popup.stack.selected(at)?))))??;
+        let instance = self.level(at)?.page.with(|page| page.named_instance(&format!("menu.{row}")))??;
+        Some((at, instance))
     }
 
     pub(super) fn levels(&self) -> Vec<(Page, [f64; 2])> {

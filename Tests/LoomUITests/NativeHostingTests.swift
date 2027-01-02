@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import LoomCoreAnimationCA
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
@@ -96,9 +97,9 @@ private final class LayerHostingNative: LoomNativeControl {
 }
 
 final class NativeHostingTests: LoomUITestCase {
-    private func host(_ source: String, size: NSSize = NSSize(width: 300, height: 200), style: NSWindow.StyleMask = [.borderless], configure: (LoomView) -> Void) throws -> (LoomView, FlippedContainer) {
+    private func host(_ source: String, size: NSSize = NSSize(width: 300, height: 200), style: NSWindow.StyleMask = [.borderless], configure: (LoomMacPageView) -> Void) throws -> (LoomMacPageView, FlippedContainer) {
         let container = FlippedContainer(frame: NSRect(origin: .zero, size: size))
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: .app)
+        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: .app)
         configure(view)
         container.addSubview(view)
         let window = makeWindow(container, style: style, deferred: true)
@@ -177,7 +178,7 @@ final class NativeHostingTests: LoomUITestCase {
         }
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ view: LoomView, _ p: CGPoint) throws -> NSEvent {
+    private func mouse(_ type: NSEvent.EventType, _ view: LoomMacPageView, _ p: CGPoint) throws -> NSEvent {
         let window = try XCTUnwrap(view.window)
         return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
@@ -232,8 +233,8 @@ final class NativeHostingTests: LoomUITestCase {
         XCTAssertNil(plain.view.layer?.mask)
         let mask = try XCTUnwrap(diamond.view.layer?.mask as? CAShapeLayer)
         XCTAssertEqual(mask.name, LoomNativeFollow.clipMaskName)
-        let card = try XCTUnwrap(view.element(id: "card"))
-        let cardRect = try XCTUnwrap(view.renderer.layerFrameInRoot(card))
+        let card = try XCTUnwrap(view.attachmentLayer(id: "card"))
+        let cardRect = card.convert(card.bounds, to: view.layer)
         let frame = diamond.view.frame
         if #available(macOS 10.15, *) {
             let shape = try XCTUnwrap(mask.sublayers?.first { $0.name == HostedClipPlan.continuousClipName })
@@ -340,7 +341,7 @@ final class NativeHostingTests: LoomUITestCase {
         let overlay = FlippedContainer(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         var made: [SharedViewControl] = []
         var released: NSView?
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         try autoreleasepool {
             let (view, container) = try host(Self.fixture("native-a-released-native-view-is")) { view in
                 view.media = { _, _ in
@@ -364,7 +365,7 @@ final class NativeHostingTests: LoomUITestCase {
             view.updateNow()
             CATransaction.flush()
             XCTAssertEqual(made.count, 1, "the released element stays empty")
-            XCTAssertNil(view.nativeView(for: try XCTUnwrap(view.element(id: "diamond"))))
+            XCTAssertNil(view.nativeView(id: "diamond"))
             view.runtime.set("shown", .bool(false))
             view.updateNow()
             CATransaction.flush()
@@ -400,7 +401,7 @@ final class NativeHostingTests: LoomUITestCase {
         return nil
     }
 
-    private func fadeView(_ body: String, scrolls: Bool = false) throws -> (LoomView, FadingNative) {
+    private func fadeView(_ body: String) throws -> (LoomMacPageView, FadingNative) {
         var made: FadingNative?
         let (view, _) = try host("""
         state o = 1
@@ -410,8 +411,6 @@ final class NativeHostingTests: LoomUITestCase {
         \(body)
         """) { view in
             view.structuralAnimation = 0.2
-            view.mediaFollowsScroll = scrolls
-            view.hostedViewsFollowScroll = scrolls
             view.media = { _, _ in
                 let control = FadingNative()
                 made = control
@@ -422,7 +421,7 @@ final class NativeHostingTests: LoomUITestCase {
     }
 
     private func checkFade(_ body: String, handler: String, scrolls: Bool = false, checksMirror: Bool = true, file: StaticString = #filePath, line: UInt = #line) throws {
-        let (view, native) = try fadeView(body, scrolls: scrolls)
+        let (view, native) = try fadeView(body)
         let target = { scrolls ? (native.view.superview?.superview?.layer ?? native.view.layer) : native.view.layer }
         func shown() -> Float { (native.view.layer?.opacity ?? 1) * (scrolls ? (native.view.superview?.superview?.layer?.opacity ?? 1) : 1) }
         XCTAssertEqual(shown(), 1, accuracy: 0.001, file: file, line: line)

@@ -273,11 +273,10 @@ final class HostSpansTests: HostTextTestCase {
             Text(spans: message).font(size: 13).id("t")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light,
+        let view = openPage(document: try LoomCompiler.compile(source), theme: .light,
                             initialState: ["message": LoomHostText.spans(id: "spans/caption", generation: generation, text: "Hosted caption")],
-                            frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: .app, rendersInitially: false)
-        view.updateNow()
-        let box = try XCTUnwrap(view.element(id: "t").flatMap(view.textBox))
+                            frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: .app)
+        let box = try XCTUnwrap(view.element(id: "t").map { view.text.box($0, maxWidth: $0.frame.width) })
         XCTAssertEqual(box.size, layout.size)
         XCTAssertEqual(box.lines.count, 1)
         XCTAssertTrue(box.lines[0] === layout.lines[0])

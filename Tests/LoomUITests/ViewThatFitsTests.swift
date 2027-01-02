@@ -6,8 +6,8 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class ViewThatFitsTests: LoomUITestCase {
-    private func make(_ source: String, width: CGFloat, height: CGFloat) throws -> LoomView {
-        let view = try loomView(source, width: width, height: height, encoded: true)
+    private func make(_ source: String, width: CGFloat, height: CGFloat) throws -> LoomMacPageView {
+        let view = try openPage(source, width: width, height: height, encoded: true)
         keepWindow(view, deferred: true)
         view.updateNow()
         return view
@@ -35,11 +35,11 @@ final class ViewThatFitsTests: LoomUITestCase {
         XCTAssertTrue(found === tile)
         XCTAssertTrue(view.elements(where: { $0.style.id == "only-wide" }).isEmpty)
         XCTAssertFalse(view.agentTree(limit: 100).contains { ($0["id"] as? String) == "only-wide" })
-        let hit = view.hit(view.runtime.root, CGPoint(x: 100, y: 20)) { $0.style.onTap != nil }
-        XCTAssertTrue(hit?.0 === tile)
-        XCTAssertNil(view.hit(view.runtime.root, CGPoint(x: 250, y: 20)) { $0.style.onTap != nil })
+        var hit = view.hitQuery("tap", CGPoint(x: 100, y: 20))
+        XCTAssertTrue(view.read.elements[try XCTUnwrap(hit?.integer(8))] === tile)
+        XCTAssertNil(view.hitQuery("tap", CGPoint(x: 250, y: 20)))
         var unchosen: [Element] = []
-        view.runtime.root.forEachDescendant { if $0.style.id == "only-wide" { unchosen.append($0) } }
+        view.tree.forEachDescendant { if $0.style.id == "only-wide" { unchosen.append($0) } }
         XCTAssertEqual(unchosen.count, 1)
         XCTAssertTrue(unchosen[0].isInactiveAlternative)
         XCTAssertFalse(tile.isInactiveAlternative)

@@ -193,24 +193,32 @@ fn pixel(layer: &PictureLayer, x: usize, y: usize) -> [u8; 4] {
     layer.bgra().as_chunks::<4>().0[y * width + x]
 }
 
+#[track_caller]
+fn compare_pixels(area: Frame, x: f64, y: f64, paint: impl Fn(&mut PictureLayer, Affine)) {
+    for scale in [1., 1.5, 2.] {
+        let device = Affine { a: scale, d: scale, ..Affine::IDENTITY };
+        let draw = |tilt| {
+            let mut layer = PictureLayer::covering(device.bounds(area)).unwrap();
+            let transform = Affine { tx: x, ty: y, b: tilt, c: tilt, ..Affine::IDENTITY };
+            paint(&mut layer, transform.then(device));
+            layer.into_bgra()
+        };
+        let fast = draw(0.);
+        let scalar = draw(1e-300);
+        assert!(fast.iter().any(|&v| v != 0));
+        assert_eq!(fast.len(), scalar.len());
+        let mismatch = fast.iter().zip(&scalar).position(|(a, b)| a != b);
+        assert_eq!(mismatch, None, "origin ({x}, {y}) at {scale}");
+    }
+}
+
 #[test]
 fn gradients_in_every_direction_match_individual_pixels() {
     let check = |gradient: Gradient<'_>, radius, x, y, area| {
         let corners = clip(gradient.size, radius);
-        for scale in [1., 1.5, 2.] {
-            let device = Affine { a: scale, d: scale, ..Affine::IDENTITY };
-            let draw = |tilt| {
-                let mut layer = PictureLayer::covering(device.bounds(area)).unwrap();
-                let transform = Affine { tx: x, ty: y, b: tilt, c: tilt, ..Affine::IDENTITY };
-                layer.draw_gradient(&gradient, corners, transform.then(device)).unwrap();
-                layer.into_bgra()
-            };
-            let fast = draw(0.);
-            let scalar = draw(1e-300);
-            assert!(fast.iter().any(|&v| v != 0));
-            let mismatch = fast.iter().zip(&scalar).position(|(a, b)| a != b);
-            assert_eq!(mismatch, None, "{gradient:?} at {scale}");
-        }
+        compare_pixels(area, x, y, |layer, transform| {
+            layer.draw_gradient(&gradient, corners, transform).unwrap();
+        });
     };
     for dark in [false, true] {
         let theme = Theme::standard(dark);
@@ -227,6 +235,7 @@ fn gradients_in_every_direction_match_individual_pixels() {
             places: None,
         };
         check(ramp, 5., 0., 0., frame(0., 0., 36., 24.));
+        check(ramp, 5., 0., 0., frame(-3., -3., 80., 70.));
     }
     for spread in [Spread::Axial, Spread::Radial, Spread::Conic] {
         for (start, end) in [
@@ -465,4 +474,137 @@ fn an_offset_moves_the_pictures_without_changing_their_pixels() {
     let empty = draw(100., 1., &[]);
     assert_eq!(pictures[0].bgra(), empty[0].bgra());
     assert!(empty[1].bgra().iter().all(|&v| v == 0));
+}
+
+#[test]
+fn fills_borders_and_clips_match_individual_pixels() {
+    let fill = loom_pixels::premultiplied([1., 0.6, 0.2, 0.7]);
+    let border = loom_pixels::premultiplied([0., 0.5, 1., 0.8]);
+    for mask in [15, 1, 6, 5, 0] {
+        for radius in [0., 7.3, 30.] {
+            let corners = std::array::from_fn(|i| mask & (1 << i) != 0);
+            let card = CornerClip { corners, ..clip([61.5, 47.2], radius) };
+            for (outlined, clipped) in [(false, false), (true, false), (true, true)] {
+                compare_pixels(frame(-3., -3., 80., 70.), 1.25, 2., |layer, t| {
+                    layer.fill_round(card, None, t, fill).unwrap();
+                    if clipped {
+                        let mut child = layer.empty();
+                        let offset = Affine { tx: -4., ty: 9.5, ..Affine::IDENTITY };
+                        child.fill_round(clip([40., 60.], 0.), None, offset.then(t), fill).unwrap();
+                        child.keep_corners(card, t).unwrap();
+                        layer.composite(&child, 1.).unwrap();
+                    }
+                    if outlined {
+                        layer.fill_round(card, host::inside(card, 2.4), t, border).unwrap();
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn sampled_pictures_match_individual_pixels() {
+    let mut state = 5u64;
+    let mut next = |count| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) % count) as u8
+    };
+    for (x, y, size) in [(2., 3., [24., 20.]), (2.5, 3.25, [24., 20.]), (0., 1., [60., 13.]), (4., 4., [9.5, 55.])] {
+        let [r, g, b] = std::array::from_fn(|_| next(256));
+        let a = if next(2) == 0 { 255 } else { next(256) };
+        let tint = Some(u32::from_be_bytes([r, g, b, a]));
+        for (nearest, color, radius) in [(false, None, 0.), (true, None, 0.), (false, tint, 6.), (false, None, 6.)] {
+            let bytes = (0..480).flat_map(|_| {
+                let alpha = if next(3) == 0 { next(256) } else { 255 };
+                let limit = u64::from(alpha) + 1;
+                [next(limit), next(limit), next(limit), alpha]
+            }).collect();
+            let picture = PictureBitmap::from_bgra(24, 20, 96, bytes).unwrap();
+            let cut = clip(size, radius);
+            compare_pixels(frame(-3., -3., 80., 70.), x, y, |layer, t| {
+                layer.draw_image(&picture, cut.frame, t, nearest, color, (radius > 0.).then_some(cut)).unwrap();
+            });
+        }
+    }
+}
+
+#[test]
+fn translucent_fills_and_pictures_show_the_layer_below() {
+    let base = clip([12., 4.], 0.);
+    let mut layer = PictureLayer::covering(base.frame).unwrap();
+    layer.fill_round(base, None, Affine::IDENTITY, BLUE).unwrap();
+    layer.fill_round(clip([4.; 2], 0.), None, Affine::IDENTITY, [0., 0., 0.6, 0.6]).unwrap();
+    let picture = PictureBitmap::from_bgra(4, 4, 16, [0, 100, 0, 200].repeat(16)).unwrap();
+    layer.draw_image(&picture, frame(4., 0., 4., 4.), Affine::IDENTITY, false, None, None).unwrap();
+    assert_eq!([1, 5, 9].map(|x| pixel(&layer, x, 0)), [[102, 0, 153, 255], [55, 100, 0, 255], [255, 0, 0, 255]]);
+}
+
+#[test]
+fn stretched_pictures_mix_neighbors_and_tint_replaces_color() {
+    let draw = |width, height, bytes, tint| {
+        let picture = PictureBitmap::from_bgra(width, height, 4 * width, bytes).unwrap();
+        let area = frame(0., 0., 4., 4.);
+        let mut layer = PictureLayer::covering(area).unwrap();
+        layer.draw_image(&picture, area, Affine::IDENTITY, false, tint, None).unwrap();
+        layer
+    };
+    let across = draw(2, 4, [255, 255, 255, 255, 55, 55, 55, 255].repeat(4), None);
+    let rows = || [vec![255; 16], [55, 55, 55, 255].repeat(4)].concat();
+    let down = draw(4, 2, rows(), None);
+    assert_eq!([0, 1, 2, 3].map(|x| pixel(&across, x, 1)[0]), [255, 230, 80, 55]);
+    assert_eq!([0, 1, 2, 3].map(|y| pixel(&down, 1, y)[0]), [255, 230, 80, 55]);
+    for (height, bytes) in [(2, rows()), (4, vec![255; 64])] {
+        assert_eq!(draw(4, height, bytes, Some(0xff0000ff)).bgra(), [0, 0, 255, 255].repeat(16));
+    }
+}
+
+#[test]
+fn round_clips_cut_pictures_and_sublayers_equally() {
+    let circle = clip([20.; 2], 10.);
+    let mut photo = PictureLayer::covering(circle.frame).unwrap();
+    let picture = PictureBitmap::from_bgra(20, 20, 80, vec![255; 1600]).unwrap();
+    photo.draw_image(&picture, circle.frame, Affine::IDENTITY, false, None, Some(circle)).unwrap();
+    let mut child = photo.empty();
+    child.fill_round(clip([20.; 2], 0.), None, Affine::IDENTITY, WHITE).unwrap();
+    child.keep_corners(circle, Affine::IDENTITY).unwrap();
+    let mut group = photo.empty();
+    group.composite(&child, 1.).unwrap();
+    for layer in [photo, group] {
+        for i in 0..400 {
+            let distance = ((i % 20) as f64 - 9.5).hypot((i / 20) as f64 - 9.5) - 10.;
+            let expected = (0.5 - distance).clamp(0., 1.) * 255.;
+            assert!((f64::from(layer.bgra()[4 * i + 3]) - expected).abs() <= 0.6, "{i}");
+        }
+    }
+}
+
+#[test]
+fn rotated_edges_follow_the_distance_to_the_rectangle() {
+    let mut layer = PictureLayer::covering(frame(0., 0., 50., 40.)).unwrap();
+    let rotation = Affine { a: 0.8, b: 0.6, c: -0.6, d: 0.8, tx: 19., ty: 3. };
+    layer.fill_round(clip([30., 20.], 0.), None, rotation, RED).unwrap();
+    for y in 0..40 {
+        for x in 0..50 {
+            let across = x as f64 - 24.5;
+            let down = y as f64 - 19.5;
+            let dx = (0.8 * across + 0.6 * down).abs() - 15.;
+            let dy = (0.8 * down - 0.6 * across).abs() - 10.;
+            let distance = dx.max(0.).hypot(dy.max(0.)) + dx.max(dy).min(0.);
+            let expected = (0.5 - distance).clamp(0., 1.) * 255.;
+            assert!((f64::from(pixel(&layer, x, y)[3]) - expected).abs() <= 0.6, "{x} {y}");
+        }
+    }
+}
+
+#[test]
+fn fractional_layer_edges_stay_inside_the_canvas() {
+    for part in [0.2, 5. / 3., 8. / 11., 12. / 7.] {
+        let mut layer = PictureLayer::covering(frame(-3., -3., 10., 10.)).unwrap();
+        let t = Affine { tx: -3. + part, ty: -3. + part, ..Affine::IDENTITY };
+        let color = loom_pixels::premultiplied([1., 0.6, 0.2, 0.7]);
+        layer.fill_round(clip([50.; 2], 0.), None, t, color).unwrap();
+        assert_eq!(layer.bgra().len(), 400);
+        assert_eq!(pixel(&layer, 9, 9)[3], 179);
+    }
 }

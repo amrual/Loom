@@ -319,6 +319,21 @@ fn a_screen_reader_asks_a_busy_parent_again_at_each_action() {
 }
 
 #[test]
+fn picking_a_segment_runs_its_own_tap_but_not_its_parents() {
+    let document = super::motion_tests::test_document(r#"
+        state own = 0
+        state parent = 0
+        VStack {
+            VStack { Segments(titles: ["A", "B"], selected: 0).onTap { own += 1 }.id("s") }.onTap { parent += 1 }
+        }
+    "#);
+    let mut view = Pointer::load(document, loom_runtime::model::Trust::Untrusted, 300., 200.);
+    let instance = view.named("s");
+    view.send(&[Touch::Pick { instance, index: 1 }]);
+    assert_eq!(view.state(), ["1", "0"]);
+}
+
+#[test]
 fn links_and_segments_wait_for_a_busy_parent() {
     let link = r#"VStack { Text("[Terms](terms)").markdown().onLink { taps += 1 }.id("part") }.busy(pending)"#;
     let tabs = r#"VStack {

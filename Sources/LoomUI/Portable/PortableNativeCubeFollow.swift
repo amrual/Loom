@@ -1,129 +1,105 @@
 #if LOOM_PORTABLE
 import Foundation
+import CLoomBridge
+import LoomBridge
 import LoomCore
-import LoomCoreAnimation
 import LoomGeometry
 import LoomNavigation
 
-package enum LoomCubeTurn {
-    package static let key = LoomCubeTurnPlan.key
-    package static let fadeKey = LoomCubeTurnPlan.fadeKey
-    package static let samples = LoomCubeTurnPlan.samples
-    package static let duration = LoomCubeTurnPlan.duration
-
-    package static func place(_ layer: SimpleLayer, pose: LoomCubeGeometry.FacePose, settling: Bool) {
-        layer.cullsBackface = true
-        layer.setAffineTransform(pose.transform)
-        if layer.opacity != pose.opacity { layer.opacity = pose.opacity }
-        let isSettling = settling || layer.runs?.id(for: key) != nil
-        let hidden = !isSettling && !pose.isVisible
-        if layer.isHidden != hidden { layer.isHidden = hidden }
-    }
-
-    package static func settle(_ layer: SimpleLayer, from: CGFloat, to: CGFloat, fade: (from: Float, to: Float), endVisible: Bool, pose: (CGFloat) -> LoomCubeGeometry.FacePose) {
-        let now = LoomHostMotion.now()
-        let frames = LoomCubeTurnPlan.frames(from: from, to: to) { progress in
-            LoomAnimatedValue.transform(LoomTransform3D(affine: pose(progress).transform))
-        }
-        let runs = layer.animationPlayer
-        runs.add("transform", frames, begin: now, duration: duration, [.discrete, .fillsBefore], forKey: key) { [weak layer] finished in
-            guard finished, let layer, layer.cullsBackface else { return }
-            layer.isHidden = !endVisible
-        }
-        if fade.from != fade.to {
-            let curve = LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)
-            runs.add("opacity", from: .number(CGFloat(fade.from)), to: .number(CGFloat(fade.to)), curve, forKey: fadeKey)
-        } else {
-            runs.remove(fadeKey)
-        }
-    }
-
-    package static func cancel(_ layer: SimpleLayer) {
-        layer.removeAnimation(forKey: key)
-        layer.removeAnimation(forKey: fadeKey)
-    }
-
-    package static func end(_ layer: SimpleLayer, restoreHidden: Bool) {
-        cancel(layer)
-        layer.cullsBackface = false
-        layer.setAffineTransform(.identity)
-        if layer.opacity != 1 { layer.opacity = 1 }
-        if restoreHidden, layer.isHidden { layer.isHidden = false }
-    }
-}
-
 extension LoomView {
     struct CubeFollower {
+        weak var element: Element?
         weak var view: LoomHostView?
-        let wasHidden: Bool
+        let hidden: Bool, opacity: CGFloat, transform: LoomTransform
+        let token = NSObject()
     }
 
-    func followCubes() {
-        guard runtime.document.uses(.cube) || !cubeFollowers.isEmpty || !cubeProgress.isEmpty else { return }
-        var seen: [UInt64: CGFloat] = [:], liveFollowers: Set<ObjectIdentifier> = []
-        for mount in pageSlots.mounts.values {
-            guard let face = mount.cube, let view = slots?.host(of: mount.element)?.hostView, view.superview === self else { continue }
-            liveFollowers.insert(ObjectIdentifier(mount.element))
-            seen[face.container] = face.state.progress
-            let previous = cubeProgress[face.container]
-            applyCubeFollow(mount.element, view: view, face: face, previous: previous, settleFrom: face.state.shouldSettle(from: previous) ? previous : nil)
-        }
-        for (id, follower) in cubeFollowers where !liveFollowers.contains(id) {
-            if let view = follower.view, let layer = view.madeLayer {
-                LoomCubeTurn.end(layer, restoreHidden: !follower.wasHidden)
-            }
-            cubeFollowers.removeValue(forKey: id)
-        }
-        cubeProgress = seen
+    private func restoreCube(_ former: CubeFollower) {
+        guard let view = former.view, let layer = view.madeLayer else { return }
+        let owner = slots?.element(of: view), registry = slots, page = presentedPage
+        func current() -> Bool { registry === slots && page === presentedPage && owner === slots?.element(of: view) && owner.flatMap { cubeFollowers[ObjectIdentifier($0)]?.view } !== view }
+        guard current() else { return }
+        resetOpacity(of: view, restoringAlpha: false)
+        layer.followsProjectedSlot = false
+        layer.setAffineTransform(former.transform)
+        guard current() else { return }
+        view.alphaValue = former.opacity
+        if current() { view.isHidden = former.hidden }
     }
 
-    func endCubeFollow(for element: Element, view: LoomHostView?) {
-        guard let follower = cubeFollowers.removeValue(forKey: ObjectIdentifier(element)) else { return }
-        if let target = view ?? follower.view, let layer = target.madeLayer {
-            LoomCubeTurn.end(layer, restoreHidden: !follower.wasHidden)
+    // Clear former owners before applying new ones: a control can be passed
+    // to another slot during mounting.
+    func retireCubeFollows() {
+        for (id, follower) in cubeFollowers {
+            guard cubeFollowers[id]?.token === follower.token else { continue }
+            if let e = follower.element, let view = follower.view,
+               pageSlots.mount(of: e)?.cubePresentation != nil, slots?.host(of: e)?.hostView === view, view.superview === self { continue }
+            cubeFollowers[id] = nil
+            let registry = slots, page = presentedPage, owner = follower.view.flatMap { slots?.element(of: $0) }
+            restoreCube(follower)
+            if let view = follower.view, let owner, registry === slots, page === presentedPage, owner === slots?.element(of: view),
+               pageSlots.mount(of: owner)?.cubePresentation == nil, slots?.control(of: owner)?.followsAncestorOpacity == true { view.alphaValue = 1 }
         }
+    }
+
+    func followCube(_ slot: LoomPageSlots.Mount, view: LoomHostView, control: LoomNativeControl) -> Bool {
+        guard let face = slot.cubePresentation, view.superview === self else { return false }
+        let id = ObjectIdentifier(slot.element), page = presentedPage, registry = slots
+        guard let layer = view.layer, page === presentedPage, registry === slots, slots?.host(of: slot.element)?.hostView === view else { return true }
+        let binding = cubeFollowers[id] ?? CubeFollower(element: slot.element, view: view, hidden: view.isHidden, opacity: view.alphaValue, transform: layer.affineTransform)
+        cubeFollowers[id] = binding
+        func current() -> Bool { cubeFollowers[id]?.token === binding.token && page === presentedPage && registry === slots && slots?.host(of: slot.element)?.hostView === view && view.superview === self }
+        let flat = face.pose.flattened(around: face.reference)
+        let anchor = view.convert(CGPoint(x: view.bounds.minX + view.bounds.width * layer.anchorPoint.x,
+                                          y: view.bounds.minY + view.bounds.height * layer.anchorPoint.y), to: self)
+        layer.followsProjectedSlot = true
+        let local = LoomTransform(a: flat.a, b: flat.b, c: flat.c, d: flat.d,
+            tx: flat.a * anchor.x + flat.c * anchor.y + flat.tx - anchor.x,
+            ty: flat.b * anchor.x + flat.d * anchor.y + flat.ty - anchor.y)
+        let atRest = abs(local.a - 1) < 1e-9 && abs(local.b) < 1e-9 && abs(local.c) < 1e-9 && abs(local.d - 1) < 1e-9
+            && abs(local.tx) < 1e-9 && abs(local.ty) < 1e-9
+        layer.setAffineTransform(atRest ? .identity : local)
+        guard current() else { return true }
+        let ancestor = control.followsAncestorOpacity ? slot.opacity : slot.pathOpacity ?? 1
+        let alpha = face.visible ? CGFloat(min(1, max(0, face.alpha * ancestor))) : 0
+        if view.alphaValue != alpha { view.alphaValue = alpha }
+        if current() { view.isHidden = binding.hidden || !face.visible }
+        return true
+    }
+
+    func endCubeFollow(for element: Element) {
+        if let former = cubeFollowers.removeValue(forKey: ObjectIdentifier(element)) { restoreCube(former) }
+        if cubeFollowers.isEmpty { endCubeFrames() }
     }
 
     func endCubeFollows() {
-        for follower in cubeFollowers.values {
-            if let view = follower.view, let layer = view.madeLayer {
-                LoomCubeTurn.end(layer, restoreHidden: !follower.wasHidden)
-            }
-        }
+        let former = cubeFollowers
         cubeFollowers.removeAll()
-        cubeProgress.removeAll()
+        endCubeFrames()
+        former.values.forEach(restoreCube)
     }
 
-    private func applyCubeFollow(_ element: Element, view: LoomHostView, face: LoomPageSlots.CubeFace, previous: CGFloat?, settleFrom: CGFloat?) {
-        let id = ObjectIdentifier(element)
-        if cubeFollowers[id]?.view !== view {
-            if let old = cubeFollowers[id]?.view, let oldLayer = old.madeLayer {
-                LoomCubeTurn.end(oldLayer, restoreHidden: cubeFollowers[id]?.wasHidden != true)
-            }
-            cubeFollowers[id] = CubeFollower(view: view, wasHidden: view.isHidden)
+    private func endCubeFrames() { cubeFrames?.stop(); cubeFrames = nil }
+
+    // The full desktop already advances its Rust page. The bare portable host
+    // only needs frame sampling while the page reports a moving cube face.
+    func followCubeFrames(_ page: LoomBridgeObject) {
+        guard page === presentedPage else { return }
+        let moving = surface is LoomPlainSurface && cubeFollowers.values.contains {
+            $0.element.flatMap { pageSlots.mount(of: $0)?.cubePresentation?.moving } == true
         }
-        guard let layer = view.layer else { return }
-        let poses = hosted.host
-        let containerFrame = face.frame
-        let elementFrame = poses.unposedFrameInRoot(element)
-        let cube = face.state.box.map { $0.offsetBy(dx: containerFrame.minX, dy: containerFrame.minY) } ?? containerFrame
-        let around = face.state.box != nil ? cube : elementFrame
-        let anchorPoint = CGPoint(x: view.bounds.minX + layer.anchorPoint.x * view.bounds.width, y: view.bounds.minY + layer.anchorPoint.y * view.bounds.height)
-        let anchor = view.convert(anchorPoint, to: self)
-        let state = face.state
-        let pose: (CGFloat) -> LoomCubeGeometry.FacePose = { progress in
-            LoomCubeGeometry.facePose(state: state, face: face.index, at: progress, around: around, in: cube, anchor: anchor)
-        }
-        let progressChanged = previous != nil && previous != state.progress
-        let willSettle = settleFrom != nil && !reducesControlMotion
-        if !willSettle && (!state.settle || progressChanged || reducesControlMotion) {
-            LoomCubeTurn.cancel(layer)
-        }
-        let endPose = pose(state.progress)
-        LoomCubeTurn.place(layer, pose: endPose, settling: willSettle)
-        if let from = settleFrom, willSettle {
-            LoomCubeTurn.settle(layer, from: from, to: state.progress, fade: (state.faceOpacity(face.index, at: from), endPose.opacity), endVisible: endPose.isVisible, pose: pose)
-        }
+        guard moving else { endCubeFrames(); return }
+        if cubeFrames?.page == page.id { return }
+        endCubeFrames()
+        let id = page.id
+        cubeFrames = (id, loomFrames(maxFps: 60) { [weak self, weak page] _ in
+            guard let self, self.cubeFrames?.page == id else { return }
+            let time = self.runtime.pageTime
+            guard let page, page === self.presentedPage, time.isFinite else { self.endCubeFrames(); return }
+            let packet = Array("LPI0".utf8) + (0..<8).map { UInt8(truncatingIfNeeded: time.bitPattern >> (8 * $0)) }
+            guard page.use({ loom_page_advance($0, packet, packet.count) }).state == LOOM_BRIDGE_DONE else { self.endCubeFrames(); return }
+            self.mountMedia(collecting: true)
+        })
     }
 }
 #endif

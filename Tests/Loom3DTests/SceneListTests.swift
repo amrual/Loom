@@ -22,7 +22,7 @@ final class SceneListTests: XCTestCase {
     }
 
     private struct Frame {
-        let layer: LoomSceneLayer, store: LoomSceneStore, view: LoomView
+        let layer: LoomSceneLayer, store: LoomSceneStore, view: LoomMacPageView
         var words: [UInt64], bytes: [UInt8]
 
         var isShown: Bool { autoreleasepool { layer.draw(words, count: words.count, bytes: bytes, length: bytes.count, store: store) } }
@@ -38,7 +38,7 @@ final class SceneListTests: XCTestCase {
         }
     }
 
-    private func frame(of source: String, painted: ((LoomView) -> Void)? = nil) throws -> Frame {
+    private func frame(of source: String, painted: ((LoomMacPageView) -> Void)? = nil) throws -> Frame {
         Loom3D.install()
         let ready = try XCTUnwrap(class_getClassMethod(LoomSceneLayer.self, #selector(LoomSceneLayer.hasPipelines(_:text:length:display:))))
         let isReady = method_getImplementation(ready)
@@ -58,7 +58,7 @@ final class SceneListTests: XCTestCase {
         let picture = spark?.makeImage()
         var theme = LoomTheme.light
         theme.images = { $0 == "spark" ? picture : nil }
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: CGRect(x: 0, y: 0, width: 200, height: 160), trust: .app, rendersInitially: false)
+        let view = LoomMacPageView.chrome(try LoomCompiler.compile(source), context: .init(theme: theme, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 160))
         var frame: Frame?, first = Date.distantFuture, last = Date.distantFuture
         let record: Draw = { layer, words, count, bytes, length, store in
             let isShown = call(layer, selector, words, count, bytes, length, store)

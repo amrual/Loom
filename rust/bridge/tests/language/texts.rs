@@ -58,3 +58,21 @@ fn a_value_that_is_no_text_changes_its_case_as_its_text() {
         assert_eq!(out[..2], [out[2].to_lowercase(), out[2].to_uppercase()]);
     }
 }
+
+#[test]
+fn a_folded_inline_emoji_keeps_its_id_and_utf16_range() {
+    use loom_compiler::{PropKey, PropValue};
+    use loom_runtime::{session::Input, span_storage::composed};
+    let document = compile(r#"Text { Span("a "); Span("👍").emoji("42") }"#);
+    let spans = document.nodes.iter().flat_map(|node| &node.props).find(|p| p.key == PropKey::Spans).unwrap();
+    let PropValue::Constant(list @ Value::List(_)) = &spans.value else { panic!("expected folded spans") };
+    let emojis = composed(input(list), "", Input::Null, "", |values, parsed| {
+        Some(parsed.runs.iter().filter_map(|run| {
+            let attributes = read(values, run.attributes);
+            let id = attributes.as_record()?.get("emoji")?.as_str()?;
+            Some((id.to_owned(), run.location, run.length))
+        }).collect::<Vec<_>>())
+    }).unwrap();
+    assert_eq!(emojis, [("42".to_owned(), 2, 2)]);
+    assert_eq!(refusal(r#"Text { Span("👍").emoji() }"#), ".emoji needs a custom emoji id");
+}

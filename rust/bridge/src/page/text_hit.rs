@@ -33,6 +33,7 @@ pub(super) struct TextHit {
     pub instance: u32,
     pub selectable: bool,
     pub press: Option<TextPress>,
+    pub header: Option<(String, Frame)>,
 }
 
 impl TextHit {
@@ -145,6 +146,7 @@ impl Measurements {
             instance: spot.instance,
             selectable,
             press: None,
+            header: None,
         };
         if let Some(press) = self.own_press(spot, session) {
             hit.selectable &= press != Some(TextPress::Hidden);
@@ -175,6 +177,12 @@ impl Measurements {
                         Some(TextPress::Hidden)
                     } else if let Some(action) = action_at(item.identity, area, [spot.point.x, spot.point.y], action)? {
                         Some(TextPress::Action(Box::new(action)))
+                    } else if let Input::List(&[Input::Text(target), Input::Text(title), Input::List(rect)]) = link {
+                        let mut frame = action_frame(rect)?;
+                        frame.x += area.x;
+                        frame.y += area.y;
+                        hit.header = Some((title.to_owned(), frame));
+                        Some(TextPress::Link(target.to_owned()))
                     } else {
                         text(link).map(|target| TextPress::Link(target.to_owned()))
                     };

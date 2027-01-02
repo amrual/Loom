@@ -6,27 +6,39 @@ public extension LoomPlatformView {
     static let keyFieldKeyCodes: [UInt16] = [48, 123, 124]
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     func focusTakesKey(_ name: String) -> Bool {
         guard focused != nil, let focusHandle else { return false }
         return presentedPage?.focusTakes(name, from: focusHandle) != false
     }
 }
+#endif
 
 public extension LoomPageView {
     package var allowsKeys: Bool {
+        #if LOOM_PORTABLE
         window?.modals.top(placed: !(self is LoomView))?.contains(self) ?? true
+        #else
+        window?.modals.top(placed: true)?.contains(self) ?? true
+        #endif
     }
 
     internal var coveredByModal: Bool { window?.modals.covers(self) == true }
 
     func keyFieldTakes(_ keyCode: UInt16) -> Bool {
+        #if LOOM_PORTABLE
         LoomPlatformView.keyFieldKeyCodes.contains(keyCode) && ((self as? LoomView)?.focusesKeyField ?? (window?.focusTarget === self && rowSession?.document.has(.keyEntry) == true))
+        #else
+        LoomPlatformView.keyFieldKeyCodes.contains(keyCode) && window?.focusTarget === self && rowSession?.document.has(.keyEntry) == true
+        #endif
     }
 
     func reservesNavigationKey(_ name: String) -> Bool {
         guard window?.focusTarget === self, allowsKeys else { return false }
+        #if LOOM_PORTABLE
         if let view = self as? LoomView { return !view.focusesKeyField && (name == "tab" ? view.focused != nil : view.focusTakesKey(name)) }
+        #endif
         return rowSession?.handle?.focusTakes(name == "tab" ? "" : name) == true
     }
 
@@ -51,7 +63,11 @@ public extension LoomPageView {
         let outer = session.eventPassed
         session.eventPassed = false
         defer { session.eventPassed = outer }
+        #if LOOM_PORTABLE
         return ((self as? LoomView)?.handle(name, arguments, directInput: directInput) ?? session.handle(name, arguments, directInput: directInput)) && !session.eventPassed
+        #else
+        return session.handle(name, arguments, directInput: directInput) && !session.eventPassed
+        #endif
     }
 
     func fieldKey(_ name: String, send: Bool) -> Bool {

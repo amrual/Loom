@@ -18,6 +18,7 @@ extension LoomRustSession {
     }
 }
 
+#if LOOM_PORTABLE
 public extension LoomView {
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
         return hit(runtime.root, point, match)?.0
@@ -25,3 +26,4 @@ public extension LoomView {
     func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point, where: isInteractive) }
     func takesClick(at point: CGPoint) -> Bool { paintsBackground || pageTakesClick(at: point) }
 }
+#endif

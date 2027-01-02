@@ -72,8 +72,8 @@ final class GlassOutlineTests: XCTestCase {
         XCTAssertEqual(glass.root.borderWidth, 0.5)
     }
 
-    private func render(_ source: String) throws -> (LoomView, NSWindow) {
-        let view = try loomView(source, width: 300, height: 200, encoded: true)
+    private func render(_ source: String) throws -> (LoomMacPageView, NSWindow) {
+        let view = try openPage(source, width: 300, height: 200, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
@@ -82,13 +82,13 @@ final class GlassOutlineTests: XCTestCase {
     func testScaleKeepsGlassMountedAndResizesItWithContent() throws {
         var context = LoomUIContext(theme: .light, localize: { $0 })
         let surface = try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()")
-        context.makeGlass = { _ in LoomHostedControl(LoomView(document: surface)) }
+        context.makeGlass = { _ in LoomHostedControl(openPage(document: surface)) }
         let frame = CGRect(x: 0, y: 0, width: 800, height: 640)
         let window = makeWindow(frame: frame)
         defer { window.close() }
         let controller = LoomWindowScale()
         controller.install(on: window, percent: 100) { _ in .zero }
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = openPage(document: try LoomCompiler.compile("""
         HStack(spacing: 20) {
             Text("Previous Tip").fillWidth().frame(height: 32).glass(radius: 16, interactive: true).id("previous")
             Text("Next Tip").fillWidth().frame(height: 32).glass(radius: 16, interactive: true).id("next")
@@ -102,13 +102,13 @@ final class GlassOutlineTests: XCTestCase {
             let owner = try layer(view, id: id)
             return (id, owner, try XCTUnwrap(owner.surface?.hostedGlass))
         }
-        let detaches = view.layerDetaches
+        let parent = try XCTUnwrap(try layer(view, id: "navigation").superlayer)
         let navigation = try layer(view, id: "navigation")
         func checkButtons() throws {
             XCTAssertTrue(try layer(view, id: "navigation") === navigation)
             XCTAssertEqual(navigation.animationKeys() ?? [], [])
             XCTAssertEqual(navigation.opacity, 1)
-            XCTAssertEqual(view.layerDetaches, detaches)
+            XCTAssertIdentical(navigation.superlayer, parent)
             for (id, owner, slot) in buttons {
                 XCTAssertTrue(try layer(view, id: id) === owner)
                 XCTAssertTrue(owner.surface?.hostedGlass === slot)
@@ -124,7 +124,7 @@ final class GlassOutlineTests: XCTestCase {
             try checkButtons()
             var theme = view.theme
             theme.imageScale = controller.metrics(for: window).density
-            view.theme = theme
+            view.replaceTheme(theme)
             view.updateNow()
             try checkButtons()
         }
@@ -138,7 +138,7 @@ final class GlassOutlineTests: XCTestCase {
         }
         """)
         defer { window.close() }
-        let mask = try XCTUnwrap(view.rustPage?.layers(id: "bubble").compactMap { $0 as? CAShapeLayer }.first)
+        let mask = try XCTUnwrap(view.attachmentLayers(id: "bubble").compactMap { $0 as? CAShapeLayer }.first)
         let root: CALayer = mask
         let box = try XCTUnwrap(mask.path?.boundingBoxOfPath)
         XCTAssertEqual(box.width, 100, accuracy: 0.01)
@@ -196,7 +196,7 @@ final class HostedGlassSlotTests: XCTestCase {
 
     @MainActor func testMissingOrIncompatibleRootDoesNotAttachGlass() {
         let surface = Surface(), owner = LoomLayer()
-        let renderer = LoomPipelineHost(theme: .light, root: CALayer())
+        let renderer = LoomPageLayers(theme: .light, root: CALayer())
         let slot = LoomHostedGlassSlot(surface, poolKey: "test")
         XCTAssertNil(slot.mount(in: renderer, owner: owner))
         let container = LoomLayerSlot()

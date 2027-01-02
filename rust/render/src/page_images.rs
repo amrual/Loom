@@ -110,6 +110,7 @@ struct PlainPicture {
 #[derive(Default)]
 pub struct PageImages {
     revision: Option<(Revision, Affine)>,
+    stale: bool,
     plain: Vec<PlainPicture>,
     fresh: Vec<u32>,
     keeps: bool,
@@ -137,7 +138,11 @@ pub enum ImageTransition {
 
 impl PageImages {
     pub fn forget(&mut self) {
-        self.revision = None;
+        self.stale = true;
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.stale
     }
 
     pub(crate) fn keeps(&self, commands: &std::ops::Range<u32>) -> bool {
@@ -209,7 +214,7 @@ impl PageImages {
             return Ok(true);
         }
         let stamp = (Revision::from(snapshot), parent);
-        if self.revision == Some(stamp) {
+        if !self.stale && self.revision == Some(stamp) {
             return Ok(false);
         }
         let kept = if self.revision.is_some_and(|(_, last)| last == parent) { kept } else { &[] };
@@ -219,6 +224,7 @@ impl PageImages {
         std::mem::swap(&mut self.plain, &mut self.last_plain);
         self.plain.clear();
         self.revision = None;
+        self.stale = false;
         if !parent.is_finite() {
             return Err(Error::Geometry);
         }
@@ -463,8 +469,9 @@ impl PageImages {
                 if used == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());
                 }
+                let place = transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 let drawing = &mut self.drawings[used];
-                drawing.prepare(plain.picture, plain.placement, plain.size, parent, snapshot.layout.layout.scale, None)?;
+                drawing.prepare(plain.picture, plain.placement, plain.size, place, snapshot.layout.layout.scale, None)?;
                 drawing.sample(plain.sampling, plain.placement);
                 if plain.picture.shape.radii != [0.; 4] && !plain.placement.clips() {
                     self.uncut.insert(layer.instance);
@@ -659,7 +666,7 @@ impl PageImages {
                 };
                 if let Some(hold) = hold
                     && request.placeholder_gradient.is_none()
-                    && !is_scrubber && scrubbed.is_none() && mark.is_none() && asset.viewport.is_none() && place == parent && command != u32::MAX
+                    && !is_scrubber && scrubbed.is_none() && mark.is_none() && asset.viewport.is_none() && command != u32::MAX
                 {
                     let offset = [picture.shape.frame.x - layer.frame.x, picture.shape.frame.y - layer.frame.y];
                     self.plain.push(PlainPicture { command, hold, offset, picture, placement: request.placement, sampling: request.sampling, size: asset.size });

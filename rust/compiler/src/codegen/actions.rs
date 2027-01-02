@@ -224,17 +224,16 @@ impl Codegen<'_> {
                     let Some(holder) = holder else { return Ok(()) };
                     if let LoomType::Dictionary(_, element) = holder.unwrapped() {
                         self.require_type(value, element, scope, Some(*loc), 0)?;
-                    } else {
-                        let item = holder.element().unwrap_or(&holder);
-                        if let Some(TypeShape::Record(fields)) = self.declaration(item) {
-                            let Some(expected) = fields.get(field) else {
-                                let near = nearest_name(field, fields.keys().map(String::as_str));
-                                return Err(error(format!("unknown field {field} on {item}{near}"), Some(*loc)));
-                            };
-                            self.require_type(value, expected, scope, Some(*loc), 0)?;
-                        } else if self.is_scalar(&holder) && !scope.has_params() {
-                            return Err(error(format!("unknown field {field} on {holder}"), Some(*loc)));
-                        }
+                    } else if let Some(TypeShape::Record(fields)) = self.declaration(&holder) {
+                        let Some(expected) = fields.get(field) else {
+                            let near = nearest_name(field, fields.keys().map(String::as_str));
+                            return Err(error(format!("unknown field {field} on {holder}{near}"), Some(*loc)));
+                        };
+                        self.require_type(value, expected, scope, Some(*loc), 0)?;
+                    } else if (self.is_scalar(&holder) || matches!(holder.unwrapped(), LoomType::List(_)))
+                        && !scope.has_params()
+                    {
+                        return Err(error(format!("unknown field {field} on {holder}"), Some(*loc)));
                     }
                 }
             }

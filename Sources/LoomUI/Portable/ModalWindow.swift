@@ -48,10 +48,13 @@ final class ModalWindow {
                 sheet(next["blur"])?.frame.set(["blurShown": .bool(true)])
             }
             if (previous["covers"]?.asList ?? []) != next["covers"]?.asList, let parent = window?.contentView {
-                let pages = LoomView.liveViews.live + LoomRustSession.owners.compactMap { $0 as? any LoomPageView }
-                for view in pages where view.isInside(parent) {
+                #if LOOM_PORTABLE
+                for view in LoomView.liveViews.live where view.isInside(parent) {
                     view.refreshInlinePlayback()
                 }
+                #else
+                for view in LoomRustSession.owners.compactMap({ $0 as? LoomMacPageView }) where view.isInside(parent) { view.refreshInlinePlayback() }
+                #endif
             }
         }
         return reply

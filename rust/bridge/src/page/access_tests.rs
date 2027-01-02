@@ -226,3 +226,55 @@ fn the_segments_of_an_app_document_keep_their_frames() {
     assert!(framed(source, Trust::App).spoken("Night").frame.y > 100.);
     assert_eq!(framed(source, Trust::Untrusted).spoken("Night").frame, HIDDEN);
 }
+
+#[test]
+fn a_dimmed_control_takes_a_voice_press_as_it_takes_a_click() {
+    let source = r##"
+        state why = 0
+        state on = false
+        state kept = false
+        state presses = 0
+        state color = "#FF0000"
+        VStack(spacing: 0) {
+            Rect().frame(width: 80, height: 40).accessibilityLabel("Locked").onTap { why += 1 }.disabled(true)
+            Toggle(isOn: $on).frame(width: 80, height: 40).accessibilityLabel("Proxy").onTap { why += 10 }.disabled(true)
+            Toggle(isOn: $kept).frame(width: 80, height: 40).accessibilityLabel("Quiet").disabled(true)
+            ColorPicker(color: $color).frame(width: 80, height: 40).accessibilityLabel("Color").disabled(true)
+            Rect().frame(width: 80, height: 40).accessibilityLabel("Handled").onAccessibilityPress { presses += 1 }.disabled(true)
+            Rect().frame(width: 80, height: 40).accessibilityLabel("Open").onTap { why += 100 }
+        }
+    "##;
+    for trust in [Trust::App, Trust::User] {
+        for (label, why) in [("Locked", "1"), ("Proxy", "10"), ("Quiet", "0"), ("Color", "0"), ("Handled", "0"), ("Open", "100")] {
+            let mut clicked = Pointer::load(test_document(source), trust, 300., 400.);
+            let Frame { x, y, width, height } = clicked.spoken(label).frame;
+            clicked.click(at(x + width / 2., y + height / 2.));
+            assert_eq!(clicked.state()[..4], [why, "false", "false", "0"], "click {label} {trust:?}");
+
+            let mut spoken = Pointer::load(test_document(source), trust, 300., 400.);
+            let offered = spoken.spoken(label).allowed.has(Allowed::PRESS);
+            for _ in 0..2 {
+                spoken.perform(label, AccessAction::Press);
+            }
+            let twice = (why.parse::<u32>().unwrap() * 2).to_string();
+            let expected = if offered { twice.as_str() } else { "0" };
+            assert_eq!(spoken.state()[..4], [expected, "false", "false", "0"], "press {label} {trust:?}");
+            assert_eq!(offered, why != "0" || label == "Color", "offer {label} {trust:?}");
+            assert!(spoken.menus.is_empty() && spoken.sent().is_empty(), "{label} {trust:?}");
+        }
+    }
+}
+
+#[test]
+fn a_disabled_view_offered_a_press_takes_it() {
+    let source = r#"
+        state why = 0
+        VStack(spacing: 0) {
+            Rect().frame(width: 80, height: 40).accessibilityLabel("Locked").onTap { why += 1 }.disabled(true)
+        }
+    "#;
+    let mut page = rules(source, Trust::App);
+    assert!(page.spoken("Locked").allowed.has(Allowed::PRESS));
+    assert!(page.perform("Locked", AccessAction::Press), "offered, then refused");
+    assert_eq!(page.state(), ["1"]);
+}

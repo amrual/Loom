@@ -50,14 +50,15 @@ final class TextInkCropTests: XCTestCase {
     }
 
     func testCroppedTextKeepsEveryInkedPixel() throws {
-        let view = try loomView(source, width: 420, height: 900, encoded: true)
+        let view = try openPage(source, width: 420, height: 900, encoded: true)
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         view.updateNow()
         var checked = 0, cropped = 0
         var area = (full: 0, crop: 0)
-        view.runtime.root.forEachDescendant { e in
-            guard e.kind == .text, let box = e.textLayout as? TextBox else { return }
+        view.tree.forEachDescendant { e in
+            guard e.kind == .text else { return }
+            let box = view.text.box(e, maxWidth: e.frame.width)
             let size = e.frame.size
             let color = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
             for scale in [CGFloat(1), 2] {
@@ -99,13 +100,11 @@ final class TextInkCropTests: XCTestCase {
     }
 
     func testTextLayerShowsTheCentredCrop() throws {
-        let view = try loomView(#"VStack { Text("Popcorn").id("p") }.padding(10)"#, width: 200, height: 100, encoded: true)
+        let view = try openPage(#"VStack { Text("Popcorn").id("p") }.padding(10)"#, width: 200, height: 100, encoded: true)
         let window = RetinaTestWindow(view, style: .titled)
         defer { window.close() }
         view.updateNow()
-        var layer: TextLayer?
-        view.runtime.root.forEachDescendant { e in if e.style.id == "p" { layer = e.renderObject as? TextLayer } }
-        let l = try XCTUnwrap(layer)
+        let l = try XCTUnwrap(view.attachmentLayer(id: "p"))
         let image = try XCTUnwrap(l.contents.map { $0 as! CGImage })
         let o = TextLayer.outset
         let full = Int(((l.bounds.height + o.height * 2) * l.contentsScale).rounded(.up))
@@ -117,18 +116,15 @@ final class TextInkCropTests: XCTestCase {
 
     func testResizingDropsBoxesLaidOutAtTheOldWidth() throws {
         let doc = try Document(data: LoomCompiler.compile(#"VStack { HStack { Text("Popcorn").id("p"); Spacer() } }.padding(10)"#).encoded())
-        let view = LoomView(document: doc, frame: .zero)
-        view.updateNow()
-        var element: Element?
-        view.runtime.root.forEachDescendant { e in if e.style.id == "p" { element = e } }
-        let e = try XCTUnwrap(element)
+        let view = openPage(document: doc, frame: .zero)
+        let e = try XCTUnwrap(view.element(id: "p"))
         let key = TextSystem.key(text: "Popcorn", like: e)
-        XCTAssertTrue(view.textSystem.cachedBoxes(key) { $0.contains { $0.width < 1 } }, "the zero-width layout made a box")
+        XCTAssertTrue(view.text.cachedBoxes(key) { $0.contains { $0.width < 1 } }, "the zero-width layout made a box")
         let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 100), style: [.titled])
         defer { window.close() }
         view.setFrameSize(NSSize(width: 300, height: 100))
         view.updateNow()
-        XCTAssertFalse(view.textSystem.cachedBoxes(key) { $0.contains { $0.width < 1 } })
-        XCTAssertEqual((e.textLayout as? TextBox)?.lines.count, 1)
+        XCTAssertFalse(view.text.cachedBoxes(key) { $0.contains { $0.width < 1 } })
+        XCTAssertEqual(view.text.box(e, maxWidth: e.frame.width).lines.count, 1)
     }
 }

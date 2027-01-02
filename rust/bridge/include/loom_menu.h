@@ -25,7 +25,7 @@ typedef struct { LoomControlRect shape; double width, height, x, y, anchorX, anc
 typedef struct { double fraction, x, y, scale, opacity, radius, outer; LoomControlRect rect; double fadeStart, fadeEnd; } LoomMenuFrame;
 typedef struct { size_t count; double seconds, band; bool unfolds, morphs; } LoomMenuGrown;
 LoomMenuGrown loom_menu_reveal(LoomMenuGrowth growth, const uint8_t *_Nonnull reveal, size_t size, LoomMenuFrame *_Nonnull frames, size_t room);
-typedef struct { uint64_t id, source; uint32_t title, searchable, equivalent; uint8_t flags; } LoomMenuRowText;
+typedef struct { uint64_t id, source; uint32_t title, equivalent; uint8_t flags; } LoomMenuRowText;
 typedef struct { LoomBridgeAnswer stack; uint64_t revision, load; intptr_t selected, hovered, dismiss, childParent, present, level; double wake; intptr_t row; uint8_t action; bool selects, reveals, hovers, cleared, opens, swallow, interacted, consumeToken, routed; } LoomMenuStep;
 typedef struct { uint64_t page; double x, y; bool inside; } LoomMenuPointerSpot;
 // What an open menu asks for after a key or a deadline.
@@ -33,7 +33,7 @@ enum { LoomMenuAnswerPass, LoomMenuAnswerOpen, LoomMenuAnswerRest, LoomMenuAnswe
 typedef struct { uint64_t page; double x, y, screenX, screenY; LoomControlRect submenu; bool handles, rested; } LoomMenuPointerEvent;
 typedef struct { intptr_t parent; bool submenus, from; double x, y; bool keyboard; } LoomMenuOpening;
 typedef struct { bool handles, leaves, inside; } LoomMenuExit;
-typedef struct { double time; uint32_t name, characters, prefix; bool rtl, withCommand, repeated, shortcut, enter; } LoomMenuStroke;
+typedef struct { double time; uint32_t modifiers; uint16_t code; bool rtl, repeated, shortcut, down; } LoomMenuStroke;
 typedef struct { uint64_t request; intptr_t under; bool nonempty, sameSource, hasSource; } LoomMenuArrival;
 typedef struct { bool empty, canLoad, keyboard; } LoomMenuChild;
 typedef struct { uint32_t code; LoomMenuContext context; bool interacted; } LoomMenuSeen;

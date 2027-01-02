@@ -5,6 +5,7 @@ mod guest;
 mod input;
 mod look;
 mod menu;
+mod picture;
 mod popup;
 mod system;
 mod waiting;
@@ -14,7 +15,7 @@ mod steps;
 pub(super) mod tests;
 
 use super::{text::private, field, media::named_pictures::set_own, pinch, stage, window};
-use loom_bridge::{CallKind, Held, Holder, Opening, PageCall, Point, Slot, View, commands::{self, typing}, Sign, Theme};
+use loom_bridge::{CallKind, Held, Holder, Opening, PageCall, Point, Pointer, Slot, Step, View, commands::{self, typing}, Sign, Theme};
 pub use super::place::LoomWindowPlace as Place;
 pub use loom_bridge::{open_sounds, Environment, FunctionKind, Input, NamedBinding, Snapshot, Trust};
 pub use loom_render::text::{NamedPicture, PictureSource, TextStyles};
@@ -33,6 +34,7 @@ use std::{
 const ROUNDS: usize = 8;
 const MOST_CALLS: usize = 4096;
 const SHORTEST: f64 = 0.001;
+const UNSEEN_STEP: f64 = 0.021;
 const TOGGLED: u32 = 2;
 
 fn full_screen(args: &[Input<'_>]) -> Option<u32> {
@@ -148,6 +150,7 @@ struct Embedded {
     slot: String,
     passes_through: bool,
     closes_with_slot: bool,
+    is_read_by_host: bool,
     page: Page,
 }
 
@@ -161,6 +164,7 @@ struct Running {
     is_told: Cell<bool>,
     is_changed: Cell<bool>,
     is_secret: Cell<bool>,
+    forbids: Cell<bool>,
     system: Cell<System>,
     motion_sources: RefCell<BTreeMap<u32, u64>>,
     orders: Cell<u64>,
@@ -250,6 +254,7 @@ pub use steps::Mouse;
 pub(super) use guest::{enter, invite, leave, swap, uninvite};
 #[cfg(all(test, feature = "capture"))]
 pub(super) use input::{index, rect};
+pub(super) use picture::held_picture;
 pub use loom_strings::characters;
 
 #[derive(Clone)]
@@ -269,7 +274,7 @@ impl Page {
         let [reduces_transparency, blurs] = panels.drawn(false);
         let view = View {
             size: size.map(f64::from), scale: scale.into(), now: 0., is_dark, is_right_to_left, is_fixture, is_capturing,
-            is_active: true, is_key: true, reduces_transparency, blurs, is_spoken: false, reduces_motion: false,
+            is_active: true, is_key: true, reduces_transparency, blurs, is_spoken: false, reduces_motion: false, forbids_selection: false,
         };
         let fonts = fonts.map(|fonts| stage::runtime_render::page_styles(&fonts)).unwrap_or_default();
         let sounds = (!is_capturing).then_some(sounds);
@@ -299,6 +304,7 @@ impl Page {
             is_told: Cell::new(false),
             is_changed: Cell::new(false),
             is_secret: Cell::new(false),
+            forbids: Cell::new(false),
             system: Cell::new(System { is_dark: view.is_dark, ..System::default() }),
             motion_sources: RefCell::default(),
             orders: Cell::new(0),
@@ -337,7 +343,7 @@ impl Page {
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
-        inner.push(Embedded { slot: slot.to_owned(), passes_through, closes_with_slot: false, page: page.clone() });
+        inner.push(Embedded { slot: slot.to_owned(), passes_through, closes_with_slot: false, is_read_by_host: false, page: page.clone() });
         window::loom_host_redraw();
         Ok(page)
     }
@@ -354,10 +360,19 @@ impl Page {
         inner.iter().find(|held| held.slot == slot).map(|held| Held { page: held.page.0.id, passes_through: held.passes_through })
     }
 
+    fn is_read_by_host(&self, slot: &str) -> bool {
+        self.0.inner.borrow().iter().any(|held| held.slot == slot && held.is_read_by_host)
+    }
+
     fn held_at(&self, slot: &str, at: Point) -> Option<Held> {
         let held = self.held_in(slot)?;
         let passes_through = held.passes_through && !self.held(held.page)?.takes_within(at);
         Some(Held { passes_through, ..held })
+    }
+
+    fn rests_at(&self, step: &Step) -> bool {
+        let at = step.at.map(|at| [at.x, at.y]);
+        self.held(step.page).is_some_and(|page| page.0.hands.pointer.get() == at)
     }
 
     fn takes_within(&self, at: Point) -> bool {
@@ -415,7 +430,8 @@ impl Page {
         let slots = loom_bridge::inner_slots(self.0.id);
         for slot in &slots {
             let Some(page) = self.held_in(&slot.name).and_then(|held| self.held(held.page)) else { continue };
-            page.0.view.set(View { size: slot.size, now: page.0.view.get().now, ..view });
+            let forbids_selection = view.forbids_selection || page.0.forbids.get();
+            page.0.view.set(View { size: slot.size, now: page.0.view.get().now, forbids_selection, ..view });
             if page.0.is_guest {
                 page.look_as_told();
             }
@@ -427,7 +443,11 @@ impl Page {
             let name = if self.0.is_inner { format!("\u{1f}{}:{}", self.0.id, slot.name) } else { slot.name.clone() };
             shown.push((name, page));
         }
-        let steps = self.0.holder.borrow_mut().settle(|slot, at| self.held_at(slot, at));
+        let under = self.0.holder.borrow().under();
+        let mut steps = self.0.holder.borrow_mut().settle(|slot, at| self.held_at(slot, at));
+        let stays = under == self.0.holder.borrow().under();
+        let is_covered = self.has_popup() || self.shows_menu();
+        steps.retain(|step| step.pointer != Pointer::Move { held: false } || !is_covered && !(stays && self.rests_at(step)));
         self.give_steps(steps, 0, 0);
         let mut told = Vec::new();
         self.leave_lost_drag(&mut told);
@@ -583,6 +603,23 @@ impl Page {
         window::loom_host_redraw();
     }
 
+    pub fn forbid_selection(&self, is_forbidden: bool) {
+        self.0.forbids.set(is_forbidden);
+        let view = self.0.view.get();
+        self.0.view.set(View { forbids_selection: is_forbidden || self.0.is_inner && view.forbids_selection, ..view });
+        if is_forbidden {
+            self.0.hands.copied.take();
+            loom_bridge::with_page(self.0.id, |page| page.close_edit_menu());
+            if self.0.is_inner && let Some(host) = running() && host.0.hands.copied.borrow().as_ref().is_some_and(|copied| copied.0 == self.0.id) {
+                host.0.hands.copied.take();
+                loom_bridge::with_page(host.0.id, |page| page.close_edit_menu());
+                host.changed();
+            }
+        }
+        self.render();
+        self.changed();
+    }
+
     pub fn theme(&self) -> Option<Theme> {
         let is_dark = self.0.view.get().is_dark;
         self.read(|page| page.session.theme(is_dark))
@@ -636,6 +673,25 @@ impl Page {
         }
     }
 
+    fn keep_time(&self, now: f64, drawn: Option<&[(String, Self)]>) -> f64 {
+        let is_drawn = |page: &Self| drawn.is_some_and(|drawn| {
+            Rc::ptr_eq(&page.0, &self.0) || drawn.iter().any(|(_, shown)| Rc::ptr_eq(&page.0, &shown.0))
+        });
+        let mut soonest = f64::INFINITY;
+        for page in self.tree() {
+            if is_drawn(&page) || page.read(|page| page.session.keeps_timers()) != Some(true) {
+                continue;
+            }
+            page.move_clock(now);
+            if page.deadline() <= now {
+                page.tick();
+                page.tell();
+            }
+            soonest = soonest.min(page.deadline());
+        }
+        soonest
+    }
+
     fn render(&self) {
         #[cfg(all(test, feature = "capture"))]
         RENDERS.with_borrow_mut(|renders| *renders.entry(self.0.id).or_insert(0) += 1);
@@ -683,19 +739,27 @@ impl Page {
         })
     }
 
+    fn holds_secret(&self) -> bool {
+        private::holds(self.0.id) || self.with(|page| page.holds_secret_input()).unwrap_or(true)
+    }
+
     fn frame(&self, size: [f32; 2], scale: f32, time: f64) {
         if self.0.is_guest {
             self.look_as_told();
             self.0.view.set(View { is_capturing: window::is_capturing(), ..self.0.view.get() });
         }
         let view = self.0.view.get();
-        let [is_active, is_key] = if view.is_capturing { [true; 2] } else { [window::loom_host_active(), window::is_key_window()] };
+        let is_active = view.is_capturing || window::loom_host_active();
+        let is_key = window::is_key_window();
         let [reduces_transparency, blurs] = self.0.panels.drawn(self.0.system.get().reduces_transparency);
         let [width, height] = size.map(f64::from);
         self.0.view.set(View { size: [width, height], scale: scale.into(), is_active, is_key, reduces_transparency, blurs, is_spoken: view.is_spoken || super::access::loom_access_active(), ..view });
         self.resize_menu(size);
         if !is_key || view.size != [width, height] {
             self.close_menu();
+        }
+        if view.is_key && !is_key && self.shows_menu() {
+            loom_bridge::with_page(self.0.id, |page| page.close_edit_menu());
         }
         let now = if view.is_capturing { 0. } else { time } + self.0.ahead.get();
         self.run_timers(now);
@@ -706,6 +770,9 @@ impl Page {
         self.render();
         self.gather();
         let inner = self.render_inner();
+        if self.0.hands.is_uncovered.take() && !self.has_popup() {
+            self.hover_again();
+        }
         let typist = self.hand_keys().0;
         self.keep_look();
         let pointed = self.pointed().collect::<Vec<_>>();
@@ -724,8 +791,7 @@ impl Page {
         }
         let moves = inner.iter().map(|(_, page)| page).chain([self]).fold(false, |moves, page| page.keep_private_text() || moves);
         let is_secret = |page: &Self| {
-            page.0.is_shielded.get() || private::holds(page.0.id) || loom_bridge::with_page(page.0.id, |page| page.holds_secret_input()).unwrap_or(true)
-                || page.read(|page| page.display.drawing().is_none_or(|drawing| drawing.guarded)).unwrap_or(true)
+            page.0.is_shielded.get() || page.holds_secret() || page.read(|page| page.display.drawing().is_none_or(|drawing| drawing.guarded)).unwrap_or(true)
         };
         self.0.is_secret.set(is_secret(self) || inner.iter().any(|(_, page)| is_secret(page)));
         window::loom_host_shield(self.0.is_secret.get());
@@ -747,12 +813,22 @@ impl Page {
             page.0.timers.borrow().iter().map(|timer| timer.at).chain([page.deadline(), page.hold(), page.tip_due()]).collect::<Vec<_>>()
         });
         let soonest = self.0.timers.borrow().iter().map(|timer| timer.at).chain(within).fold(self.deadline().min(self.hold()).min(self.tip_due()).min(self.show_popup()).min(self.describe()).min(self.show_notice()).min(self.0.host.waiting.due()), f64::min);
+        let soonest = soonest.min(self.keep_time(now, Some(&inner)));
         if !view.is_capturing {
             window::loom_host_wake((soonest - now).max(0.));
         }
         if moves || self.is_stirred() || self.0.is_changed.get() || inner.iter().any(|(_, page)| page.0.is_changed.get()) {
             window::loom_host_redraw();
         }
+    }
+}
+
+pub(super) fn keep_time_unseen() {
+    let Some(page) = running().filter(|page| !page.0.view.get().is_capturing) else { return };
+    let now = window::now();
+    let next = page.keep_time(now, None);
+    if next.is_finite() {
+        window::loom_host_wake((next - now).max(UNSEEN_STEP));
     }
 }
 
@@ -812,11 +888,15 @@ pub fn picture(
     let _shown = Shown;
     let page = Page::start(document, size, scale, true, Box::new(program))?;
     show(&page);
-    let image = window::capture(size, scale, hooks(), |index| step(index, &page));
-    let mut image = image.map_err(|error| format!("{error:#}"))?.ok_or("the picture is empty")?;
-    if page.0.is_secret.get() {
-        let [red, green, blue, _] = page.background().ok_or("the page is closed")?.map(|part| (part * 255.).round() as u8);
-        image.pixels_mut().for_each(|pixel| *pixel = image::Rgba([red, green, blue, 255]));
-    }
-    Ok(image)
+    let image = window::capture(size, scale, hooks(), |index| step(index, running().as_ref().unwrap_or(&page)));
+    image.map_err(|error| format!("{error:#}"))?.ok_or("the picture is empty".into())
+}
+
+#[cfg(feature = "capture")]
+pub(super) fn cover() -> gpui::Result<Option<[u8; 4]>> {
+    let Some(page) = running() else { return Ok(None) };
+    if !page.0.is_secret.get() && !page.tree().iter().any(Page::holds_secret) { return Ok(None); }
+    let background = page.background().ok_or_else(|| std::io::Error::other("the page is closed"))?;
+    let [red, green, blue, _] = background.map(|part| (part * 255.).round() as u8);
+    Ok(Some([red, green, blue, 255]))
 }

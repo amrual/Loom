@@ -24,12 +24,10 @@ final class FramePacingTests: LoomUITestCase {
         XCTAssertNil(LoomFrameRateMode(setting: nil))
     }
 
-    private func makeView(source: String = #"Rect().frame(height: 100)"#) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 400, encoded: true)
+    private func makeView(source: String = #"Rect().frame(height: 100)"#) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 400, encoded: true)
         shown(view)
-        let clock = LoomFrameClock(view: view)
-        clock.visibilityOverride = true
-        view.frameClock = clock
+        view.frameClock.visibilityOverride = true
         return view
     }
 
@@ -38,7 +36,7 @@ final class FramePacingTests: LoomUITestCase {
     func testHalvedFastClockAsksForASteadySixty() throws {
         guard #available(macOS 14.0, *) else { return }
         let view = try makeView()
-        let stop = view.loomScrollFrames { _ in }
+        let stop = view.frameClock.add(maxFps: 0, fast: true) { _ in }
         defer { stop() }
         let clock = try XCTUnwrap(view.frameClock)
         LoomFramePacing.mode = .fixed(60)
@@ -71,7 +69,7 @@ final class FramePacingTests: LoomUITestCase {
     func testModeAndSystemChangesBumpTheGenerationARunningClockChecks() throws {
         guard #available(macOS 14.0, *) else { return }
         let view = try makeView()
-        let stop = view.loomScrollFrames { _ in }
+        let stop = view.frameClock.add(maxFps: 0, fast: true) { _ in }
         defer { stop() }
         let clock = try XCTUnwrap(view.frameClock)
         XCTAssertTrue(clock.isRunning)
@@ -96,7 +94,7 @@ final class FramePacingTests: LoomUITestCase {
         XCTAssertEqual(clock.rateDivisor, 1)
     }
 
-    private func scrollView() throws -> (LoomView, Element) {
+    private func scrollView() throws -> (LoomMacPageView, Element) {
         let view = try makeView(source: #"""
         ScrollView {
             VStack(spacing: 0) {
@@ -107,8 +105,8 @@ final class FramePacingTests: LoomUITestCase {
         }
         """#)
         var scroll: Element?
-        view.runtime.root.forEachDescendant { if $0.kind == .scroll, scroll == nil { scroll = $0 } }
-        if view.runtime.root.kind == .scroll { scroll = view.runtime.root }
+        view.tree.forEachDescendant { if $0.kind == .scroll, scroll == nil { scroll = $0 } }
+        if view.tree.kind == .scroll { scroll = view.tree }
         return (view, try XCTUnwrap(scroll))
     }
 
@@ -117,15 +115,17 @@ final class FramePacingTests: LoomUITestCase {
         var distances: [CGFloat] = []
         for ticksPerEvents in [1, 2] {
             let (view, e) = try scrollView()
-            let motion = view.layerScrollMotion
-            XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1), at: .zero, scrolling: e))
+            var clock = Date().timeIntervalSince1970
+            view.onUnconsumedScrollWheel = { _ in XCTFail("the list did not take the event"); return true }
+            view.scrollWheel(with: try continuousWheel(phase: 1), at: .zero)
             for i in 0..<24 {
-                XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -12), at: .zero, scrolling: e))
-                if (i + 1) % ticksPerEvents == 0 { motion.tick(Double(ticksPerEvents) / 120) }
+                view.scrollWheel(with: try continuousWheel(phase: 2, y: -12), at: .zero)
+                clock += 1.0 / 120
+                if (i + 1) % ticksPerEvents == 0 { _ = view.display.advance(to: clock) }
             }
-            motion.tick(1.0 / 120)
+            _ = view.display.advance(to: clock + 1.0 / 120)
             distances.append(e.scrollOffset.y)
-            XCTAssertTrue(motion.wheel(try continuousWheel(phase: 4), at: .zero, scrolling: e))
+            view.scrollWheel(with: try continuousWheel(phase: 4), at: .zero)
         }
         XCTAssertEqual(distances, [288, 288])
     }

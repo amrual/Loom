@@ -6,15 +6,15 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class MultilineTextFieldTests: LoomUITestCase {
-    private func make(lines: Int, source: String? = nil) throws -> LoomView {
+    private func make(lines: Int, source: String? = nil) throws -> LoomMacPageView {
         let doc = try LoomCompiler.compile("state lines = \(lines)\n" + (source ?? Self.fixture("composer-edit")))
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 320, height: 400))
+        let view = openPage(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 320, height: 400))
         keepWindow(view, deferred: true)
         view.updateNow()
         return view
     }
 
-    private func height(_ view: LoomView, _ id: String) throws -> CGFloat {
+    private func height(_ view: LoomMacPageView, _ id: String) throws -> CGFloat {
         try XCTUnwrap(view.element(id: id)).frame.height
     }
 
@@ -40,12 +40,13 @@ final class MultilineTextFieldTests: LoomUITestCase {
         view.runtime.set("draft", .string(String(repeating: "wrapping words ", count: 20)))
         view.updateNow()
         XCTAssertGreaterThan(try height(view, "composer"), 28)
-        let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "composer"))))
-        XCTAssertEqual(field.cell?.wraps, true)
-        XCTAssertEqual(field.cell?.usesSingleLineMode, false)
-        let plain = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "plain"))))
-        XCTAssertEqual(plain.cell?.usesSingleLineMode, true)
-        XCTAssertEqual(plain.cell?.isScrollable, true)
+        XCTAssertEqual(view.element(id: "composer")?.style.lineLimit, 5)
+        XCTAssertEqual(try height(view, "plain"), 28)
+        XCTAssertTrue(view.focusField(id: "plain"))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        XCTAssertEqual(view.selectedRange().location, 300)
+        let caret = view.firstRect(forCharacterRange: view.selectedRange(), actualRange: nil)
+        XCTAssertTrue(try XCTUnwrap(view.window).convertToScreen(view.convert(try XCTUnwrap(view.pageRect(id: "plain")), to: nil)).contains(caret))
     }
 
     func testLineLimitOfOneKeepsTheSingleLineField() throws {
@@ -53,46 +54,44 @@ final class MultilineTextFieldTests: LoomUITestCase {
         view.runtime.set("draft", .string("one\ntwo"))
         view.updateNow()
         XCTAssertEqual(try height(view, "composer"), 28)
-        let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "composer"))))
-        XCTAssertEqual(field.cell?.usesSingleLineMode, true)
+        XCTAssertEqual(view.element(id: "composer")?.style.lineLimit, 1)
     }
 
     func testShiftOrOptionReturnAddsALineAndReturnRunsOnTap() throws {
         let view = try make(lines: 5)
-        let element = try XCTUnwrap(view.element(id: "composer"))
-        let field = try XCTUnwrap(view.textField(for: element))
         view.runtime.set("draft", .string("hello"))
         view.updateNow()
-        XCTAssertTrue(view.window?.makeFirstResponder(field) == true)
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
-        editor.doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
+        XCTAssertTrue(view.focusField(id: "composer"))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        view.doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
         XCTAssertEqual(view.runtime.value(of: "draft"), .string("hello\n"))
         XCTAssertEqual(view.runtime.value(of: "sent"), .string(""))
-        editor.insertText("world", replacementRange: editor.selectedRange())
+        view.insertText("world", replacementRange: view.selectedRange())
         XCTAssertEqual(view.runtime.value(of: "draft"), .string("hello\nworld"))
-        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         XCTAssertEqual(view.runtime.value(of: "sent"), .string("hello\nworld"))
-        XCTAssertTrue(LoomMultilineField.insertsNewline(#selector(NSResponder.insertNewline(_:)), modifiers: .shift))
-        XCTAssertTrue(LoomMultilineField.insertsNewline(#selector(NSResponder.insertLineBreak(_:)), modifiers: []))
-        XCTAssertFalse(LoomMultilineField.insertsNewline(#selector(NSResponder.insertNewline(_:)), modifiers: []))
+        XCTAssertTrue(view.automationKey("shift+return"))
+        XCTAssertEqual(view.runtime.value(of: "draft"), .string("\n"))
+        view.doCommand(by: #selector(NSResponder.insertLineBreak(_:)))
+        XCTAssertEqual(view.runtime.value(of: "draft"), .string("\n\n"))
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(view.runtime.value(of: "sent"), .string("\n\n"))
     }
 
     func testReturnClearsTheActiveEditorBeforeTheNextMessage() throws {
         for lines in [1, 5] {
             let view = try make(lines: lines)
-            let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "composer"))))
-            XCTAssertTrue(view.window?.makeFirstResponder(field) == true)
-            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-            editor.insertText("first", replacementRange: editor.selectedRange())
+            XCTAssertTrue(view.focusField(id: "composer"))
+            view.insertText("first", replacementRange: view.selectedRange())
             view.updateNow()
-            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "sent"), .string("first"))
             XCTAssertEqual(view.runtime.value(of: "draft"), .string(""))
-            XCTAssertTrue(field.currentEditor() === editor)
-            XCTAssertEqual(editor.string, "")
-            editor.insertText("next", replacementRange: editor.selectedRange())
+            XCTAssertTrue(view.window?.firstResponder === view && view.focusedFieldId == "composer")
+            var cleared = view.editing?.body
+            XCTAssertEqual(cleared?.text(), "")
+            view.insertText("next", replacementRange: view.selectedRange())
             XCTAssertEqual(view.runtime.value(of: "draft"), .string("next"))
         }
     }
@@ -100,7 +99,7 @@ final class MultilineTextFieldTests: LoomUITestCase {
     func testContentTypeReachesTheNativeField() throws {
         guard #available(macOS 11.0, *) else { return }
         let view = try make(lines: 1, source: Self.fixture("field-content-types"))
-        func type(_ id: String) throws -> NSTextContentType? { try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: id)))).contentType }
+        func type(_ id: String) throws -> NSTextContentType? { XCTAssertTrue(view.focusField(id: id)); return view.contentType }
         XCTAssertEqual(try type("user"), .username)
         XCTAssertEqual(try type("pass"), .password)
         XCTAssertEqual(try type("code"), .oneTimeCode)
@@ -112,56 +111,56 @@ final class MultilineTextFieldTests: LoomUITestCase {
 
     func testTypingPastingAndComposingKeepToAllow() throws {
         let view = try make(lines: 1, source: Self.fixture("field-allow"))
-        let amount = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "amount"))))
-        XCTAssertTrue(view.window?.makeFirstResponder(amount) == true)
-        var editor = try XCTUnwrap(amount.currentEditor() as? NSTextView)
-        editor.insertText("12", replacementRange: editor.selectedRange())
-        editor.setSelectedRange(NSRange(location: 0, length: 2))
-        editor.insertText("abc", replacementRange: editor.selectedRange())
-        XCTAssertEqual(editor.string, "12")
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 2))
-        editor.setSelectedRange(NSRange(location: 2, length: 0))
-        editor.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
-        editor.insertText("a", replacementRange: editor.markedRange())
-        XCTAssertEqual(editor.string, "12")
-        editor.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
-        editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: editor.markedRange())
-        editor.insertText("a", replacementRange: NSRange(location: 0, length: 0))
-        XCTAssertEqual(editor.string, "12")
-        editor.setSelectedRange(NSRange(location: 2, length: 0))
-        editor.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        XCTAssertTrue(view.focusField(id: "amount"))
+        view.insertText("12", replacementRange: view.selectedRange())
+        view.selectAll(nil)
+        view.insertText("abc", replacementRange: view.selectedRange())
+        var rejected = view.editing?.body
+        XCTAssertEqual(rejected?.text(), "12")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 2))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        view.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        view.insertText("a", replacementRange: view.markedRange())
+        var committed = view.editing?.body
+        XCTAssertEqual(committed?.text(), "12")
+        view.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: view.markedRange())
+        view.insertText("a", replacementRange: NSRange(location: 0, length: 0))
+        var cancelled = view.editing?.body
+        XCTAssertEqual(cancelled?.text(), "12")
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        view.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
         XCTAssertTrue(view.window?.makeFirstResponder(nil) == true)
-        XCTAssertEqual(amount.stringValue, "12")
+        XCTAssertEqual(view.element(id: "amount")?.style.text, "12")
         XCTAssertEqual(view.runtime.value(of: "amount"), .string("12"))
         XCTAssertEqual(view.runtime.value(of: "changes"), .int(1))
-        XCTAssertTrue(view.window?.makeFirstResponder(amount) == true)
-        editor = try XCTUnwrap(amount.currentEditor() as? NSTextView)
-        editor.setSelectedRange(NSRange(location: 2, length: 0))
-        editor.setMarkedText("5", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        XCTAssertTrue(view.focusField(id: "amount"))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        view.setMarkedText("5", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
         XCTAssertTrue(view.window?.makeFirstResponder(nil) == true)
-        XCTAssertEqual(amount.stringValue, "125")
+        XCTAssertEqual(view.element(id: "amount")?.style.text, "125")
         XCTAssertEqual(view.runtime.value(of: "amount"), .string("125"))
 
-        let pin = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "pin"))))
-        XCTAssertTrue(view.window?.makeFirstResponder(pin) == true)
-        editor = try XCTUnwrap(pin.currentEditor() as? NSTextView)
-        editor.insertText("34", replacementRange: editor.selectedRange())
-        editor.insertText("a", replacementRange: editor.selectedRange())
-        XCTAssertEqual(editor.string, "34")
+        XCTAssertTrue(view.focusField(id: "pin"))
+        view.insertText("34", replacementRange: view.selectedRange())
+        view.insertText("a", replacementRange: view.selectedRange())
+        var secure = view.editing?.body
+        XCTAssertEqual(secure?.text(), "34")
         XCTAssertEqual(view.runtime.value(of: "pin"), .string("34"))
     }
 
     func testSubmitReplacementDoesNotEchoAnEditOrMoveAnUnchangedSelection() throws {
         let view = try make(lines: 1, source: Self.fixture("field-submit"))
         XCTAssertTrue(view.focusField(id: "title"))
-        let field = try XCTUnwrap(view.textInputResponder(id: "title") as? NSTextField)
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        XCTAssertEqual(editor.string, "next")
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        var replaced = view.editing?.body
+        XCTAssertEqual(replaced?.text(), "next")
         let selection = NSRange(location: 1, length: 2)
-        editor.setSelectedRange(selection)
-        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        XCTAssertEqual(editor.selectedRange(), selection)
+        view.doCommand(by: #selector(NSResponder.moveToBeginningOfLine(_:)))
+        view.doCommand(by: #selector(NSResponder.moveRight(_:)))
+        for _ in 0..<2 { view.doCommand(by: #selector(NSResponder.moveRightAndModifySelection(_:))) }
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(view.selectedRange(), selection)
         XCTAssertEqual(view.runtime.value(of: "changes"), .int(0))
     }
 
@@ -176,25 +175,22 @@ final class MultilineTextFieldTests: LoomUITestCase {
 
     func testTypingInAFieldWithoutABindingRunsOnChange() throws {
         let view = try make(lines: 1, source: Self.fixture("unbound-field-change"))
-        let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first)
-        view.window?.makeFirstResponder(field)
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.insertText("Ann", replacementRange: editor.selectedRange())
+        XCTAssertTrue(view.focusField(id: "free"))
+        view.insertText("Ann", replacementRange: view.selectedRange())
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "seen"), .string("Ann"))
-        XCTAssertEqual(editor.string, "Ann")
+        var unbound = view.editing?.body
+        XCTAssertEqual(unbound?.text(), "Ann")
     }
 
     func testLineBreaksPastedIntoAOneLineFieldBecomeSpaces() throws {
         let view = try make(lines: 1, source: Self.fixture("field-paste-lines"))
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
+        let pasteboard = fieldPasteboard(self)
         func paste(_ text: String, into id: String) throws {
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
             XCTAssertTrue(view.focusField(id: id))
-            let field = try XCTUnwrap(view.textInputResponder(id: id) as? NSTextField)
-            _ = try XCTUnwrap(field.currentEditor() as? NSTextView).readSelection(from: pasteboard, type: .string)
+            view.paste(nil)
         }
         try paste("Anna\r\nMaria\n", into: "name")
         XCTAssertEqual(view.runtime.value(of: "name"), .string("Anna Maria"))

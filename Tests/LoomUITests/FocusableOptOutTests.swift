@@ -5,14 +5,14 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class FocusableOptOutTests: LoomUITestCase {
-    private func makeView(_ body: String) throws -> LoomView {
-        return shown(try loomView("""
+    private func makeView(_ body: String) throws -> LoomMacPageView {
+        return shown(try openPage("""
         state text = ""
         \(body)
         """, width: 400, height: 300, encoded: true))
     }
 
-    private func tab(_ view: LoomView) { XCTAssertTrue(view.automationKey("tab")) }
+    private func tab(_ view: LoomMacPageView) { XCTAssertTrue(view.automationKey("tab")) }
 
     func testAScreenReaderHearsAndPressesTheFocusedControlInsideARow() throws {
         let view = try makeView("""
@@ -67,18 +67,19 @@ final class FocusableOptOutTests: LoomUITestCase {
             Button("Last") { }
         }
         """)
-        var told: [String?] = []
-        view.focusAnnouncer = { told.append($0.accessibilityLabel()) }
         view.window?.makeFirstResponder(view)
         tab(view)
-        XCTAssertEqual(told, view.readsSensitive ? ["Anna"] : [])
-        told = []
-        view.focus(nil)
+        XCTAssertEqual(view.spokenParts.values.first { $0.rustItem?.focused == true }?.accessibilityLabel(), LoomMacPageView.readsSensitive() ? "Anna" : nil)
+        view.send([.int(16), .int(-1)])
         _ = view.accessibilityChildren()
-        for _ in 0..<4 { tab(view) }
+        let told = try (0..<4).map { _ in
+            tab(view)
+            return try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement).accessibilityLabel()
+        }
         XCTAssertEqual(told, ["Anna", "Accept", "Last", "Anna"])
-        view.focus(view.focused)
-        XCTAssertEqual(told.count, 4)
+        let current = try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement)
+        current.setAccessibilityFocused(true)
+        XCTAssertTrue(view.accessibilityFocusedUIElement as? LoomAccessibilityElement === current)
     }
 
     func testFocusChangesNameTheRowsThatScrollingCreated() throws {
@@ -91,11 +92,12 @@ final class FocusableOptOutTests: LoomUITestCase {
             }
         }
         """)
-        var told: [String?] = []
-        view.focusAnnouncer = { told.append($0.accessibilityLabel()) }
         view.window?.makeFirstResponder(view)
         _ = view.accessibilityChildren()
-        for _ in 0..<30 { tab(view) }
+        let told = try (0..<30).map { _ in
+            tab(view)
+            return try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement).accessibilityLabel()
+        }
         XCTAssertEqual(told, (0..<15).flatMap { ["Row \($0)", "Open \($0)"] })
     }
 
@@ -103,13 +105,15 @@ final class FocusableOptOutTests: LoomUITestCase {
         let view = try makeView("""
         HStack { Text("Anna"); Button("Accept") { }; TextField("Note", text: $text) }.onTap { }
         """)
-        var told: [String?] = []
-        view.focusAnnouncer = { told.append($0.accessibilityLabel()) }
         view.window?.makeFirstResponder(view)
         _ = view.accessibilityChildren()
-        for _ in 0..<3 { tab(view) }
-        XCTAssertEqual(view.focused?.kind, .textField)
-        XCTAssertFalse(view.window?.firstResponder === view)
+        let told = try (0..<2).map { _ in
+            tab(view)
+            return try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement).accessibilityLabel()
+        }
+        tab(view)
+        XCTAssertEqual((view.accessibilityFocusedUIElement as? LoomAccessibilityElement)?.accessibilityRole(), .textField)
+        XCTAssertTrue(view.window?.firstResponder === view && view.isEditable)
         XCTAssertEqual(told, ["Anna", "Accept"])
     }
 }

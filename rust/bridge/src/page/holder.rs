@@ -29,7 +29,7 @@ pub struct Step {
 }
 
 pub struct Slot {
-    media: InstanceId,
+    pub media: InstanceId,
     pub name: String,
     pub size: [f64; 2],
     pub is_in_list: bool,
@@ -39,6 +39,13 @@ pub struct Slot {
 pub struct Held {
     pub page: u64,
     pub passes_through: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ground {
+    Taken,
+    Free,
+    Inner(u64, Point),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +100,7 @@ fn shared(frame: Frame, clip: Frame) -> Frame {
 pub struct Holder {
     page: u64,
     at: Point,
+    rests: bool,
     under: Option<Inner>,
     press: Option<Press>,
     right: Option<Press>,
@@ -141,7 +149,7 @@ pub fn holds_slot(page: u64, name: &str) -> bool {
 
 impl Holder {
     pub fn new(page: u64) -> Self {
-        Self { page, at: Point::default(), under: None, press: None, right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default() }
+        Self { page, at: Point::default(), rests: false, under: None, press: None, right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default() }
     }
 
     pub fn under(&self) -> Option<u64> {
@@ -185,8 +193,34 @@ impl Holder {
         self.right = self.right.and(Some(Press::Outer));
     }
 
+    pub fn presses_inner(&self) -> bool {
+        matches!(self.press, Some(Press::Inner(_))) || matches!(self.right, Some(Press::Inner(_)))
+    }
+
     pub fn takes(&self, at: Point, inner: impl Fn(&str, Point) -> Option<Held>) -> bool {
         self.choose(at, &inner).is_some()
+    }
+
+    pub fn ground(&self, at: Point, holds_views: bool, inner: impl Fn(&str, Point) -> Option<Held>) -> Ground {
+        with(self.page, |page| {
+            let targets = pointer::targets(page, at, None, &[])?;
+            if targets.bar.is_some() { return None; }
+            let mut is_over_view = false;
+            let found = pointer::inner_at(page, targets.children, |name, slot, local| {
+                let refused = Some((!slot.blocks).then_some(None));
+                let Some(held) = inner(name, local) else {
+                    is_over_view |= holds_views;
+                    return refused?;
+                };
+                if held.passes_through && !pointer::takes_pointer(held.page, local.x, local.y, 0)? { return refused? }
+                Some(Some(held.page))
+            })?;
+            Some(match found {
+                Some((next, _, local)) => Ground::Inner(next, local),
+                None if !is_over_view && page.is_window_background(at).ok()? => Ground::Free,
+                None => Ground::Taken,
+            })
+        }).unwrap_or(Ground::Taken)
     }
 
     pub fn stand(&self, page: u64, inner: impl Fn(&str) -> Option<Held>) -> Option<Stand> {
@@ -208,6 +242,7 @@ impl Holder {
 
     pub fn pointer(&mut self, pointer: Pointer, at: Point, inner: impl Fn(&str, Point) -> Option<Held>) -> Vec<Step> {
         self.at = at;
+        self.rests = !matches!(pointer, Pointer::Leave | Pointer::Cancel);
         self.keys_to = None;
         let mut steps = Vec::new();
         match pointer {
@@ -273,7 +308,7 @@ impl Holder {
 
     pub fn settle(&mut self, inner: impl Fn(&str, Point) -> Option<Held>) -> Vec<Step> {
         let mut steps = Vec::new();
-        if !self.holds() {
+        if !self.holds() && !self.rests {
             return steps;
         }
         let shown = |name: &str| inner(name, Point::default());
@@ -287,7 +322,8 @@ impl Holder {
         if matches!(self.keys, Keys::Inner(held) if !self.is_shown(held, &shown)) {
             self.keys = Keys::Nobody;
         }
-        if self.under.is_some_and(|held| !self.is_shown(held, &shown)) {
+        let is_gone = self.under.is_some_and(|held| !self.is_shown(held, &shown));
+        if is_gone || self.rests && self.press.is_none() && self.right.is_none() {
             let at = self.at;
             self.enter(self.choose(at, &inner), at, &mut steps);
             steps.push(self.step(self.under, Pointer::Move { held: false }, at));

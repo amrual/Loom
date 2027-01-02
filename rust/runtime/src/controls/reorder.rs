@@ -194,7 +194,9 @@ impl Drag {
     }
     pub fn starts_lift(&mut self, point: Point) -> bool {
         if self.mode.hold {
-            self.pointer = point;
+            if self.rests() {
+                self.pointer = point;
+            }
             return false;
         }
         if self.mode.grid {
@@ -203,9 +205,11 @@ impl Drag {
         let main = self.mode.main(point);
         main < self.top || main >= self.bottom
     }
+    fn rests(&self) -> bool {
+        (self.pointer.x - self.down.x).abs() <= 2. && (self.pointer.y - self.down.y).abs() <= 2.
+    }
     pub fn finish_hold(&mut self) -> bool {
-        if (self.pointer.x - self.down.x).abs() <= 2. && (self.pointer.y - self.down.y).abs() <= 2.
-        {
+        if self.rests() {
             self.down = self.pointer;
             true
         } else {

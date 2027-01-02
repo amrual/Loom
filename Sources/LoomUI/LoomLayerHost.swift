@@ -1,9 +1,12 @@
+import CLoomBridge
+import CLoomMacDisplay
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomCoreAnimationCA
 
 extension LoomLayerHost: LoomHitWalkHost {
-    static func localPose(_ e: Element) -> LoomTransform3D? { LoomView.localPose(e) }
+    static func localPose(_ e: Element) -> LoomTransform3D? { LoomPluginLayerPose.local(e, e.style, pose: true).map(LoomTransform3D.init) }
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { runtime.pageHit(p, match).map { ($0.element, $0.local) } }
 }
 
@@ -198,5 +201,122 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         if changedIntrinsic { onIntrinsicSizeChange?(measured) }
         contentSlot?.onScrollPathsChange?()
         onUpdate?()
+    }
+}
+
+private extension LoomMacDisplay {
+    func bindPageLayers() -> () -> Void {
+        bindCaptureMasks()
+        detachInline = { ($0 as? LoomInlineEmoji)?.removeAll() }
+        return bindShaders()
+    }
+}
+
+private func cleanupTimer(_ deadline: Double, _ fire: @escaping () -> Void) -> Timer {
+    let timer = Timer(fire: Date(timeIntervalSince1970: deadline), interval: 0, repeats: false) { _ in fire() }
+    RunLoop.main.add(timer, forMode: .common); return timer
+}
+
+private extension Element {
+    func forEachName(where isWanted: (Element) -> Bool, _ body: (Element, UInt32) -> Void) {
+        var seen: [UInt64: UInt32] = [:]
+        func visit(_ element: Element, _ outer: UInt32) {
+            let row = outer != 0 ? outer : element.parent?.kind == .forEach ? UInt32(truncatingIfNeeded: (element.locals.last?.asInt ?? -1) + 1) : 0
+            let name = row << 12, key = UInt64(UInt32(bitPattern: element.node)) << 32 | UInt64(name)
+            let place = seen[key, default: 0]
+            seen[key] = place + 1
+            if isWanted(element) { body(element, name | place & 4095) }
+            element.children.forEach { visit($0, row) }
+        }
+        visit(self, 0)
+    }
+}
+
+final class LoomRustLayerPage {
+    private unowned let host: LoomLayerHost
+    private var cleanup: Timer? { didSet { oldValue?.invalidate() } }
+    private var frames: LoomFrameLink?, deadline = Double.infinity
+    private let root = LoomPlaneLayer.make(), display: LoomMacDisplay, finishShaders: () -> Void
+    private var resources = 0, session: LoomRustSession?, parts: [UInt64: (LoomLayer, Element?)] = [:]
+    private var bytes = [UInt8](repeating: 0, count: 4096)
+
+    init(_ host: LoomLayerHost) {
+        self.host = host
+        display = LoomMacDisplay(root: root, enabled: true)
+        finishShaders = display.bindPageLayers()
+        display.resourceContent = { [weak self] in self?.resource($0, $1, $2, $3, $4, $5) }
+        host.content.addSublayer(display.lowerRoot); host.content.addSublayer(root)
+    }
+
+    func reset() { session = nil; frames = nil; cleanup = nil; resources += 1 }
+
+    func present(_ size: CGSize, layout: Bool) -> Bool {
+        let runtime = host.runtime, text = host.textSystem, scale = text.scale
+        func fail(_ detail: String) -> Bool { runtime.document.refused("draw.layer", "present", detail); reset(); return false }
+        let flags = 16 | (text.theme.isDark ? 1 : 0) | (host.layoutEngine.rightToLeft ? 2 : 0)
+        let values: [Value] = [.double(size.width), .double(size.height), .double(Date().timeIntervalSince1970), .int(1), .double(scale), .int(flags), .null, .int(resources)]
+        guard let current = runtime.pageSession, let page = current.handle else { return fail("open") }
+        guard current.render(values, [], theme: session === current ? nil : (LoomRustSession.colors(text.theme, layer: true), .null)) else { return fail("advance") }
+        session = current
+        if layout {
+            guard var frames = page.observe([.string("openingFrames")]), runtime.root.adoptPageFrames(&frames, pose: { LoomLayerHost.notePose($0, LoomLayerHost.localPose($0) != nil) }), frames.isAtEnd else { return fail("openingFrames") }
+        }
+        LoomLayerTransaction.begin(animated: false); defer { LoomLayerTransaction.commit() }
+        let upper = host.pipeline.renderer.raisedHost?() ?? host.content
+        if display.upperRoot.superlayer !== upper { upper.addSublayer(display.upperRoot) }
+        for plane in [host.content, display.lowerRoot, root, display.upperRoot] { plane.frame = CGRect(origin: .zero, size: size); plane.contentsScale = scale }
+        if display.present(page: page.id, scale: scale, routes: nil, count: 0) == .fallback { return fail(display.fallbackReason ?? "display") }
+        finishShaders()
+        let motion = page.motion
+        deadline = motion.map { $0.flags & 1 == 0 ? $0.deadline : 0 } ?? .infinity
+        let draw = { [weak self] in
+            guard let self, self.deadline <= Date().timeIntervalSince1970, !self.host.hasPendingUpdate else { return }
+            _ = self.present(self.host.size, layout: false)
+        }
+        cleanup = (motion?.flags ?? 0) & 128 != 0 ? cleanupTimer(deadline, draw) : nil
+        if !deadline.isFinite || cleanup != nil { frames = nil }
+        else if frames == nil { frames = LoomScreenFrames.shared.link { _ in draw() } }
+        for (id, part) in parts where part.0.superlayer == nil {
+            if part.1 == nil { part.0.endShading() } else { host.pipeline.renderer.unhost(part.0) }
+            parts[id] = nil
+        }
+        if layout {
+            runtime.root.forEachName(where: { !$0.style.id.isEmpty || $0.style.animation > 0 }) { element, ordinal in
+                let layers = display.layers(page: page.id, node: UInt32(bitPattern: element.node), ordinal: ordinal)
+                guard let plane = layers.first else { element.renderObject = nil; return }
+                let mounts = element.kind == .media || element.kind == .particles
+                element.renderObject = mounts ? sequence(first: plane, next: { $0.sublayers?.first }).first { $0 is LoomLayer } ?? plane : plane
+                guard element.style.animation > 0, layers.count == 1, let parent = plane.superlayer, CATransform3DIsIdentity(plane.transform) else { return }
+                let target = parent.convert(element.layoutFrameInRoot, from: root)
+                guard target != plane.frame else { return }
+                let curve = element.style.animationCurve ?? LoomCurve(kind: .timing("default"), duration: min(element.style.animation, LoomLimits.of(runtime.trust).duration), delay: 0)
+                LoomCurve.place(plane, in: target, curve: curve)
+            }
+        }
+        return true
+    }
+
+    private func resource(_ kind: LoomMacResource, _ id: UInt64, _ instance: UInt32, _ frame: CGRect, _ textFlags: UInt32, _ shader: LoomShaderList?) -> Any? {
+        guard let page = session?.handle else { return nil }
+        let result = loom_page_element_into(page.id, instance, &bytes, bytes.count)
+        guard result.state == 0, let raw = result.id == 0 ? bytes : (try? result.bytes()) else { return nil }
+        var reader = LoomRustReader(raw, count: result.length), style = Style()
+        let pipeline = host.pipeline, key = id << 8 | UInt64(kind.rawValue), old = parts[key]?.0
+        if kind == .shader, raw.first == 255, let layer = pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
+            parts[key] = (layer, nil); return layer
+        }
+        let isParticles = kind == .control && raw.first == NodeKind.particles.rawValue
+        let tail = isParticles ? reader.splitTail() : nil
+        if kind == .media || isParticles, let element = reader.hostedLeaf(size: frame.size) {
+            let layer = old ?? LoomLayer()
+            layer.owner = element; layer.bounds.size = frame.size
+            if kind == .media { pipeline.renderer.hostMedia(element, layer); (layer.hosted as? LoomHostedPlaybackLayer)?.tell({ [weak host] in host?.runtime }, as: id) }
+            else { pipeline.renderer.applyEmitter(layer, element, LoomHostedEmitter.read(tail)?.emitter) }
+            parts[key] = (layer, element); return layer
+        }
+        if kind == .text || kind == .picture, let leaf = reader.readLeaf(into: &style),
+           let paint = pipeline.renderer.leaf(pipeline.textSystem, kind, style, leaf.font, leaf.foreground, frame.size, textFlags) { return paint }
+        host.runtime.document.refused("draw.layer.\(kind)", "resource", String(instance))
+        return nil
     }
 }

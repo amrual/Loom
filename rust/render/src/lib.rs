@@ -6,7 +6,7 @@ pub mod clip;
 pub mod geometry;
 pub mod hosted_exit;
 
-pub use loom_runtime::model::{Frame, TableRange};
+pub use loom_runtime::model::{Frame, TableRange, Value};
 pub mod bindings;
 pub mod border;
 pub use loom_runtime::{display as drawing, layout::{engine::take_work as take_layout_work, refill, tree::Kind}};

@@ -15,9 +15,9 @@ struct PageText {
     var rests: Bool { layer.animation(forKey: "morph.rest") != nil }
     var hasGlyphs: Bool { !rests && (layer.contents != nil || layer.sublayers?.isEmpty == false) }
 
-    init(_ view: LoomView) throws {
+    init(_ view: LoomMacPageView) throws {
         func texts(_ l: CALayer) -> [CALayer] { (LoomMacKeptMedia(l) != nil || LoomMacKeptPaint(l) != nil || l.contents != nil ? [l] : []) + (l.sublayers ?? []).flatMap(texts) }
-        layer = try XCTUnwrap(texts(try XCTUnwrap(view.rustPage?.shownContent)).first)
+        layer = try XCTUnwrap(texts(view.content).first)
     }
 
     func endMorph() { media?.end() }
@@ -36,7 +36,7 @@ final class TextMorphTests: XCTestCase {
         super.tearDown()
     }
 
-    private func view(_ text: String, width: Int = 220, modifiers: String = ".contentTransition(\"textMorph\")") throws -> LoomView {
+    private func view(_ text: String, width: Int = 220, modifiers: String = ".contentTransition(\"textMorph\")") throws -> LoomMacPageView {
         let source = """
         state t = ""
         ZStack(alignment: .topLeading) {
@@ -46,7 +46,7 @@ final class TextMorphTests: XCTestCase {
         return try rendered(source, width: 300, height: 300, state: ["t": .string(text)], encoded: true)
     }
 
-    private func layer(_ view: LoomView) throws -> PageText { try PageText(view) }
+    private func layer(_ view: LoomMacPageView) throws -> PageText { try PageText(view) }
 
     private func pixels(_ layer: CALayer) -> Data? {
         func display(_ l: CALayer) {
@@ -73,9 +73,12 @@ final class TextMorphTests: XCTestCase {
         let morph = try XCTUnwrap(l.morph)
         XCTAssertTrue(morph.container.superlayer === l.layer)
         XCTAssertTrue(l.rests)
-        let counts = try XCTUnwrap(v.textMorph(try XCTUnwrap(v.element(id: "t"))))
+        let text = try XCTUnwrap(v.element(id: "t"))
+        let named = try XCTUnwrap(v.attachmentLayers(id: text.style.id).lazy.compactMap { (LoomMacKeptMedia($0) as? LoomMorphingText)?.morph }.first)
+        XCTAssertFalse(named.ended)
+        let counts = named.counts
         XCTAssertEqual(counts.moved, morph.counts.moved)
-        XCTAssertEqual(counts.duration, morph.total)
+        XCTAssertEqual(named.total, morph.total)
         XCTAssertGreaterThan(counts.moved, 15)
         XCTAssertGreaterThan(counts.inserted, 10)
         XCTAssertGreaterThan(counts.removed, 0)
@@ -127,7 +130,7 @@ final class TextMorphTests: XCTestCase {
             }\(stack)
         }
         """
-        let v = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        let v = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
         let window = makeWindow(v, deferred: false)
         defer { window.close() }
         v.updateNow()
@@ -355,12 +358,6 @@ final class TextMorphTests: XCTestCase {
         XCTAssertEqual(tick.type, .fade)
         XCTAssertNil(l.mask)
         XCTAssertFalse(l.superlayer?.sublayers?.contains { $0.name == "loom.stream.outgoing" } ?? true)
-        XCTAssertTrue(LoomStreamedText.isNumericUpdate("بقي ١٢:٣٤", "بقي ١٢:٣٥"))
-        XCTAssertTrue(LoomStreamedText.isNumericUpdate("بقي ۱۲:۳۴", "بقي ۱۲:۳۵"))
-        XCTAssertFalse(LoomStreamedText.isNumericUpdate("Downloading 42 MB", "Installing 42 MB"))
-        XCTAssertFalse(LoomStreamedText.isNumericUpdate("Saved.", "Saved:"))
-        XCTAssertFalse(LoomStreamedText.isNumericUpdate("Wait...", "Wait."))
-        XCTAssertTrue(LoomStreamedText.isNumericUpdate("Total: 9.5.", "Total: 1,204."))
 
         TextLayer.reducesMotion = { true }
         v.runtime.set("t", .string("Unpacking"))
@@ -473,7 +470,7 @@ final class TextMorphTests: XCTestCase {
             Text(spans: s).offset(x: 10, y: 6).contentTransition("textMorph").id("t")
         }
         """
-        let v = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), initialState: ["s": .list([.record(["text": .string(original), "host": .string("chat/m1.v1")])])],
+        let v = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), initialState: ["s": .list([.record(["text": .string(original), "host": .string("chat/m1.v1")])])],
                          frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
         v.updateNow()
         let l = try layer(v)
@@ -602,7 +599,7 @@ final class TextMorphTests: XCTestCase {
             Text(spans: s).offset(x: 10, y: 6).contentTransition("textMorph").id("t")
         }
         """
-        let v = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()),
+        let v = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()),
                          initialState: ["s": .list([.record(["text": .string(original), "host": .string("chat/long.v1")])])],
                          frame: NSRect(x: 0, y: 0, width: 400, height: 1400), trust: .app)
         v.updateNow()

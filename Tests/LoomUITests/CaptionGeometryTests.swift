@@ -163,6 +163,7 @@ final class CaptionGeometryTests: XCTestCase {
     }
 
     func testRightHalfOfTheLastLetterSelectsItsWord() throws {
+        let page = try pageForSelection()
         let text = NSAttributedString(string: "hello world", attributes: [.font: NSFont.systemFont(ofSize: 14)])
         let key = TextKey(text: text.string, font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
         let box = TextBox(key: key, width: 200, lines: [CTLineCreateWithAttributedString(text)], origins: [CGPoint(x: 8, y: 14)], size: CGSize(width: 200, height: 17))
@@ -170,14 +171,15 @@ final class CaptionGeometryTests: XCTestCase {
         box.lineHeight = 17
         let point = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(box.lines[0], 5, nil) - 1, y: 7)
         XCTAssertEqual(box.findCharacterIndex(point), 5)
-        XCTAssertEqual(box.wordRange(at: point), NSRange(location: 0, length: 5))
+        XCTAssertEqual(box.selectedRange(start: point, current: point, byWord: true, page: page), NSRange(location: 0, length: 5))
         let mirrored = rightToLeftBox("שלום עולם")
         let left = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(mirrored.lines[0], 4, nil) + 1, y: 7)
         XCTAssertEqual(mirrored.findCharacterIndex(left), 4)
-        XCTAssertEqual(mirrored.wordRange(at: left), NSRange(location: 0, length: 4))
+        XCTAssertEqual(mirrored.selectedRange(start: left, current: left, byWord: true, page: page), NSRange(location: 0, length: 4))
     }
 
     func testDoubleClickedWordAtTextStartLeavesTheOpeningMarkOut() throws {
+        let page = try pageForSelection()
         for (value, expected) in [("(hello", NSRange(location: 1, length: 5)), ("\"hello world", NSRange(location: 1, length: 5)),
                                   ("(hello.", NSRange(location: 1, length: 5)), ("(a", NSRange(location: 1, length: 1)),
                                   ("(a)", NSRange(location: 1, length: 1)), ("hello)", NSRange(location: 0, length: 5))] {
@@ -187,7 +189,7 @@ final class CaptionGeometryTests: XCTestCase {
             box.string = value as NSString
             box.lineHeight = 17
             let point = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(box.lines[0], expected.location, nil) + 1, y: 7)
-            XCTAssertEqual(box.wordRange(at: point), expected, value)
+            XCTAssertEqual(box.selectedRange(start: point, current: point, byWord: true, page: page), expected, value)
         }
     }
 

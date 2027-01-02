@@ -56,3 +56,31 @@ fn mermaid_pie_slices_mix_the_series_color_with_the_background() {
         icon(&exported.replace("var(--_pi1)", "#f4bcfc"))
     );
 }
+
+#[test]
+fn color_mix_accepts_functional_colors_and_fallbacks_with_commas_or_spaces() {
+    for (mixed, expected) in [
+        ("color-mix(in srgb, rgb(255, 0, 0) 50%, blue 50%)", "#800080"),
+        ("color-mix(in srgb, var(--_bg) 50%, rgb(0, 0, 255))", "#8080ff"),
+        ("color-mix(in srgb, rgb(255 0 0 / 100%) 50%, hsl(240, 100%, 50%) 50%)", "#800080"),
+        ("color-mix(in srgb, var(--_missing, rgb(255, 0, 0)) 25%, #0000ff)", "#4000bf"),
+    ] {
+        let source = format!(
+            r#"<svg viewBox="0 0 10 10" style="--_bg:#ffffff;--_mix:{mixed}"><rect width="10" height="10" fill="var(--_mix)"/></svg>"#
+        );
+        let plain = format!(
+            r#"<svg viewBox="0 0 10 10" style="--_bg:#ffffff;--_mix:{mixed}"><rect width="10" height="10" fill="{expected}"/></svg>"#
+        );
+        assert_eq!(icon(&source), icon(&plain), "{mixed}");
+    }
+    for invalid in [
+        "color-mix(in srgb, rgb(255, 0, 0) 50%, blue, green)",
+        "color-mix(in srgb, rgb(255, 0, 0) 50% extra, blue)",
+        "color-mix(in srgb, rgb(255, 0, 0, blue)",
+    ] {
+        let source = format!(
+            r#"<svg viewBox="0 0 10 10" style="--_mix:{invalid}"><rect width="10" height="10" fill="var(--_mix)"/></svg>"#
+        );
+        assert!(icon(&source).nodes.is_empty(), "{invalid}");
+    }
+}

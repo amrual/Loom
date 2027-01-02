@@ -50,7 +50,8 @@ struct EventReplayError: Error { let reason: String }
 
 final class EventStage {
     static let frame = 1.0 / 60, start = 1000.0
-    let view: LoomView, page: EventRecording.Page
+    let view: LoomMacPageView, page: EventRecording.Page
+    let opened = Date().timeIntervalSince1970
     var clock = start
     private let window: NSWindow
     private var isPressed = false
@@ -58,20 +59,19 @@ final class EventStage {
     private init(_ page: EventRecording.Page) throws {
         self.page = page
         let frame = CGRect(x: 0, y: 0, width: page.width, height: page.height)
-        view = LoomView(document: try LoomCompiler.compile(page.loom.joined(separator: "\n")), theme: .light, initialState: page.state, frame: frame, trust: .app, rendersInitially: false)
+        view = openPage(document: try LoomCompiler.compile(page.loom.joined(separator: "\n")), theme: .light, initialState: page.state, frame: frame, trust: .app, rendersInitially: false)
         window = makeWindow(view)
         window.orderFrontRegardless()
         view.updateNow()
-        view.setGlideReplayClock { [unowned self] in clock }
         finishFrame()
     }
 
     static func open<Result>(_ page: EventRecording.Page, _ body: (EventStage) throws -> Result) throws -> Result {
-        let ignoredOcclusion = LoomView.framesIgnoreOcclusion, button = LoomView.primaryButtonDown
-        LoomView.framesIgnoreOcclusion = true
-        defer { (LoomView.framesIgnoreOcclusion, LoomView.primaryButtonDown) = (ignoredOcclusion, button) }
+        let ignoredOcclusion = LoomFrameClock.assumeVisible, button = LoomMacPageView.primaryButtonDown
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomFrameClock.assumeVisible, LoomMacPageView.primaryButtonDown) = (ignoredOcclusion, button) }
         let stage = try EventStage(page)
-        LoomView.primaryButtonDown = { [unowned stage] in stage.isPressed }
+        LoomMacPageView.primaryButtonDown = { [unowned stage] in stage.isPressed }
         defer { stage.window.close() }
         try stage.checkEngine()
         return try body(stage)
@@ -84,7 +84,7 @@ final class EventStage {
                 while let event = events.first, event.at < Double(index) * frame - 1e-3 { try stage.send(events.removeFirst()) }
                 if index == recording.frames, let event = events.first { throw EventReplayError(reason: "\(event.name) comes after the last frame") }
                 stage.clock = start + Double(index) * frame
-                stage.view.stepGlideReplay(frame)
+                _ = stage.view.display.advance(to: stage.opened + stage.clock - start)
                 stage.finishFrame()
                 try stage.checkEngine()
                 return try autoreleasepool { try Reading(stage) }
@@ -103,11 +103,11 @@ final class EventStage {
 
     func element(_ kind: NodeKind) throws -> Element {
         func first(_ e: Element) -> Element? { e.kind == kind ? e : e.children.lazy.compactMap(first).first }
-        return try XCTUnwrap(first(view.runtime.root))
+        return try XCTUnwrap(first(view.tree))
     }
 
     func show() {
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
         view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }
         CATransaction.flush()
     }
@@ -115,7 +115,6 @@ final class EventStage {
     private func finishFrame() {
         show()
         for _ in 0 ..< 2 {
-            view.waitForBackgroundWork()
             var isMainQueueDone = false
             DispatchQueue.main.async { isMainQueueDone = true }
             while !isMainQueueDone { CFRunLoopRunInMode(.defaultMode, 0.01, true) }
@@ -125,7 +124,7 @@ final class EventStage {
     }
 
     func checkEngine() throws {
-        if view.rustPage?.isLive != true { throw EventReplayError(reason: "the page left Rust at \(clock - Self.start) s") }
+        if view.session.handle == nil { throw EventReplayError(reason: "the page left Rust at \(clock - Self.start) s") }
     }
 
     private func send(_ event: EventRecording.Event) throws {
@@ -138,7 +137,7 @@ final class EventStage {
         case .jump:
             guard let target = event.target else { throw EventReplayError(reason: "\(event.name) needs a target") }
             if let edge = event.edge {
-                _ = view.runtime.pageSession?.handle?.observe([.string("scrollEnqueue"), .string(target), .int(0), .string(edge), .double(0), .bool(false), .double(.nan), .bool(true)])
+                _ = view.runtime.handle?.observe([.string("scrollEnqueue"), .string(target), .int(0), .string(edge), .double(0), .bool(false), .double(.nan), .bool(true)])
                 view.runtime.pageSession?.pendingScroll = true
             } else { view.reveal(id: target, animated: false, flash: false) }
             view.updateNow()

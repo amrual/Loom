@@ -26,6 +26,19 @@ fn ascii_bitsets_and_long_patterns() {
 }
 
 #[test]
+fn email_validation_matches_the_whole_address() {
+    let cache = Cache::default();
+    let pattern = r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.([A-Za-z]{2,})$";
+    let matches = |text| cache.extract(text, pattern, 1).is_some_and(|suffix| suffix.len() <= 64);
+    for valid in ["mail@example.com", "First.Last+tag@sub.example-domain.com", "A-Z0-9._%+-@example.io"] {
+        assert!(matches(valid), "{valid}");
+    }
+    for invalid in ["", "example.com", "mail@", "@example.com", "x mail@example.com", "mail@example.com x", "mail@example.com,", "mail@example.com\n"] {
+        assert!(!matches(invalid), "{invalid:?}");
+    }
+}
+
+#[test]
 fn email_groups_and_mention_limits() {
     let cache = Cache::default();
     let email = r"([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})";

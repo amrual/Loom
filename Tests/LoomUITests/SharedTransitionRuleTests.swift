@@ -5,20 +5,20 @@ import XCTest
 @testable import LoomUI
 
 final class SharedTransitionRuleTests: LoomUITestCase {
-    private func view(_ source: String, structural: Double = 0) throws -> LoomView {
-        let view = try loomView(source, width: 200, height: 100)
+    private func view(_ source: String, structural: Double = 0) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 200, height: 100)
         view.structuralAnimation = structural
         shown(view)
         CATransaction.flush()
         return view
     }
 
-    private func show(_ view: LoomView, _ shown: Bool) {
+    private func show(_ view: LoomMacPageView, _ shown: Bool) {
         view.runtime.set("shown", .bool(shown))
         view.updateNow()
     }
 
-    private func layer(_ view: LoomView, _ id: String = "box") throws -> LoomLayer {
+    private func layer(_ view: LoomMacPageView, _ id: String = "box") throws -> LoomLayer {
         try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
     }
 

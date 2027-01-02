@@ -496,6 +496,15 @@ pub(super) fn day_start(v: Values<'_>, args: &[Value], facts: &[Value]) -> Resul
 mod tests {
     use super::*;
 
+    #[test]
+    fn file_size_rejects_non_finite_bytes() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        for size in [f64::INFINITY, f64::NAN] {
+            assert_eq!(crate::builtin_table::call(&constants, &mut arena, 59, &[Double(size)]), Ok(Null));
+        }
+    }
+
     fn jdn_reference(seconds: f64, offset: i32) -> [i64; 9] {
         let local = (seconds - EPOCH).floor() + EPOCH + f64::from(offset);
         let unix_day = (local / 86_400.0).floor() as i64;

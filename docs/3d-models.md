@@ -49,7 +49,7 @@ model in the page's Rust library (shared, cached) ──▶ player (per node) �
 - For models, `Loom3D` depends only on the `LoomModelPayload` module, which leaves the bytes to the bounds-checked reader in `rust/model-payload`. It never links SceneKit, ModelIO or `LoomGLTF`, so untrusted model files never reach a parser in the process that renders them.
 - `rust/scene-3d` and `rust/model-poses` hold the model, clip playback, character rigs and mesh builders. On the Swift side, `Sources/Loom3D/Portable` keeps the registered payloads and the demo models. Both build on Linux and Windows too.
 - Payloads contain only flat numeric geometry buffers, RGBA8 pixel arrays, joint matrices, TRS keyframe arrays and UTF-8 names. There is no executable content.
-- `LoomGLTF` is pure Swift and runs wherever the host puts it; a host should run it, and any USD/OBJ extraction, in a sandboxed process with no network or file access and send back only the payload.
+- Run `LoomGLTF` and any USD/OBJ extraction in a sandboxed process with no network or file access. Send back only the payload.
 
 ## Supplying models (host API)
 
@@ -113,7 +113,7 @@ Every decode rejects:
 
 ## glTF 2.0 (`LoomGLTF`)
 
-`GLTFImporter.payload(from:options:)` turns a `.glb` or `.gltf` into the bytes of a payload, so everything after import (validation, playback, GPU skinning, instancing, culling, attachments, events) is the same as for other formats. It depends only on `LoomModelPayload`. PNG, JPEG, WebP, KTX2 and DDS textures are decoded in Swift on every platform. Embedded colour profiles are ignored.
+`GLTFImporter.payload(from:options:)` turns a `.glb` or `.gltf` into the bytes of a payload, so everything after import (validation, playback, GPU skinning, instancing, culling, attachments, events) is the same as for other formats. Rust decodes the model and its embedded PNG, JPEG, WebP, KTX2 and DDS textures on every platform. Embedded colour profiles are ignored.
 
 | glTF | Payload and engine |
 |---|---|
@@ -137,7 +137,7 @@ Every decode rejects:
 | Morph targets: `POSITION`, `NORMAL`, default weights of the mesh or node | A mesh that no animation moves is baked at its default weights. A mesh with a `weights` channel is baked the same way and keeps its targets, moved into the space of the baked mesh. `TANGENT` deltas aren't read. |
 | Animations: `weights`; `LINEAR`, `STEP`, `CUBICSPLINE` | One morph clip per animation, under the name of its joint clip, with one track per mesh. The targets and tracks of a file take at most half of `maxPayloadBytes`; a file past that is rejected. |
 
-Not supported: cameras, lights. An unknown extension is ignored, also when the file requires it. A `.gltf` that refers to external `.bin` or image files loads only when the caller passes `GLTFImportOptions.resolveURI`; ship `.glb`, or embed buffers as `data:` URIs.
+Not supported: cameras, lights. An unknown extension is ignored, also when the file requires it. The Swift importer cannot request external files. Ship a `.glb` or embed buffers and images as `data:` URIs.
 
 `KHR_draco_mesh_compression` is read by a Swift decoder for bitstream 2.2 triangle meshes: sequential and Edgebreaker connectivity (standard and valence), attribute seams, and quantized, integer, float and normal attributes. The indices and the listed attributes come from the compressed view, in the order of the reference decoder, so other attributes and morph targets still match. Accessor counts and types must agree with the compressed mesh. If the extension is optional and the file also has uncompressed data, that data is used. Point clouds, triangle strips and older bitstreams are rejected as unsupported.
 
@@ -151,12 +151,12 @@ Instance attributes must have the same count. `TRANSLATION` and `SCALE` use floa
 
 ### Defensive parsing
 
-`GLTFImportOptions(limits:)` derives every bound from the trust's `ModelPreviewLimits`, and the payload is validated again after import:
+Rust derives the import budgets from the `ModelPreviewLimits` passed to `GLTFImportOptions(limits:)`. The host validates the payload again after import.
 
 - File size (`maxFileSize`), JSON size (at most 16 MiB) and JSON nesting (48, checked by a byte scan before parsing); GLB magic, version 2, total length equal to the file, chunk lengths inside the file, the JSON chunk first.
 - Counts of nodes, accessors, buffer views, buffers (64), images, animations, channels and morph targets; node depth (256); total buffer bytes with the decompressed ones (twice the file size), checked before a view is decompressed; a read budget on accessor components so an accessor without a buffer view cannot expand into gigabytes. The Draco meshes of a file unpack to at most as many numbers as the payload limit holds (`maxPayloadBytes / 4`).
 - Every index is range-checked; each node has at most one parent and the hierarchy may not cycle; accessor ranges must fit their views with overflow-checked arithmetic; `byteStride` is 4…252 and a multiple of 4; sparse indices strictly increase; vertex and joint indices are in range; key times are non-negative and non-decreasing; every float is finite.
-- External URIs go only through the caller's resolver, first as written and then without percent-encoding, only as plain relative paths (no scheme, absolute path or `.`/`..` segment, also after percent-decoding). The importer checks the PNG, JPEG, WebP, KTX2 or DDS signature. Each side is limited to 16384 px. The level to be decoded must fit the source pixel budget (64 Mpx by default) before downscaling. An image that cannot be decoded (animated WebP, CMYK JPEG) is dropped and the material keeps its colour.
+- The importer checks the PNG, JPEG, WebP, KTX2 or DDS signature. Each side is limited to 16384 px. The level to be decoded must fit the source pixel budget (64 Mpx by default) before downscaling. An image that cannot be decoded (animated WebP, CMYK JPEG) is dropped and the material keeps its colour.
 - Names are sanitised (`/`, `\` and control characters replaced, length capped, duplicate clip names suffixed).
 - Errors are `GLTFError.notGLTF`, `.malformed`, `.limitExceeded` and `.unsupported`.
 
@@ -208,7 +208,7 @@ Plugins ship model files (`.glb`, `.gltf`, `.usdz`, `.obj`) under `assets/`, and
 - `Model(name)` resolves only through the view's `models` source or, in app-trusted documents, the registered models and `Loom3D.modelLoader`. Below app trust without a source, the model draws nothing.
 - A model past its trust limits (file size, vertices, joints, clips…) is rejected as a whole; oversized textures are downscaled and textures past the count or byte limit are dropped while the material keeps its colour.
 - Clip and joint names are case-sensitive and come from the file; list them with `g3d.clips(id)` and `g3d.joints(id)` before hard-coding `.play`, `.mix` or `.attach` arguments.
-- Ship glTF as `.glb` (or with `data:` URIs): external buffer and image files are not resolved unless the importer's caller provides `resolveURI`.
+- Ship a self-contained `.glb` or use `data:` URIs for all buffers and images.
 - Morph weights move only through the clips of the file; a mesh that no clip moves is baked at its default weights. Cameras and lights in the file are ignored.
 - At most 4 `.mix` layers per model; an unsynced layer with a weight above zero keeps the scene drawing every frame.
 - Visible models count towards the scene's triangle budget ([Loom3D limits](loom3d.md#limits)); a model that doesn't fit the remaining budget, or the per-frame caps on model instances and bone matrices, is skipped for that frame.

@@ -43,8 +43,8 @@ final class SoundCardTests: XCTestCase {
 
     override func tearDown() { LoomAudio.install() }
 
-    private func show(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
+    private func show(_ source: String) throws -> LoomMacPageView {
+        let view = LoomMacPageView.chrome(try LoomCompiler.compile(source), context: .init(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 240, height: 160))
         view.updateNow()
         return view
     }
@@ -144,7 +144,7 @@ final class SoundCardTests: XCTestCase {
     func testASoundStopsWhenItsPageIsReplacedOrClosed() throws {
         let quiet = try LoomCompiler.compile("Text(\"Quiet\")")
         for closes in [false, true] {
-            var view: LoomView? = try autoreleasepool { try show(engine) }
+            var view: LoomMacPageView? = try autoreleasepool { try show(engine) }
             XCTAssertGreaterThan(try levels().mix[0], 0)
             autoreleasepool {
                 if closes { view = nil } else { view?.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: quiet) }
@@ -163,7 +163,6 @@ final class SoundCardTests: XCTestCase {
         let context = LoomUIContext(theme: .light, localize: { $0 })
         let app = LoomApplicationPage(id: "audio-direct", document: doc, context: context, initialState: [:],
                                       frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
-        XCTAssertNil(app.view)
         XCTAssertTrue(app.platformView is LoomMacPageView)
         app.startSources()
         app.platformView.updateNow()

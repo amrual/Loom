@@ -56,7 +56,7 @@ Use `loom-tools query screen.loom "kind=text and truncated"` for element queries
 
 A window shows one document. Its `meta presentation` and the buttons of its bar belong to the app and aren't drawn. `emit("open", …)`, `emit("openWindow", …)` and `emit("close")` do nothing here, because opening and closing screens is the work of the app. Return runs the handler that `meta returnKey` names, unless a field or a button takes the key. `acceptsFocus = false` leaves the document without the keyboard.
 
-Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. LoomDesktop ends when its last window is closed. `--shot` and `--fixture` draw the first window only.
+Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. LoomDesktop ends when its last window is closed. `--shot` and `--fixture` follow the window with the keyboard. An app can open a viewer, receive input there and close it to return to the original window. A floating window that does not take the keyboard leaves the picture and input with its owner.
 
 `HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `HostWindow.open(_:size:at:minimumSize:)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows opens in the middle of the main one, and one whose top is above the screen in the middle of that screen. A frame that is larger than the part of its screen without the taskbar is cut to that part, as on macOS, unless the screens beside it hold the rest. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
 
@@ -588,7 +588,7 @@ LoomDesktop installs the sandboxed process backend of the PlatformIsolation pack
 
 ## Protected content
 
-A view with `.preventsCapture()` keeps the window out of screenshots, recordings and screen sharing on Windows while any part of the view is on screen. Windows can only exclude a whole window, and all windows of the program are left out together, also one that opens in the meantime. Versions before Windows 10 2004 show it as a black window in captures instead. The window is captured again 250 ms after the last protected view has left the screen, so no capture catches a frame that still shows it. X11 and Wayland have no request for this, and `--shot` draws protected views like any other.
+A view with `.preventsCapture()` keeps the window out of screenshots, recordings and screen sharing on Windows while any part of the view is on screen. Windows can only exclude a whole window, and all windows of the program are left out together, also one that opens in the meantime. Versions before Windows 10 2004 show it as a black window in captures instead. The window is captured again 250 ms after the last protected view has left the screen, so no capture catches a frame that still shows it. X11 and Wayland have no request for this, and a single-window `--shot` draws protected views like any other. In a capture with multiple windows, a protected window is covered in its own picture. Secret fields keep their protection in every window.
 
 `Platform.current.captureProtection` leaves one window of the program out of captures in the same way, given its handle. It stays out when a protected view leaves the screen. Call it on the main thread. A window of another program or thread is refused. Turn the protection off when the window closes, because Windows may give its handle to a new one.
 
@@ -646,7 +646,7 @@ On both systems the state includes the local address the system would use for th
 
 ## Windows proxy
 
-`Platform.current.systemProxy` is the `WindowsSystemProxy` of PlatformServices, and the Rust host answers its questions to Windows. It reads the proxy settings of the user, including automatic detection and a configuration script. For an address it answers with a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A script has to name a SOCKS5 proxy `SOCKS host:port`: WinHTTP skips `SOCKS5 host:port` without an error, so `SOCKS5 host:port; DIRECT` is answered with a direct connection. A script can take seconds, so ask with a completion handler. LoomDesktop doesn't use the answer itself.
+`Platform.current.systemProxy` is `HostProxy`, and the Rust host gives the answer (`Devkit/gpui/src/desktop/proxy`). It reads the proxy settings of the user, including automatic detection and a configuration script. For an address it answers with a direct connection, a SOCKS5 proxy, an HTTP proxy, or that the proxy can't be used, for example an HTTP proxy that wants a user name. A script has to name a SOCKS5 proxy `SOCKS host:port`: WinHTTP skips `SOCKS5 host:port` without an error, so `SOCKS5 host:port; DIRECT` is answered with a direct connection. A script can take seconds, so ask with a completion handler. LoomDesktop doesn't use the answer itself.
 
 ## Windows appearance
 
@@ -907,7 +907,7 @@ While something plays, the host also asks the Inhibit portal to keep the compute
 
 ## Linux proxy
 
-`Platform.current.systemProxy` asks the ProxyResolver portal over the connection of the file panels. The desktop reads its own proxy settings, and a configuration script (PAC) runs outside the app. For an address the answer is a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A refused, broken or missing answer also means that the proxy can't be used, never that there is none. Without a portal, or with one that doesn't know the lookup, the proxy variables of the environment count, such as `https_proxy` and `no_proxy`. A script can take seconds, so ask with a completion handler. LoomDesktop only hands the answer to the app and doesn't change its own connections.
+`Platform.current.systemProxy` is `HostProxy`, and the Rust host asks the ProxyResolver portal over the connection of the file panels. The desktop reads its own proxy settings, and a configuration script (PAC) runs outside the app. For an address the answer is a direct connection, a SOCKS5 proxy, an HTTP proxy, or that the proxy can't be used, for example an HTTP proxy that wants a user name. A refused, broken or missing answer also means that the proxy can't be used, never that there is none. Without a portal, or with one that doesn't know the lookup, the proxy variables of the environment count, such as `https_proxy` and `no_proxy`. A script can take seconds, so ask with a completion handler. LoomDesktop only hands the answer to the app and doesn't change its own connections.
 
 ## Linux camera
 

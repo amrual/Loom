@@ -284,7 +284,7 @@ pub fn slerp_from_identity(to: Quat, t: f32) -> Quat {
 }
 
 pub fn limited(q: Quat, max_angle: f32) -> Quat {
-    let angle = 2.0 * atan2(length(xyz(q)), q[3]);
+    let angle = 2.0 * atan2(length(xyz(q)), q[3].abs());
     if angle > max_angle && angle > 1e-6 {
         slerp(IDENTITY, q, max_angle / angle)
     } else {
@@ -507,6 +507,23 @@ mod tests {
         assert_eq!(wrap(-TAU).to_bits(), (-0.0_f32).to_bits());
         assert_eq!(wrap(PI), PI);
         assert_eq!(wrap(-PI), -PI);
+    }
+
+    #[test]
+    fn limited_uses_shortest_arc_for_negative_scalar_quaternion() {
+        let small = axis_angle(0.4, UP);
+        let negated = small.map(|v| -v);
+        assert_eq!(limited(negated, 1.0), negated);
+        let clamped = limited(negated, 0.2);
+        let expected = axis_angle(0.2, UP);
+        assert!(dot4(clamped, expected).abs() > 1.0 - 1e-6);
+        assert!(length(sub(act(clamped, SIDE), act(expected, SIDE))) < 1e-5);
+        assert_eq!(limited([0.0, 0.0, 0.0, -1.0], 0.5), [0.0, 0.0, 0.0, -1.0]);
+        let over_half = axis_angle(TAU - 0.4, UP);
+        assert_eq!(limited(over_half, 1.0), over_half);
+        let clamped_over = limited(over_half, 0.2);
+        let expected_over = axis_angle(-0.2, UP);
+        assert!(length(sub(act(clamped_over, SIDE), act(expected_over, SIDE))) < 1e-5);
     }
 
     #[test]

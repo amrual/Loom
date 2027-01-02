@@ -1,21 +1,18 @@
-use super::*;
 use loom_render::{Frame, selection_shape};
+use loom_runtime::controls::shown_text;
 use std::ops::Range;
 
 const BYTES: bool = false;
 const UNITS: bool = true;
 
-fn part(text: &str, offset: isize, utf16: bool, paragraph: bool) -> Option<Range<isize>> {
-    let found = loom_shown_range(text.as_ptr(), text.len(), offset, utf16, paragraph);
-    (found.start >= 0).then_some(found.start..found.end)
-}
-
 fn word(text: &str, offset: isize, utf16: bool) -> Option<Range<isize>> {
-    part(text, offset, utf16, false)
+    let range = crate::page::interaction::shown_word(text, offset.try_into().ok()?, utf16)?;
+    Some(range.start as isize..range.end as isize)
 }
 
 fn paragraph(text: &str, offset: isize, utf16: bool) -> Range<isize> {
-    part(text, offset, utf16, true).unwrap()
+    let range = shown_text::paragraph(text, offset.try_into().unwrap(), utf16);
+    range.start as isize..range.end as isize
 }
 
 fn copy(text: &str, range: Range<isize>, utf16: bool) -> String {
@@ -189,4 +186,49 @@ fn the_word_and_the_paragraph_of_a_press_keep_whole_characters() {
     for (start, end) in [(6, 9), (0, usize::MAX)] {
         assert_eq!(shown_text::copy(text, start..end, BYTES), None);
     }
+}
+
+#[test]
+fn shown_words_and_paragraphs_around_a_character() {
+    assert_eq!(word("hello big world", 7, UNITS), Some(6..9));
+    assert_eq!(word("hello", 4, UNITS), Some(0..5));
+    assert_eq!(paragraph("one\ntwo\nthree", 5, UNITS), 4..7);
+    assert_eq!(paragraph("one\ntwo\nthree", 9, UNITS), 8..13);
+}
+
+#[test]
+fn shown_words_keep_marks_numbers_and_underscores_but_stop_at_punctuation() {
+    let text = "e\u{301}_Б9+例!";
+    for at in 0..5 {
+        assert_eq!(word(text, at, UNITS), Some(0..5));
+    }
+    for at in 5..length(text, UNITS) {
+        assert_eq!(word(text, at, UNITS), Some(at..at + 1));
+    }
+}
+
+#[test]
+fn shown_words_at_both_halves_of_a_surrogate_pair_use_utf16_offsets() {
+    for (at, expected) in (1..=5).zip([1..2, 2..4, 2..4, 4..6, 4..6]) {
+        assert_eq!(word(" x🙂y\u{fffd} ", at, UNITS), Some(expected));
+        assert_eq!(word(" x𐐀y\u{fffd} ", at, UNITS), Some(1..6));
+    }
+}
+
+#[test]
+fn shown_paragraphs_exclude_line_feeds_and_keep_carriage_returns() {
+    let text = "\nабзац\n";
+    for at in 1..=5 {
+        assert_eq!(paragraph(text, at, UNITS), 1..6);
+    }
+    assert_eq!(paragraph(text, 0, UNITS), 1..1);
+    assert_eq!(paragraph(text, 6, UNITS), 7..7);
+    assert_eq!(paragraph("\n", 0, UNITS), 1..1);
+    assert_eq!(paragraph("text\n", 5, UNITS), 5..5);
+    let text = "a\n漢字🙂\r\nlast";
+    for at in 2..=6 {
+        assert_eq!(paragraph(text, at, UNITS), 2..7);
+    }
+    assert_eq!(paragraph(text, 7, UNITS), 8..8);
+    assert_eq!(paragraph(text, 11, UNITS), 8..12);
 }

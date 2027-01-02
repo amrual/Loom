@@ -51,6 +51,7 @@ extension LoomPendingRevealHost {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     public func revealWhenReady(id: String, flash: Bool = true) {
         pendingReveal = LoomPendingReveal(id: id, mode: .centered(flash: flash))
@@ -68,3 +69,4 @@ extension LoomView {
         schedulePendingReveal()
     }
 }
+#endif

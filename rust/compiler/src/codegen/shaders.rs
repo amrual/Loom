@@ -107,7 +107,7 @@ impl Codegen<'_> {
             if let Some(Ast::Literal(Value::String(n))) = shader
                 && let Some(info) = self.shader(n)
             {
-                if matches!(info.kind, "instance" | "material") {
+                if matches!(info.kind, "instance" | "material" | "place") {
                     return Err(fail(&format!(
                         "{n} is a LOOM_{} shader; a shader pass takes a colour, distortion, layer or fill shader",
                         info.kind.to_ascii_uppercase()

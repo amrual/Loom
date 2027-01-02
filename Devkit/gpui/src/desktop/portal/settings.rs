@@ -11,7 +11,7 @@ use std::{
     os::{fd::OwnedFd, unix::fs::MetadataExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    thread::{self, JoinHandle},
+    thread,
 };
 use zbus::{message::Message, zvariant::Value};
 
@@ -484,21 +484,18 @@ impl WatchSet {
     }
 }
 
-struct FileWatch {
-    stop: OwnedFd,
-    thread: Option<JoinHandle<()>>,
-}
+pub struct FileWatch(OwnedFd);
 
 impl FileWatch {
-    fn start(files: ThemeFiles, changed: Arc<dyn Fn() + Send + Sync>) -> Option<Self> {
+    pub fn start(files: impl Fn() -> Vec<PathBuf> + Send + 'static, mut changed: impl FnMut() + Send + 'static) -> Option<Self> {
         let stop = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).ok()?;
         let stop_reader = stop.try_clone().ok()?;
         let mut watch = WatchSet::new();
         if let Some(set) = watch.as_mut() {
-            set.follow(&files.watched_files());
+            set.follow(&files());
         }
-        let thread = thread::Builder::new()
-            .name("loom-theme-watch".into())
+        thread::Builder::new()
+            .name("loom-files".into())
             .spawn(move || {
                 let fallback = Timespec { tv_sec: POLL_SECONDS, tv_nsec: 0 };
                 loop {
@@ -522,23 +519,20 @@ impl FileWatch {
                     if ready {
                         if let Some(set) = watch.as_mut() {
                             set.drain();
-                            set.follow(&files.watched_files());
+                            set.follow(&files());
                         }
                         changed();
                     }
                 }
             })
             .ok()?;
-        Some(Self { stop, thread: Some(thread) })
+        Some(Self(stop))
     }
 }
 
 impl Drop for FileWatch {
     fn drop(&mut self) {
-        let _ = write(&self.stop, &1u64.to_ne_bytes());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        let _ = write(&self.0, &1u64.to_ne_bytes());
     }
 }
 
@@ -648,7 +642,7 @@ pub fn watch(notify: impl Fn() + Send + Sync + 'static) {
         tracker.state.files.clone()
     };
     let Some(files) = files else { return };
-    let started = FileWatch::start(files, Arc::new(refresh_from_files));
+    let started = FileWatch::start(move || files.watched_files(), refresh_from_files);
     if let Some(started) = started {
         let mut slot = tracker_lock();
         let tracker = slot.get_or_insert_with(Tracker::from_env);
@@ -1693,11 +1687,11 @@ mod tests {
         let state_ref = Arc::clone(&state);
         let files_ref = files.clone();
         let watch = FileWatch::start(
-            files,
-            Arc::new(move || {
+            move || files.watched_files(),
+            move || {
                 let snapshot = files_ref.read();
                 let _ = state_ref.lock().unwrap().refresh_files(Some(snapshot));
-            }),
+            },
         )
         .expect("inotify watch");
         (state, watch)

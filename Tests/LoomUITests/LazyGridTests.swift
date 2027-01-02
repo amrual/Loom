@@ -7,8 +7,8 @@ import XCTest
 final class LazyGridTests: LoomUITestCase {
     private func items(_ keys: [Int]) -> Value { .list(keys.map { .record(["id": .int($0)]) }) }
 
-    private func make(_ source: String, keys: [Int], width: CGFloat = 347, height: CGFloat = 400, window windowed: Bool = true) throws -> LoomView {
-        let view = try loomView(source, width: width, height: height, encoded: true)
+    private func make(_ source: String, keys: [Int], width: CGFloat = 347, height: CGFloat = 400, window windowed: Bool = true) throws -> LoomMacPageView {
+        let view = try openPage(source, width: width, height: height, encoded: true)
         if windowed { keepWindow(view, deferred: true) }
         set(view, "items", items(keys))
         return view
@@ -31,12 +31,12 @@ final class LazyGridTests: LoomUITestCase {
         """
     }
 
-    @discardableResult private func gridRows(_ view: LoomView) throws -> Element {
+    @discardableResult private func gridRows(_ view: LoomMacPageView) throws -> Element {
         XCTAssertTrue(adoptPlacedRows(view))
         return try XCTUnwrap(view.runtime.lazyForEaches.first)
     }
 
-    private func frame(_ view: LoomView, _ id: Int) -> CGRect? { view.element(id: "c\(id)")?.frame }
+    private func frame(_ view: LoomMacPageView, _ id: Int) -> CGRect? { view.element(id: "c\(id)")?.frame }
 
     func testStickySectionHeadersPin() throws {
         let view = try make("""
@@ -75,7 +75,7 @@ final class LazyGridTests: LoomUITestCase {
 
     func testRowHeightHintPlacesUnrealisedRows() throws {
         let doc = try LoomCompiler.compile(plain.replacingOccurrences(of: "frame(width: 109, height: 100)", with: "frame(width: 109, height: item.id < 3 ? 50 : 100)"))
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 347, height: 300))
+        let view = openPage(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 347, height: 300))
         view.runtime.rowHeightHint = { _, item in
             guard case let .record(r) = item, let id = r["id"]?.asInt else { return nil }
             return id < 3 ? 50 : 100
@@ -89,8 +89,8 @@ final class LazyGridTests: LoomUITestCase {
 
     func testRemovingACellKeepsTheOthersLayersAndMovesThemAcrossRows() throws {
         let view = try make(moving, keys: Array(0..<9), window: false)
-        let b = try XCTUnwrap(view.element(id: "c1")?.renderObject as? LoomLayer)
-        let d = try XCTUnwrap(view.element(id: "c3")?.renderObject as? LoomLayer)
+        let b = try XCTUnwrap(view.mountedLayer("c1"))
+        let d = try XCTUnwrap(view.mountedLayer("c3"))
         let dStart = d.position
         set(view, "items", items(Array(1..<9)))
         XCTAssertTrue(view.element(id: "c1")?.renderObject === b)
@@ -105,11 +105,11 @@ final class LazyGridTests: LoomUITestCase {
 
     func testDeletedCellShrinksAndInsertedCellGrows() throws {
         let view = try make(moving, keys: Array(0..<9), window: false)
-        let a = try XCTUnwrap(view.element(id: "c0")?.renderObject as? LoomLayer)
+        let a = try XCTUnwrap(view.mountedLayer("c0"))
         set(view, "items", items([100] + Array(1..<9)))
         XCTAssertNotNil(a.animation(forKey: "retireScale"))
         XCTAssertNotNil(a.animation(forKey: "retire"))
-        let n = try XCTUnwrap(view.element(id: "c100")?.renderObject as? LoomLayer)
+        let n = try XCTUnwrap(view.mountedLayer("c100"))
         XCTAssertNotNil(n.animation(forKey: "appear"))
     }
 
@@ -127,7 +127,7 @@ final class LazyGridTests: LoomUITestCase {
 
     func testSecondUpdateRetargetsFromThePresentedPosition() throws {
         let view = try make(moving, keys: Array(0..<9), window: false)
-        let d = try XCTUnwrap(view.element(id: "c4")?.renderObject as? LoomLayer)
+        let d = try XCTUnwrap(view.mountedLayer("c4"))
         set(view, "items", items(Array(1..<9)))
         let mid = d.presentation()?.position ?? d.position
         set(view, "items", items(Array(2..<9)))
@@ -141,17 +141,17 @@ final class LazyGridTests: LoomUITestCase {
     func testInsertAboveTheViewportKeepsTheVisibleRowsInPlace() throws {
         let view = try make(plain, keys: Array(0..<600))
         let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, by: 2200); view.updateNow(); view.rustPage?.flushPendingSync()
+        view.scroll(scroll, by: 2200); view.updateNow(); view.updateNow()
         let anchor = Int(2200 / 110) * 3 + 3
-        let before = try XCTUnwrap(view.rustPage?.rect(of: "c\(anchor)", skipHidden: false)).minY
-        set(view, "items", items([-3, -2, -1] + Array(0..<600))); view.rustPage?.flushPendingSync()
-        let after = try XCTUnwrap(view.rustPage?.rect(of: "c\(anchor)", skipHidden: false)).minY
+        let before = try XCTUnwrap(view.pageRect(id: "c\(anchor)", skipHidden: false)).minY
+        set(view, "items", items([-3, -2, -1] + Array(0..<600))); view.updateNow()
+        let after = try XCTUnwrap(view.pageRect(id: "c\(anchor)", skipHidden: false)).minY
         XCTAssertEqual(before, after, accuracy: 0.5)
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomView) -> NSEvent { event(view, type, p, at: 0) }
+    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomMacPageView) -> NSEvent { event(view, type, p, at: 0) }
 
-    private func center(_ view: LoomView, _ id: Int) throws -> NSPoint {
+    private func center(_ view: LoomMacPageView, _ id: Int) throws -> NSPoint {
         let r = view.rect(of: try XCTUnwrap(view.element(id: "c\(id)")))
         return NSPoint(x: r.midX, y: r.midY)
     }
@@ -162,11 +162,10 @@ final class LazyGridTests: LoomUITestCase {
         view.onEmit = { name, args in moves.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
         let start = try center(view, 0)
         func liftedOrigin() throws -> CGPoint {
-            let page = try XCTUnwrap(view.rustPage)
-            page.flushPendingSync()
-            let host = try XCTUnwrap(page.liftHost)
-            let layer = try XCTUnwrap(page.layers(id: "c0").first { $0.isDescendant(of: host.content) })
-            return layer.convert(layer.bounds, to: host.content).origin
+            view.updateNow()
+            let host = try XCTUnwrap(view.display.liftRoot)
+            let layer = try XCTUnwrap(view.attachmentLayers(id: "c0").first { $0.isDescendant(of: host) })
+            return layer.convert(layer.bounds, to: host).origin
         }
         view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
         view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x + 6, y: start.y), in: view))
@@ -225,7 +224,7 @@ final class LazyGridTests: LoomUITestCase {
         view.mouseDragged(with: mouse(.leftMouseDragged, target, in: view))
         XCTAssertEqual(try displayedKeys(view, gridRows(view)), [1, 2, 3, 4, 5, 0, 6, 7, 8])
         XCTAssertEqual(frame(view, 0)?.origin, CGPoint(x: 0, y: 110))
-        view.cancelPressForReorder()
+        view.dropPress()
     }
 
     func testMovableRangesStayInsideTheirSections() throws {
@@ -262,7 +261,7 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertNotNil(rowHole(view))
         let target = try center(view, 5)
         view.mouseDragged(with: mouse(.leftMouseDragged, target, in: view))
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
         view.updateNow()
         XCTAssertEqual(frame(view, 3)?.minY, 80)
         view.mouseUp(with: mouse(.leftMouseUp, target, in: view))
@@ -271,7 +270,7 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(moves, ["move:2,5"])
     }
 
-    private func displayedKeys(_ view: LoomView, _ fe: Element, all: Bool = false) throws -> [Int] {
+    private func displayedKeys(_ view: LoomMacPageView, _ fe: Element, all: Bool = false) throws -> [Int] {
         let page = try XCTUnwrap(view.runtime.pageSession), node = Value.int(Int(fe.node))
         let window: Value = .list([node, .int(0), .int(fe.rowCount)])
         if all { XCTAssertNotNil(page.accept([.string("projectChanges"), .list([window])])) }
@@ -288,7 +287,7 @@ final class LazyGridTests: LoomUITestCase {
         return keys
     }
 
-    private func makeListWithFixedEnds() throws -> LoomView {
+    private func makeListWithFixedEnds() throws -> LoomMacPageView {
         let view = try make(Self.fixture("platform-scroll-fixed-ends"), keys: Array(0..<500))
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 4000)
@@ -299,8 +298,8 @@ final class LazyGridTests: LoomUITestCase {
         let start = try center(view, 105)
         view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
         view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x, y: start.y + 25), in: view))
-        view.rustPage?.flushPendingSync()
-        XCTAssertNotNil(view.rustPage?.liftHost)
+        view.updateNow()
+        XCTAssertNotNil(view.display.liftRoot)
         return view
     }
 
@@ -381,10 +380,10 @@ final class LazyGridTests: LoomUITestCase {
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 2320)
         view.updateNow()
-        let before = try XCTUnwrap(view.rustPage?.rect(of: "c63", skipHidden: false)).minY
+        let before = try XCTUnwrap(view.pageRect(id: "c63", skipHidden: false)).minY
         XCTAssertEqual(before, -10, accuracy: 0.5)
         view.setFrameSize(CGSize(width: 550, height: 400))
         view.updateNow()
-        XCTAssertEqual(try XCTUnwrap(view.rustPage?.rect(of: "c63", skipHidden: false)).minY, before, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "c63", skipHidden: false)).minY, before, accuracy: 0.5)
     }
 }

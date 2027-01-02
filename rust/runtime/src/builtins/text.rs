@@ -1000,6 +1000,23 @@ mod tests {
     }
 
     #[test]
+    fn crlf_split_keeps_string_and_collection_limits() {
+        use crate::model::StringId;
+        use crate::values::COLLECTION_LIMIT;
+        let split = |text: &str, delimiter: &str| {
+            let constants = Constants::from_strings(vec![text, delimiter]);
+            let args = [Value::String(StringId(0)), Value::String(StringId(1))];
+            call(&constants, &mut Arena::default(), 44, &args).unwrap()
+        };
+        let admitted = "\r\n".repeat(COLLECTION_LIMIT - 1);
+        let Value::List(fields) = split(&admitted, "\r\n") else { panic!("expected fields") };
+        assert_eq!(fields.count as usize, COLLECTION_LIMIT);
+        assert_eq!(split(&(admitted + "\r\n"), "\r\n"), Value::Null);
+        assert_eq!(split(&"n".repeat((1 << 20) + 1), "\r\n"), Value::Null);
+        assert_eq!(split("a\r\nb", ""), Value::Null);
+    }
+
+    #[test]
     fn split_preserves_empty_fields_and_multibyte_text() {
         let constants = Constants::default();
         let mut arena = Arena::default();

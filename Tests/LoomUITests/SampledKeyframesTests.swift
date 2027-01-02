@@ -11,14 +11,12 @@ final class SampledKeyframesTests: LoomUITestCase {
         super.tearDown()
     }
 
-    private func make(_ source: String, trust: LoomTrust = .app) throws -> (LoomView, LoomTestAnimationClock) {
+    private func make(_ source: String, trust: LoomTrust = .app) throws -> (LoomMacPageView, LoomFrameClock) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: trust, rendersInitially: false)
-        let window = makeWindow(frame: view.frame, style: [.titled])
-        view.adoptBacking(of: window)
-        window.contentView = view
-        windows.append(window)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 100))
+        let view = openPage(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: trust, rendersInitially: false)
+        let clock = view.frameClock
+        clock.useManualTime(period: 0.01)
+        keepWindow(view, style: [.titled])
         view.updateNow()
         return (view, clock)
     }
@@ -37,15 +35,15 @@ final class SampledKeyframesTests: LoomUITestCase {
     func testReduceMotionLeavesTheTextToItsModelAndSamplesTheRest() throws {
         TextLayer.reducesMotion = { true }
         let (view, clock) = try make(pair(rain))
-        let sampled = try layer(view, "s")
-        for _ in 0 ..< 20 { clock.advance() }
+        let sampled = try XCTUnwrap(view.attachmentLayer(id: "s"))
+        for _ in 0 ..< 20 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertNil(sampled.animation(forKey: "loom.kf.text"))
     }
 
     func testSoftwareSnapshotsKeepTheCoreAnimationPath() throws {
-        try LoomView.withSoftwareSnapshot {
+        try LoomPlatformView.withSoftwareSnapshot {
             let (view, _) = try make(pair(rain))
-            XCTAssertNotNil(try layer(view, "s").animation(forKey: "loom.kf.y"))
+            XCTAssertNotNil(try XCTUnwrap(view.attachmentLayer(id: "s")).animation(forKey: "loom.kf.y"))
         }
     }
 
@@ -75,20 +73,20 @@ final class SampledKeyframesTests: LoomUITestCase {
         }
         """
         let (view, clock) = try make(source)
-        let group = try layer(view, "g")
+        let group = try XCTUnwrap(view.attachmentLayer(id: "g"))
         let parts = try XCTUnwrap(group.sublayers?.filter { !($0 is LoomLayer) })
         XCTAssertEqual(parts.count, 3)
         func translation(_ l: CALayer) -> Double { (l.value(forKeyPath: "transform.translation.y") as? NSNumber)?.doubleValue ?? .nan }
         for frame in 1 ... 95 {
-            clock.advance()
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
             for i in 0 ... 2 {
-                let reference = try layer(view, "c\(i)")
+                let reference = try XCTUnwrap(view.attachmentLayer(id: "c\(i)"))
                 XCTAssertEqual(parts[i].opacity, reference.opacity, accuracy: 1e-5, "opacity \(i) at \(frame)")
                 XCTAssertEqual(translation(group) + translation(parts[i]), translation(reference), accuracy: 1e-6, "y \(i) at \(frame)")
                 XCTAssertTrue((parts[i].contents as AnyObject?) === (reference.contents as AnyObject?), "frame \(i) at \(frame)")
             }
         }
-        for _ in 0 ..< 10 { clock.advance() }
+        for _ in 0 ..< 10 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertTrue(parts.allSatisfy { $0.superlayer == nil })
         XCTAssertEqual(group.opacity, 0)
     }

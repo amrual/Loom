@@ -17,11 +17,11 @@ final class HitDepthOrderTests: XCTestCase {
         }.frame(width: 50, height: 50).id("stack")
         """
         let frame = CGRect(x: 0, y: 0, width: 50, height: 50)
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
+        var view = openPage(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
         view.updateNow()
         let point = CGPoint(x: 20, y: 20)
         func hitID() -> String? {
-            view.hit(view.runtime.root, point) { !$0.style.id.isEmpty && $0.style.id != "stack" }?.0.style.id
+            view.hitID(at: point) { !$0.isEmpty && $0 != "stack" }
         }
         XCTAssertEqual(hitID(), "first")
         XCTAssertEqual(hitID(), "first")
@@ -31,7 +31,7 @@ final class HitDepthOrderTests: XCTestCase {
         view.runtime.set("front", .int(2))
         view.updateNow()
         XCTAssertEqual(hitID(), "first")
-        view.trust = .untrusted
+        view = openPage(document: view.session.document, initialState: ["front": .int(2)], frame: frame, trust: .untrusted)
         XCTAssertEqual(hitID(), "third")
     }
 }

@@ -5,19 +5,20 @@ import XCTest
 @testable import LoomUI
 
 final class SegmentsFitMenuTintTests: XCTestCase {
-    private func hosted(_ source: String, width: CGFloat = 600) throws -> (LoomView, NSWindow) {
+    private func hosted(_ source: String, width: CGFloat = 600) throws -> (LoomMacPageView, NSWindow) {
         let doc = try LoomCompiler.compile(source)
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 200))
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: 200))
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: 200))
         window.contentView = view
         view.updateNow()
         addTeardownBlock { window.contentView = nil }
         return (view, window)
     }
 
-    private func rightClick(_ view: LoomView, _ window: NSWindow, segment index: Int, id: String = "s") throws {
+    private func rightClick(_ view: LoomMacPageView, _ window: NSWindow, segment index: Int, id: String = "s") throws {
         let element = try XCTUnwrap(view.element(id: id))
-        let point = try XCTUnwrap(view.rustPage?.segmentCenter(element, index: index)).point
+        let slot = try XCTUnwrap(segmentSelection(view, id).slots.dropFirst(index).first)
+        let point = CGPoint(x: element.frame.minX + slot.midX, y: element.frame.minY + slot.midY)
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         view.rightMouseDown(with: event)
         view.updateNow()
@@ -32,12 +33,12 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         """)
         let plain = try XCTUnwrap(v.element(id: "plain"))
         let fit = try XCTUnwrap(v.element(id: "fit"))
-        let widths = ["A", "B"].map { ceil(v.textSystem.box(for: TextKey(text: $0, font: FontSpec(size: 14, weight: "medium"), lineLimit: 1, align: .start, strike: false, underline: false)).size.width) + 32 }
+        let widths = ["A", "B"].map { ceil(v.text.box(for: TextKey(text: $0, font: FontSpec(size: 14, weight: "medium"), lineLimit: 1, align: .start, strike: false, underline: false)).size.width) + 32 }
         let content = widths.reduce(6, +)
         XCTAssertEqual(plain.frame.width, 2 * 68 + 6)
         XCTAssertEqual(fit.frame.width, content)
         XCTAssertLessThan(fit.frame.width, plain.frame.width)
-        XCTAssertEqual(v.segmentFrames(id: "fit").map(\.width), widths)
+        XCTAssertEqual((try segmentSelection(v, "fit")).slots.map(\.width), widths)
     }
 
     func testFitSegmentsScrollWhenTheirTitlesDoNotFit() throws {
@@ -52,7 +53,7 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         XCTAssertEqual(frame.width, 260)
         XCTAssertGreaterThan(strip.limit, 0)
         XCTAssertEqual(strip.offset, strip.limit)
-        let slots = v.segmentFrames(id: "s")
+        let slots = (try segmentSelection(v, "s")).slots
         XCTAssertEqual(try XCTUnwrap(slots.first).minX, 3 - CGFloat(strip.limit), accuracy: 0.5)
         XCTAssertEqual(try XCTUnwrap(slots.last).maxX, frame.width - 3, accuracy: 0.5)
     }
@@ -108,15 +109,14 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         let (view, _) = try hosted("""
         state titles = ["All", "Missed", "Outgoing"]
         state filter = 0
-        Segments(titles: titles, binding: $filter, position: 0.5).frame(width: 400).id("s")
+        Segments(titles: titles, binding: $filter, position: 0.5).frame(width: 400).onChange { emit("pick", newValue) }.id("s")
         """)
         let element = try XCTUnwrap(view.element(id: "s"))
-        let page = try XCTUnwrap(view.rustPage)
         var now = Date().timeIntervalSince1970
-        page.clock = { now }
-        let point = try XCTUnwrap(page.segmentCenter(element, index: 2)).point
+        let slot = try XCTUnwrap(segmentSelection(view, "s").slots.last)
+        let point = CGPoint(x: element.frame.minX + slot.midX, y: element.frame.minY + slot.midY)
         var picks: [Int] = []
-        view.onSegmentPick = { _, index in picks.append(index) }
+        view.onEmit = { name, args in if name == "pick", case let .int(index)? = args.first { picks.append(index) } }
         view.mouseDown(with: event(view, .leftMouseDown, point))
         view.runtime.set("titles", .list([.string("All"), .string("Missed")]))
         view.updateNow()
@@ -125,13 +125,13 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         view.updateNow()
         XCTAssertTrue(picks.isEmpty)
         XCTAssertEqual(view.runtime.value(of: "filter"), .int(0))
-        page.flushPendingSync()
+        view.updateNow()
         now += 1
-        page.sync(.motion)
+        _ = view.display.advance(to: now)
         let state = try segmentSelection(view, "s")
         XCTAssertFalse(state.moving)
         XCTAssertEqual(state.index, 0)
-        let slots = view.segmentFrames(id: "s")
+        let slots = (try segmentSelection(view, "s")).slots
         XCTAssertEqual(slots.count, 2)
         XCTAssertEqual(state.frame, CGRect(x: (slots[0].minX + slots[1].minX) / 2, y: slots[0].minY, width: (slots[0].width + slots[1].width) / 2, height: slots[0].height))
     }
@@ -178,7 +178,7 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         """
         let (narrow, _) = try hosted(source, width: 260)
         let (wide, _) = try hosted(source, width: 900)
-        func center(_ v: LoomView) throws -> NSPoint {
+        func center(_ v: LoomMacPageView) throws -> NSPoint {
             let frame = v.absoluteFrame(try XCTUnwrap(v.element(id: "s")))
             return v.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
         }
@@ -201,7 +201,7 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         XCTAssertGreaterThan(try segmentInteraction(v, "s").offset, 0)
         XCTAssertLessThanOrEqual(pill.maxX, frame.width - 3 + 0.5)
         XCTAssertGreaterThanOrEqual(pill.minX, 3 - 0.5)
-        let slots = v.segmentFrames(id: "s")
+        let slots = (try segmentSelection(v, "s")).slots
         XCTAssertEqual(pill.midX, (slots[5].midX + slots[6].midX) / 2, accuracy: 0.5)
     }
 
@@ -211,7 +211,7 @@ final class SegmentsFitMenuTintTests: XCTestCase {
             Segments(titles: ["One", "Two", "Three"], selected: 1, position: 1.5).id("s")
         }
         """)
-        let slots = v.segmentFrames(id: "s")
+        let slots = (try segmentSelection(v, "s")).slots
         guard slots.count == 3 else { return XCTFail("Missing segment slots") }
         XCTAssertEqual(try XCTUnwrap(segmentSelection(v, "s").frame).midX, (slots[1].midX + slots[2].midX) / 2, accuracy: 0.5)
         XCTAssertGreaterThan(try XCTUnwrap(segmentSelection(v, "s").frame).midX, slots[1].midX + 1)

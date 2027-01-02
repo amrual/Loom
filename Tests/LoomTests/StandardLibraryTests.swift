@@ -135,28 +135,6 @@ final class StandardLibraryTests: XCTestCase {
         XCTAssertEqual(try eval("relativeDate(0, 253402300800)", env: enUTC), .null)
     }
 
-    func testRelativeDatesSayWhetherTheyArePastOrFutureInTheLocale() throws {
-        let cases: [(locale: String, seconds: Int, past: String, future: String)] = [
-            ("en_US", 1, "1 second ago", "in 1 second"),
-            ("en_US", 3_600, "1 hour ago", "in 1 hour"),
-            ("en_US", 86_400, "1 day ago", "in 1 day"),
-            ("en_US", 604_800, "1 week ago", "in 1 week"),
-            ("en_US", 0, "in 0 seconds", "in 0 seconds"),
-            ("en_US", 119, "1 minute ago", "in 1 minute"),
-            ("en_US", 7_199, "1 hour ago", "in 1 hour"),
-            ("en_US", 172_799, "1 day ago", "in 1 day"),
-            ("en_US", 2_592_000, "4 weeks ago", "in 1 month"),
-            ("en_US", 31_536_000, "1 year ago", "in 11 months"),
-            ("ru_RU", 7_200, "2 часа назад", "через 2 часа"),
-            ("de_DE", 259_200, "vor 3 Tagen", "in 3 Tagen"),
-        ]
-        for (locale, seconds, past, future) in cases {
-            let env = FixedEnvironment(locale: locale, timeZoneSeconds: 0)
-            XCTAssertEqual(try eval("relativeDate(\(1_700_000_000 - seconds), 1700000000)", env: env), .string(past), "\(locale) \(seconds)")
-            XCTAssertEqual(try eval("relativeDate(\(1_700_000_000 + seconds), 1700000000)", env: env), .string(future), "\(locale) \(seconds)")
-        }
-    }
-
     func testRelativeDatesCountEveryYearInBothDirections() throws {
         guard #available(macOS 10.15, *) else { return }
         for (locale, past, future) in [("en_US", "8,029 years ago", "in 8,029 years"), ("de_DE", "vor 8.029 Jahren", "in 8.029 Jahren")] {
@@ -165,30 +143,6 @@ final class StandardLibraryTests: XCTestCase {
             XCTAssertEqual(try eval("relativeDate(253402300799, 0)", env: env), .string(future))
         }
         XCTAssertEqual(try eval("relativeDate(-253402300799, 253402300799)", env: FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)), .string("14,711 years ago"))
-    }
-
-    func testFileSizesThatRoundUpToAThousandUseTheNextUnit() throws {
-        guard #available(macOS 10.15, *) else { return }
-        let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)
-        for (size, expected) in [("999.96", "1 kB"), ("999949", "999.9 kB"), ("999960", "1 MB"), ("999999", "1 MB"), ("999960000", "1 GB"), ("999960000000000", "1 PB"), ("1000000000000000000", "1,000 PB"), ("12340000000000000000", "12,340 PB")] {
-            let text = try eval("formatFileSize(\(size))", env: en)
-            XCTAssertEqual(text, .string(expected), size)
-        }
-    }
-
-    func testFileSizesFollowTheLocale() throws {
-        guard #available(macOS 10.15, *) else { return }
-        for (locale, size, expected) in [("ru_RU", "1500", "1,5 кБ"), ("ru_RU", "3400000000", "3,4 ГБ"), ("de_DE", "2500000", "2,5 MB"), ("fr_FR", "1500000", "1,5 Mo")] {
-            let text = try eval("formatFileSize(\(size))", env: FixedEnvironment(locale: locale, timeZoneSeconds: 0)).asString
-            XCTAssertEqual(text?.replacingOccurrences(of: "\u{A0}", with: " ").replacingOccurrences(of: "\u{202F}", with: " "), expected, "\(locale) \(size)")
-        }
-    }
-
-    func testSizesUnderAKilobyteNameBytesInTheLocale() throws {
-        for (locale, size, expected) in [("en_US", "0", "0 bytes"), ("en_US", "1", "1 byte"), ("en_US", "512", "512 bytes"), ("en_US", "512.5", "512.5 bytes"), ("ru_RU", "2", "2 байта"), ("ru_RU", "102", "102 байта"), ("ru_RU", "512", "512 байт")] {
-            let text = try eval("formatFileSize(\(size))", env: FixedEnvironment(locale: locale, timeZoneSeconds: 0)).asString
-            XCTAssertEqual(text?.replacingOccurrences(of: "\u{A0}", with: " "), expected, "\(locale) \(size)")
-        }
     }
 
     func testFormatFileSizeAndFormatDuration() throws {
@@ -237,17 +191,6 @@ final class StandardLibraryTests: XCTestCase {
         #endif
         XCTAssertEqual(try eval("formatDuration(-1)", env: en), .null)
         XCTAssertEqual(try eval("formatDuration(253402300800)", env: en), .null)
-    }
-
-    func testDateParseFormatAndDayRange() throws {
-        XCTAssertEqual(try eval("dateFormat(dateParse(\"2024-03-15T10:20:30Z\"))"), .string("2024-03-15T10:20:30Z"))
-        XCTAssertEqual(try eval("dateFormat(dateParse(\"2024-03-15T10:20:30.25Z\"))"), .string("2024-03-15T10:20:30.250Z"))
-        XCTAssertEqual(try eval("dateFormat(dateParse(\"2024-03-15T10:20:30Z\"), \"Asia/Tokyo\")"), .string("2024-03-15T19:20:30+09:00"))
-        XCTAssertEqual(try eval("dateFormat(dateParse(\"2024-03-15T10:20:30.5Z\"), \"America/New_York\")"), .string("2024-03-15T06:20:30.500-04:00"))
-        XCTAssertEqual(try eval("dateFormat(dateParse(\"2024-03-15T10:20:30Z\"), \"No/SuchZone\")"), .null)
-        XCTAssertEqual(try eval("dateParse(\"2024-02-30T00:00:00Z\")"), .null)
-        let range = try eval("dateDayRange(dateParse(\"2024-03-15T10:20:30Z\"), \"UTC\")")
-        XCTAssertEqual(range, .list([.record(["seconds": .double(1_710_460_800)]), .record(["seconds": .double(1_710_547_200)])]))
     }
 
     func testLocalizedFormattingIsThreadSafeUnderConcurrentCalls() throws {

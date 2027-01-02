@@ -26,14 +26,14 @@ private final class NamedControl: LoomNativeControl {
 
 final class PresentedNativeOrderTests: XCTestCase {
     private final class Stage {
-        let view: LoomView
+        let view: LoomMacPageView
         let host: LoomPresentationHost
         let window: NSWindow
         var made: [String: NamedControl] = [:]
         var created = 0
 
         init(_ document: Document) throws {
-            view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app, rendersInitially: false)
+            view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app, rendersInitially: false)
             host = LoomPresentationHost(frame: view.bounds)
             window = makeWindow(view, deferred: true)
             view.media = { [unowned self] e, _ in
@@ -44,7 +44,7 @@ final class PresentedNativeOrderTests: XCTestCase {
             }
             view.addSubview(host)
             view.updateNow()
-            view.setPresentationHosts([(try XCTUnwrap(view.element(id: "container")), host)])
+            view.present(try XCTUnwrap(view.element(id: "container")).style.id, in: host)
             view.updateNow()
         }
 

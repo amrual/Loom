@@ -71,7 +71,7 @@ final class ViewportImageTests: XCTestCase {
         let image = try gradient()
         var theme = LoomTheme.light
         theme.images = { name in name == "grad" ? image : nil }
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = openPage(document: try LoomCompiler.compile("""
         ScrollView {
             List(spacing: 0) { for i in range(40) key i { Image("grad").contentMode("viewport 0 0 200 400").frame(width: 200, height: 100).id("v\\(i)") } }
         }.frame(width: 200, height: 400)
@@ -79,10 +79,10 @@ final class ViewportImageTests: XCTestCase {
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
         for step in [15, 15, 15, 60, 60, 60, 60, 60, 60, -20, -20, -20] as [CGFloat] {
-            view.scrollByUser(scroll, by: step)
+            view.scrollWheel(with: wheel(dy: -Int32(step)), at: CGPoint(x: 100, y: 200))
             for row in Int(scroll.scrollOffset.y / 100)..<Int(scroll.scrollOffset.y / 100) + 4 {
                 let element = try XCTUnwrap(view.element(id: "v\(row)"))
-                let layer = try XCTUnwrap(element.renderObject as? CALayer)
+                let layer = try XCTUnwrap(view.attachmentLayer(id: element.style.id))
                 let slice = layer.contentsAreFlipped() ? layer.contentsRect.minY : 1 - layer.contentsRect.maxY
                 XCTAssertEqual(slice, view.rect(of: element).minY / 400, accuracy: 0.0001, "row \(row) at \(scroll.scrollOffset.y)")
             }

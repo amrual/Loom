@@ -7,6 +7,7 @@ use loom_runtime::{
         Point,
         actions::Tap,
         batch::{Change, Input as Touch, TimedInput},
+        scroll::Indicator,
         tracking::Phase,
     },
     model::Frame,
@@ -233,4 +234,75 @@ fn a_view_shows_its_own_shape_and_a_step_and_a_button_show_a_hand() {
     let (cross, hand) = (Some("crosshair"), Some("pointingHand"));
     assert_eq!(views.map(|name| shape(name, false, true)).each_ref().map(Option::as_deref), [cross, hand, None, None, None, None, None, None]);
     assert_eq!(views.map(|name| shape(name, true, false)).each_ref().map(Option::as_deref), [cross, None, None, hand, hand, None, None, None]);
+}
+
+fn half(view: &str) -> Screen {
+    Screen::open(&format!("VStack(spacing: 0) {{ {view}; Rect().frame(width: 200, height: 100) }}"), surface(200., 200.))
+}
+
+fn move_asks(screen: &mut Screen, x: f64, y: f64) -> bool {
+    let before = screen.page.revision().unwrap();
+    screen.changes_after(Touch::Hover { point: at(x, y), leave_local: Some(at(-1., -2.)), content_changed: false });
+    screen.page.revision().unwrap() != before
+}
+
+#[test]
+fn a_move_asks_for_a_frame_only_when_it_changes_what_is_shown() {
+    let mut plain = Screen::open(r#"VStack { Text("Title"); Rect().frame(width: 200, height: 100).onTap { emit("tap") } }"#, surface(200., 200.));
+    move_asks(&mut plain, 20., 20.);
+    for i in 0..100 {
+        assert!(!move_asks(&mut plain, 20. + f64::from(i), 20. + f64::from(i % 7)), "{i}");
+    }
+
+    for view in [
+        "Rect().frame(width: 200, height: 100).hoverColor(.red)",
+        r##"Button { Text("Title").hoverTint("#FF0000") }.frame(width: 200, height: 100).onTap {}"##,
+    ] {
+        let mut screen = half(view);
+        for (y, asks) in [(20., true), (70., false), (150., true), (160., false)] {
+            assert_eq!(move_asks(&mut screen, 20., y), asks, "{view} {y}");
+        }
+    }
+
+    let chart = r##"Chart(type: .line, series: [["id": "y", "name": "Joined", "color": "#34C759", "values": [1.0, 2.0, 3.0]]], x: [1704067200.0, 1704153600.0, 1704240000.0])"##;
+    let pair = format!("{chart}.frame(width: 100, height: 100)");
+    for (view, points) in [
+        (format!("{chart}.frame(width: 200, height: 100)"), [60., 90.]),
+        (format!("HStack(spacing: 0) {{ {pair}; {pair} }}"), [50., 150.]),
+    ] {
+        let mut screen = half(&view);
+        move_asks(&mut screen, 20., 150.);
+        for x in points {
+            assert!(move_asks(&mut screen, x, 40.), "{view} {x}");
+        }
+        assert!(move_asks(&mut screen, 20., 150.), "{view}");
+        assert!(!move_asks(&mut screen, 30., 160.), "{view}");
+    }
+
+    let mut screen = Screen::open("ScrollView { VStack(spacing: 0) { Rect().frame(width: 200, height: 800) } }.frame(width: 200, height: 200)", surface(200., 200.));
+    screen.surface.indicator = Some(Indicator { width: 2., expanded: 4., radius: 2., inset: 4., top: None, bottom: None, hold: 1., fade: 0.3, color: None });
+    screen.frame();
+    move_asks(&mut screen, 20., 150.);
+    for (x, y, asks) in [(195., 20., true), (195., 90., false), (20., 150., true), (30., 150., false)] {
+        assert_eq!(move_asks(&mut screen, x, y), asks, "bar {x} {y}");
+    }
+}
+
+#[test]
+fn handlers_of_the_pointer_hear_the_entry_the_exit_and_the_moves_they_ask_for() {
+    for (handler, moves) in [
+        (r#"onHover { emit("hover", hovering ? "in" : "out") }"#, [1, 0, 1]),
+        (r#"onHover { emit("hover", str(x), str(y)) }"#, [1, 1, 1]),
+    ] {
+        let mut screen = half(&format!("Rect().frame(width: 200, height: 100).{handler}"));
+        for ((x, y), heard) in [(20., 50.), (90., 50.), (20., 150.)].into_iter().zip(moves) {
+            move_asks(&mut screen, x, y);
+            assert_eq!(screen.take().len(), heard, "{handler} {x} {y}");
+        }
+    }
+    let mut screen = half(r#"Slider(0, min: 0, max: 100, lineWidth: 3).linear(["live": false]).frame(width: 200, height: 100).onScrub { emit("scrub", str(value)) }"#);
+    for x in [20., 90., 150.] {
+        move_asks(&mut screen, x, 50.);
+        assert_eq!(screen.take().len(), 1, "scrub {x}");
+    }
 }

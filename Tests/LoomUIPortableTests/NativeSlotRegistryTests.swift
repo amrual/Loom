@@ -1,3 +1,4 @@
+#if LOOM_PORTABLE
 import LoomCompiler
 import LoomCore
 import LoomUI
@@ -314,3 +315,4 @@ final class NativeSlotRegistryTests: XCTestCase {
         XCTAssertEqual(rejected.frame, .zero)
     }
 }
+#endif

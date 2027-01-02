@@ -1,4 +1,3 @@
-import LoomCompiler
 import XCTest
 @testable import LoomCore
 
@@ -33,37 +32,9 @@ final class ValueAndGameValuesTests: XCTestCase {
         XCTAssertEqual(Value.string("inf").asDouble, .infinity)
     }
 
-    func testGameValuesTilemapRoundTripSortsTileIdsAndClampsFloats() throws {
+    func testClampedFloatHandlesNonfiniteAndMissingValues() {
         let values: [Value?] = [.double(2e8), .double(-2e8), .double(.nan), .double(.infinity), nil, .string("4.5")]
         XCTAssertEqual(values.map { $0?.clampedFloat(in: -1e7...1e7) ?? 7 }, [1e7, -1e7, 7, 7, 7, 4.5])
-        let source = #"""
-        tilemap m(tiled: """
-        {"width":2,"height":2,"tilewidth":16,"tileheight":16,
-         "layers":[{"type":"tilelayer","name":"ground","data":[1,2,0,5],"opacity":0.75,"offsetx":1,"offsety":2},
-                   {"type":"objectgroup","objects":[{"id":3,"name":"spawn","type":"player","x":10,"y":20,"width":16,"height":16,"properties":[{"name":"role","value":"hero"}]}]}],
-         "tilesets":[{"firstgid":1,"image":"sheet.png","imagewidth":64,"imageheight":64,"tilewidth":16,"tileheight":16,"columns":4,"tilecount":16,
-                      "tiles":[{"id":9,"type":"solid","properties":[{"name":"trigger","value":"exit"}]},
-                               {"id":2,"type":"oneWay","objectgroup":{"objects":[{"polygon":[{"x":0,"y":0},{"x":16,"y":0},{"x":16,"y":16}]}]}},
-                               {"id":5,"properties":[{"name":"trigger","value":"coin"}]}]}]}
-        """)
-        Tilemap("m")
-        """#
-        let prop = try XCTUnwrap(LoomCompiler.compile(source).nodes.flatMap(\.props).first { $0.key == .game })
-        guard case let .constant(.record(game)) = prop.value else { return XCTFail("expected tilemap") }
-        let map = try LoomRecordFields(game["map"])
-        XCTAssertEqual(try map.integer("w"), 2)
-        XCTAssertEqual(try map.integer("h"), 2)
-        let sets = try map.list("tilesets") { try LoomRecordFields($0) }
-        XCTAssertEqual(sets.count, 1)
-        let tiles = try XCTUnwrap(sets.first).list("tiles") { try XCTUnwrap($0.asList) }
-        XCTAssertEqual(tiles.compactMap { $0.first?.asInt }, [2, 5, 9])
-        XCTAssertEqual(tiles.last?[2].asString, "exit")
-        XCTAssertEqual(tiles.first?[3].asList?.count, 1)
-        let layers = try map.list("layers") { try LoomRecordFields($0) }
-        XCTAssertEqual(layers.count, 1)
-        XCTAssertEqual(try XCTUnwrap(layers.first).text("gids"), "AQEBAgEAAQU=")
-        let objects = try map.list("objects") { try LoomRecordFields($0) }
-        XCTAssertEqual(try LoomRecordFields(objects.first?["props"]).text("role"), "hero")
     }
 
     func testValueAndArrayFiniteNumericHelpers() {

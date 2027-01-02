@@ -78,9 +78,7 @@ final class ShaderMosaicTests: XCTestCase {
             .layerEffect("mosaic", [2, 1], 0.1, textures: [["values": [0, 0.15], "width": 2, "height": 1]])
             .id("target")
         """#, trust: .app)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        clock.advance()
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app)
         let shader = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertNotNil(shader.inputs?.bindings.first ?? nil)
         let list = try XCTUnwrap(shader.list), scale = list.width / 8

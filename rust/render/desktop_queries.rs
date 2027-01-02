@@ -42,7 +42,7 @@ pub(crate) fn answer_pages() {
     });
 }
 
-pub(super) fn answer(query: &TextQuery<'_>) -> Option<TextFacts> {
+pub(crate) fn answer(query: &TextQuery<'_>) -> Option<TextFacts> {
     facts(query).ok()
 }
 

@@ -124,7 +124,10 @@ impl Page<'_> {
             Typed::Paste(text) => Action::Text("paste", text),
             // A letter is a command only while Command is held, else it is text and arrives as such.
             Typed::Key { code, letter, flags } => match navigation(code).or(letter.filter(|name| name.ends_with(':') || flags & COMMAND != 0)) {
-                Some("c" | "copy:") => return Ok(Outcome { copied: self.entry(instance, rules)?.0.copied(), ..Outcome::default() }),
+                Some("c" | "copy:") => {
+                    let copied = self.entry(instance, rules)?.0.copied();
+                    return Ok(Outcome { handled: copied.is_some(), copied, ..Outcome::default() });
+                }
                 Some("a" | "x") if letter == Some("a") => Action::Command("selectAll", false),
                 Some(name) if name.ends_with(':') => binding(name),
                 Some(name) => desktop_key(name, flags),

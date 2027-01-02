@@ -85,7 +85,7 @@ final class DrawerMotionTests: XCTestCase {
     private func verify(_ curve: String?, _ milliseconds: Double?, expectedDuration: Double, slideCurves: [String], scrimCurves: [LoomTiming?], rightToLeft: Bool = false, reduces: Bool = false, line: UInt = #line) throws {
         LoomDrawer.reducesMotion = { reduces }
         let parent = LoomHostView(frame: CGRect(x: 0, y: 0, width: 800, height: 500))
-        let page = LoomView(document: try LoomCompiler.compile("VStack { Text(\"Menu\") }"), frame: .zero, trust: .user, rendersInitially: false)
+        let page = openPage(document: try LoomCompiler.compile("VStack { Text(\"Menu\") }"), frame: .zero, trust: .user, rendersInitially: false)
         let drawer = LoomDrawer(content: page, motion: .named(curve, milliseconds: milliseconds))
         drawer.rightToLeft = rightToLeft
         drawer.present(in: parent)
@@ -100,7 +100,7 @@ final class DrawerMotionTests: XCTestCase {
         }
         try assertScrim(drawer, duration: expectedDuration, from: 0, to: 0.32, curve: scrimCurves[0], line: line)
         let settled = Date().timeIntervalSince1970 + max(0.5, expectedDuration + 0.1)
-        drawer.view.rustPage?.clock = { settled }
+        _ = try XCTUnwrap(drawer.view as? LoomMacPageView).display.advance(to: settled)
         drawer.dismiss()
         if scrimCurves[1] == nil {
             XCTAssertEqual(try describeSlide(drawer, line: line), "none", line: line)
@@ -134,15 +134,15 @@ final class DrawerMotionTests: XCTestCase {
     }
 
     func testKeysAreWatchedWhileTheDrawerIsOpen() throws {
-        let saved = LoomView.input, input = Input()
-        LoomView.input = input
-        defer { LoomView.input = saved }
+        let saved = LoomPlatformView.input, input = Input()
+        LoomPlatformView.input = input
+        defer { LoomPlatformView.input = saved }
         LoomDrawer.reducesMotion = { true }
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         defer { window.close() }
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         window.contentView = root
-        let page = LoomView(document: try LoomCompiler.compile("VStack { Text(\"Menu\") }"), frame: .zero, trust: .user, rendersInitially: false)
+        let page = openPage(document: try LoomCompiler.compile("VStack { Text(\"Menu\") }"), frame: .zero, trust: .user, rendersInitially: false)
         let drawer = LoomDrawer(content: page)
         var dismissed = 0
         drawer.onDismiss = { dismissed += 1 }

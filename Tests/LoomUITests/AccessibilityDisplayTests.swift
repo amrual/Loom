@@ -70,13 +70,13 @@ final class AccessibilityDisplayTests: XCTestCase {
     func testAnOpenPageOfEitherKindTurnsWithTheInterface() throws {
         let document = try LoomCompiler.compile("HStack(spacing: 0) { Rect().frame(width: 20, height: 20).id(\"first\"); Spacer(); Text(env.rtl ? \"right\" : \"left\") }.frame(width: 100, height: 60)")
         var places: [[CGFloat?]] = []
-        for id in ["off", "turned"] {
+        for id in ["default", "turned"] {
             var context = LoomUIContext(theme: .light, localize: { $0 })
-            context.platform.directPage = id
+            context.platform.directPage = id == "default" ? nil : id
             let app = LoomApplicationPage(id: "turned", document: document, context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .app)
             defer { LoomMacPageView.setInterfaceRightToLeft(false); app.page?.close() }
             app.startSources()
-            XCTAssertEqual(app.view == nil, id == "turned")
+            XCTAssertTrue(app.platformView is LoomMacPageView)
             places.append([false, true, false].map { on in
                 LoomMacPageView.setInterfaceRightToLeft(on)
                 app.platformView.updateNow()

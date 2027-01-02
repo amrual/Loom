@@ -7,7 +7,6 @@ import LoomNavigation
 public final class LoomPresentationHost: NSView {
     var blocksMisses = false
     public var followsElementFrame = false
-    weak var owner: LoomView?
     weak var page: LoomMacPageView?
     weak var element: Element?
 
@@ -29,23 +28,14 @@ public final class LoomPresentationHost: NSView {
             let hit = super.hitTest(point)
             return hit === self ? (blocksMisses ? self : nil) : hit
         }
-        return presentedHit(at: convert(point, from: superview)) { $0.resolveNativeHit(super.hitTest(point), point: point, root: self, rootHit: nil)?.appKitView }
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit === self && !blocksMisses ? nil : hit
     }
     public override func isAccessibilityElement() -> Bool { false }
 
     func follow(to frame: CGRect, _ curve: LoomCurve) {
         guard let layer else { return self.frame = frame }
         LoomCurve.update(layer, properties: [.position, .bounds], curve: curve) { self.frame = frame }
-    }
-}
-
-final class LoomHostedPresentation: LoomPresentationRoute {
-    weak var originalLayer: CALayer?
-    var originalOffset: CGPoint = .zero
-
-    func originalFrame(in root: CALayer) -> CGRect? {
-        guard let element, let originalLayer, LoomLayerOrder.reaches(originalLayer, root) else { return nil }
-        return originalLayer.convert(LoomPresentationHostPlan.originalFrame(elementFrame: element.frame, offset: originalOffset), to: root)
     }
 }
 
@@ -175,33 +165,6 @@ enum LoomFlightStandIns {
             sample.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
             return (sample.makeImage()?.dataProvider?.data as Data?).map(LoomPictureSample.isVisible(rgba:)) ?? false
         }
-    }
-}
-
-extension LoomView {
-    public func motionLayers(for element: Element) -> [(CALayer, CGFloat)] {
-        let drawn = captureLayers(of: element) ?? LoomLayerOrder.topLayers(element)
-        var layers: [(CALayer, CGFloat)] = drawn.compactMap { $0.superlayer == nil ? nil : ($0, 1) }
-        for (id, control) in natives {
-            guard let owner = renderer.controls[id], owner === element || owner.isDescendant(of: element), let layer = control.view.layer else { continue }
-            layers.append((layer, control.view.superview?.isFlipped == true ? 1 : -1))
-        }
-        return layers
-    }
-
-    var presentationRoutes: [ObjectIdentifier: LoomHostedPresentation] {
-        get { renderer.presentations }
-        set { renderer.presentations = newValue }
-    }
-
-    func showPresentationRoutes() {
-        LoomLayer.geometryGeneration &+= 1
-        updateForReorder(animation: 0, curve: nil)
-        rustPage?.showRoutesAgain()
-    }
-
-    public func unprojectedFrame(of element: Element) -> CGRect? {
-        presentationRoutes[ObjectIdentifier(element)]?.originalFrame(in: renderer.root)
     }
 }
 

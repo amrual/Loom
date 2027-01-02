@@ -18,7 +18,7 @@ fn allowed(all: &[ActionOp], range: TableRange, background: bool) -> bool {
     range.count <= OPERATIONS
         && range.slice(all).is_some_and(|ops| {
             ops.iter().all(|op| match *op {
-                ActionOp::Timer(..) => !background,
+                ActionOp::Timer(_, _, _, _, body) => !background && allowed(all, body, background),
                 ActionOp::Animate(_, body) => allowed(all, body, background),
                 ActionOp::If(_, yes, no) => allowed(all, yes, background) && allowed(all, no, background),
                 _ => true,

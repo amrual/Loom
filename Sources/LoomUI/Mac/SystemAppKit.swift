@@ -4,9 +4,6 @@ import LoomCoreAnimationCA
 import LoomGeometry
 
 public extension NSScreen {
-    var loomMaximumFramesPerSecond: Int {
-        LoomFrameClock.benchRate ?? frameRate
-    }
 }
 
 public extension WindowColorSpace {
@@ -139,7 +136,7 @@ extension NSView: AssistantContextView {
     var contextText: String? {
         switch self {
         case let label as LoomAttributedText: return label.displayedText
-        case let document as LoomView: return AssistantContextPolicy.sharedText(of: document.runtime, trust: document.trust)
+        case let document as LoomMacPageView: return AssistantContextPolicy.sharedText(of: document.session, trust: document.trust)
         case let field as NSTextField: return field.stringValue
         case let input as NSTextView: return input.string
         default: return nil
@@ -179,47 +176,6 @@ extension LoomPageView {
         return snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
 }
-
-extension LoomView {
-    var snapshotControls: [NSView] {
-        natives.values.map(\.view) + fields.values.map { $0 as NSView }
-    }
-
-    func snapshotControl(_ view: NSView, scale: CGFloat, flippedSpace: Bool) -> (LoomSnapshotCapture, CGImage)? {
-        guard !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: self),
-              let capture = LoomSnapshotCapture(bounds: view.bounds, visible: view.visibleRect.intersection(view.bounds),
-                                                scale: scale, alpha: view.alphaValue,
-                                                hostFlipped: isFlipped, spaceFlipped: flippedSpace, viewFlipped: view.isFlipped,
-                                                convert: { view.convert($0, to: self) }),
-              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: capture.width, pixelsHigh: capture.height,
-                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-        rep.size = capture.source.size
-        view.cacheDisplay(in: capture.source, to: rep)
-        return rep.cgImage.map { (capture, $0) }
-    }
-}
-
-extension LoomPageView {
-    @_spi(LoomTools) public func automationKey(_ name: String) -> Bool {
-        guard let chord = LoomKeyChord(name) else { return false }
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: chord.modifiers.rawValue), timestamp: 0,
-                                          windowNumber: window?.windowNumber ?? 0, context: nil, characters: chord.characters,
-                                          charactersIgnoringModifiers: chord.characters, isARepeat: false, keyCode: chord.keyCode) else { return false }
-        LoomDeveloperInput.performInternal { keyDown(with: event) }
-        return true
-    }
-}
-
-public extension LoomView {
-    func interactionView(id: String, capturesSnapshot: Bool) -> NSView? {
-        interactionProxy(id: id, capturesSnapshot: capturesSnapshot)
-    }
-
-    func hostedGlassView(id: String) -> NSView? { glassLayer(id: id)?.surface?.hostedGlass?.glass.view }
-}
-
-typealias LoomPressedGlass = GlassPressEntry<Element, CALayer, CATransform3D, NSView>
 
 enum LoomNativeTextInk {
     static func value(_ color: LoomColor) -> Any { color.native }

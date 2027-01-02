@@ -13,20 +13,13 @@ final class ElementInspectionBackendTests: XCTestCase {
             TextField("Code").secure().accessibility(label: "private label").id("field")
         }
         """)
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
+        let view = openPage(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
                             frame: CGRect(x: 0, y: 0, width: 200, height: 80), trust: .app)
-        view.updateNow()
-        func probe(_ id: String, _ question: String) throws -> LoomRecord {
-            let first = try XCTUnwrap(view.agentProbe(element: id, question: question, tokens: 2000).first)
-            if case let .record(row) = first { return row }
-            XCTFail("Expected a probe record, got \(first)")
-            return LoomRecord([:])
-        }
-        let caption = try probe("caption", "truncated?")
-        XCTAssertEqual(caption["why"], .string("Text exceeds the available width at the configured line limit."))
-        XCTAssertEqual(caption["width"], .int(20))
-        let field = try probe("field", "size?")
-        XCTAssertEqual(field["secure"], .bool(true))
+        let caption = try XCTUnwrap(view.agentTree(limit: 400, details: true, element: "caption", question: "truncated?", tokens: 2000).first)
+        XCTAssertEqual(caption["why"] as? String, "Text exceeds the available width at the configured line limit.")
+        XCTAssertEqual((caption["frame"] as? [Int])?[2], 20)
+        let field = try XCTUnwrap(view.agentTree(limit: 400, details: true, element: "field", question: "size?", tokens: 2000).first)
+        XCTAssertEqual(field["secure"] as? Bool, true)
         XCTAssertNil(field["label"])
     }
 

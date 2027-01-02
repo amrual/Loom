@@ -31,17 +31,18 @@ final class ElementCaptureTests: XCTestCase {
     }.frame(width: 120, height: 60)
     """#
 
-    @MainActor private func stage(_ filter: String, scale: CGFloat) throws -> (LoomView, LoomTestAnimationClock) {
+    @MainActor private func stage(_ filter: String, scale: CGFloat) throws -> (LoomMacPageView, LoomFrameClock) {
         var document = try LoomCompiler.compile(source.replacingOccurrences(of: "FILTER", with: filter), trust: .app)
         try LoomShaderBuild.embedLibrary(&document, file: "cut.loom")
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 120, height: 60), trust: .app, rendersInitially: false)
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 120, height: 60), trust: .app, rendersInitially: false)
         view.backgroundToken = "clear"
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        view.setDeveloperRasterScale(scale)
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
+        _ = view.prepareScale(.init(percent: 100, backing: scale))
         return (view, clock)
     }
 
-    private func binding(_ view: LoomView) -> LoomShaderTexture? {
+    private func binding(_ view: LoomMacPageView) -> LoomShaderTexture? {
         guard let target = view.attachmentLayer(id: "target") else { return nil }
         let layers = sequence(first: target, next: { $0.sublayers?.first })
         return layers.lazy.compactMap { ($0 as? LoomLayer)?.shader }.first?.inputs?.binding(0)
@@ -65,7 +66,7 @@ final class ElementCaptureTests: XCTestCase {
         for scale in [1, 2] {
             for filter in ["trilinear", "linear"] {
                 let (view, clock) = try stage(filter, scale: CGFloat(scale))
-                clock.advance()
+                clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
                 let texture = try XCTUnwrap(binding(view)).texture
                 XCTAssertEqual([texture.width, texture.height], [48 * scale, 40 * scale])
                 XCTAssertEqual(texture.mipmapLevelCount > 1, filter == "trilinear")
@@ -115,6 +116,15 @@ final class ElementCaptureTests: XCTestCase {
         let long = CALayer()
         long.frame = CGRect(x: 0, y: 0, width: 4, height: 9000)
         XCTAssertEqual(LoomLayerSnapshot.image(of: long, native: (1, CGColorSpaceCreateDeviceRGB()))?.height, 9000)
+    }
+
+    func testSnapshotRestoresTheMaskOfALoomLayer() throws {
+        let layer = LoomLayer(), mask = CALayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
+        layer.mask = mask
+        let context = try XCTUnwrap(LoomRasterSpace.context(width: 12, height: 12))
+        LoomLayerSnapshot.renderWithoutMask(layer, in: context)
+        XCTAssertTrue(layer.mask === mask)
     }
 
     func testLayerCopyRestoresMaskAndCropsInTheParentsCoordinates() throws {
@@ -182,7 +192,7 @@ final class ElementCaptureTests: XCTestCase {
         }
         let space = LoomRasterSpace.sRGB
         let red = try XCTUnwrap(CGColor(colorSpace: space, components: [1, 0, 0, 1])), blue = try XCTUnwrap(CGColor(colorSpace: space, components: [0, 0, 1, 1]))
-        let first = try capture(40, red, inset: 0), made = LoomElementCapture.renderersMade
+        let first = try capture(40, red, inset: 0), made = LoomElementCapture.cache.renderersMade
         XCTAssertEqual(Array(first.prefix(4)), [0, 0, 255, 255])
         for side in [64, 24, 40] {
             let bytes = try capture(side, blue, inset: 8)
@@ -193,11 +203,11 @@ final class ElementCaptureTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(LoomElementCapture.renderersMade, made)
+        XCTAssertEqual(LoomElementCapture.cache.renderersMade, made)
         LoomElementCapture.releaseRenderer(on: worker, after: 0)
         worker.sync {}
         _ = try capture(40, red, inset: 0)
-        XCTAssertEqual(LoomElementCapture.renderersMade, made + 1, "an idle renderer is released")
+        XCTAssertEqual(LoomElementCapture.cache.renderersMade, made + 1, "an idle renderer is released")
         LoomElementCapture.releaseRenderer(on: worker, after: 0)
         worker.sync {}
     }
@@ -218,9 +228,10 @@ final class ElementCaptureTests: XCTestCase {
             }.frame(width: 60, height: 20)
             """#.replacingOccurrences(of: "FILTER", with: filter), trust: .app)
             try LoomShaderBuild.embedLibrary(&document, file: "routes.loom")
-            let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 60, height: 20), trust: .app, rendersInitially: false)
-            let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-            clock.advance()
+            let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 60, height: 20), trust: .app, rendersInitially: false)
+            let clock = view.frameClock
+            clock.useManualTime(period: 1.0 / 60)
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
             return try pixels(try XCTUnwrap(binding(view)).texture)
         }
         let direct = try capture("linear"), composed = try capture("trilinear")
@@ -232,7 +243,7 @@ final class ElementCaptureTests: XCTestCase {
         guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }
         var document = try LoomCompiler.compile(source.replacingOccurrences(of: "FILTER", with: "trilinear"), trust: .app)
         try LoomShaderBuild.embedLibrary(&document, file: "cut.loom")
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 120, height: 60), trust: .app)
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 120, height: 60), trust: .app)
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
@@ -246,17 +257,17 @@ final class ElementCaptureTests: XCTestCase {
     @MainActor func testItIsCapturedAgainOnlyWhenItChanges() throws {
         guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let (view, clock) = try stage("trilinear", scale: 2)
-        clock.advance()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         let first = try XCTUnwrap(binding(view))
         let captures = LoomShaderTextures.composedCaptures
         for i in 1 ... 5 {
             view.runtime.set("other", .int(i))
-            clock.advance()
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         }
         XCTAssertEqual(LoomShaderTextures.composedCaptures, captures, "other changes capture nothing")
         XCTAssertTrue(binding(view) === first)
         view.runtime.set("cut", "#00ff00")
-        clock.advance()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         XCTAssertEqual(LoomShaderTextures.composedCaptures, captures + 1)
         XCTAssertFalse(binding(view) === first)
     }
@@ -266,9 +277,10 @@ final class ElementCaptureTests: XCTestCase {
         let captures = LoomShaderTextures.composedCaptures
         var document = try LoomCompiler.compile(source.replacingOccurrences(of: "FILTER", with: "linear").replacingOccurrences(of: ".alphaMorphology(radius: 3, blur: 0.5, threshold: 0.5, softness: 0.05, color: cut)", with: ""), trust: .app)
         try LoomShaderBuild.embedLibrary(&document, file: "plain.loom")
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 120, height: 60), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        clock.advance()
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 120, height: 60), trust: .app, rendersInitially: false)
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         XCTAssertNotNil(binding(view))
         XCTAssertEqual(LoomShaderTextures.composedCaptures, captures)
     }

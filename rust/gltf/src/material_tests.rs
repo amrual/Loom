@@ -851,3 +851,55 @@ fn unused_primitives_do_not_choose_the_uvs_of_visible_glass() {
     let bytes = checks::read(&w.glb(), standard()).unwrap();
     assert_eq!(model(&bytes).materials()[0].surface.coverage, 0);
 }
+
+#[test]
+fn raising_a_normal_map_does_not_corrupt_shared_textures() {
+    let source = [128, 128, 0, 255];
+    let raised = [128, 128, 255, 255];
+
+    let mut w = Writer::default();
+    w.bounded(&CORNERS, "VEC3");
+    w.floats(&[0., 0., 1., 0., 0., 1.], "VEC2");
+    w.image(&png(1, 1, &source));
+    w.materials = vec![
+        BASE.into(),
+        r#"{"normalTexture":{"index":0}}"#.into(),
+    ];
+    w.meshes = vec![
+        r#"{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":1}]}"#.into(),
+    ];
+    w.nodes = vec![r#"{"mesh":0}"#.into()];
+    w.scene_nodes = vec![0];
+    let bytes = encoded(&w.glb());
+    let decoded = model(&bytes);
+    let m0 = &decoded.materials()[0];
+    let m1 = &decoded.materials()[1];
+    let n1 = m1.normal.unwrap().0 as usize;
+    assert_eq!(decoded.textures()[m0.texture as usize].rgba, source);
+    assert_eq!(decoded.textures()[n1].rgba, raised);
+    assert_ne!(m0.texture as usize, n1);
+
+    let emissive = r#"{"emissiveFactor":[1,1,1],"emissiveTexture":{"index":0},"normalTexture":{"index":0}}"#;
+    let bytes = encoded(&mapped(emissive, &[png(1, 1, &source)], 1));
+    let decoded = model(&bytes);
+    let m = &decoded.materials()[0];
+    let normal = m.normal.unwrap().0 as usize;
+    let glow = m.surface.emission_texture as usize;
+    assert_eq!(decoded.textures()[glow].rgba, source);
+    assert_eq!(decoded.textures()[normal].rgba, raised);
+
+    let packed = r#"{"normalTexture":{"index":0},"occlusionTexture":{"index":0},"pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}}}"#;
+    let bytes = encoded(&mapped(packed, &[png(1, 1, &source)], 1));
+    let decoded = model(&bytes);
+    let m = &decoded.materials()[0];
+    let finish = m.finish.unwrap() as usize;
+    let normal = m.normal.unwrap().0 as usize;
+    assert_eq!(decoded.textures()[finish].rgba, source);
+    assert_eq!(decoded.textures()[normal].rgba, raised);
+
+    let normal_only = r#"{"normalTexture":{"index":0}}"#;
+    let bytes = encoded(&mapped(normal_only, &[png(1, 1, &source)], 1));
+    let decoded = model(&bytes);
+    assert_eq!(decoded.textures().len(), 1);
+    assert_eq!(decoded.textures()[0].rgba, raised);
+}

@@ -25,12 +25,12 @@ final class DrawerTests: LoomUITestCase {
         return root
     }
 
-    private func page(_ text: String = "Menu") throws -> LoomView {
+    private func page(_ text: String = "Menu") throws -> LoomMacPageView {
         let doc = try LoomCompiler.compile("""
         state count = 0
         VStack { Text("\(text)"); Button("More") { count += 1; emit("more") }.id("more") }.fillWidth().fillHeight().background(.card)
         """)
-        return LoomView(document: doc, frame: .zero, trust: .user, rendersInitially: false)
+        return openPage(document: doc, frame: .zero, trust: .user, rendersInitially: false)
     }
 
     private func assertCurve(_ timing: CAMediaTimingFunction?, _ expected: [Float], line: UInt = #line) {
@@ -43,7 +43,7 @@ final class DrawerTests: LoomUITestCase {
         for (a, b) in zip(values, expected) { XCTAssertEqual(a, b, accuracy: 0.0001, line: line) }
     }
 
-    private func slide(_ view: LoomView) -> CGFloat {
+    private func slide(_ view: LoomMacPageView) -> CGFloat {
         view.layer?.presentation()?.frame.minX ?? .nan
     }
 
@@ -56,7 +56,9 @@ final class DrawerTests: LoomUITestCase {
         let content = try page()
         let drawer = LoomDrawer(content: content, motion: .named("desktop", milliseconds: 250))
         drawer.rightToLeft = false
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: content, framesPerSecond: 120))
+        let layer = try XCTUnwrap(content.layer)
+        layer.speed = 0
+        layer.timeOffset = 1
         drawer.present(in: parent)
         XCTAssertEqual(content.frame, CGRect(x: 0, y: 0, width: 304, height: 500))
         let slideAnimation = try XCTUnwrap(content.layer?.animation(forKey: "position") as? CABasicAnimation)
@@ -67,7 +69,8 @@ final class DrawerTests: LoomUITestCase {
         XCTAssertEqual(from.x - to.x, -304, accuracy: 0.01)
         var samples: [CGFloat] = []
         for _ in 0..<32 {
-            clock.advance()
+            layer.timeOffset += 1.0 / 120
+            CATransaction.flush()
             samples.append(slide(content))
         }
         XCTAssertLessThan(samples[0], -100)
@@ -79,7 +82,7 @@ final class DrawerTests: LoomUITestCase {
         XCTAssertEqual((fade.values?.first as? NSNumber)?.doubleValue ?? .nan, 0, accuracy: 0.001)
         XCTAssertEqual((fade.values?.last as? NSNumber)?.doubleValue ?? .nan, 0.32, accuracy: 0.001)
         XCTAssertEqual(Double(scrim.opacity), 0.32, accuracy: 0.001)
-        XCTAssertFalse(drawer.view.frameClockRunning)
+        XCTAssertFalse(try XCTUnwrap(drawer.view as? LoomMacPageView).frameClock.isRunning)
     }
 
     @MainActor func testDismissReversesFromTheCurrentPositionOnTheExitCurve() throws {
@@ -87,9 +90,12 @@ final class DrawerTests: LoomUITestCase {
         let content = try page()
         let drawer = LoomDrawer(content: content, motion: .named("desktop"))
         drawer.rightToLeft = false
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: content, framesPerSecond: 120))
+        let layer = try XCTUnwrap(content.layer)
+        layer.speed = 0
+        layer.timeOffset = 1
         drawer.present(in: parent)
-        for _ in 0..<6 { clock.advance() }
+        layer.timeOffset += 6.0 / 120
+        CATransaction.flush()
         let midway = slide(content)
         drawer.dismiss()
         let back = try XCTUnwrap(content.layer?.animation(forKey: "position") as? CABasicAnimation)
@@ -126,22 +132,21 @@ final class DrawerTests: LoomUITestCase {
         let drawer = LoomDrawer(content: content, motion: .named("desktop", milliseconds: 200))
         drawer.rightToLeft = false
         drawer.present(in: parent)
-        var asked = 0
-        let page = try XCTUnwrap(drawer.view.rustPage)
-        page.clock = { asked += 1; return Date().timeIntervalSince1970 }
+        let page = try XCTUnwrap(drawer.view as? LoomMacPageView)
+        var passes = page.renderPasses
         RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-        XCTAssertEqual(asked, 0)
-        XCTAssertFalse(drawer.view.frameClockRunning)
+        XCTAssertEqual(page.renderPasses, passes)
+        XCTAssertFalse(try XCTUnwrap(drawer.view as? LoomMacPageView).frameClock.isRunning)
         drawer.dismiss()
-        XCTAssertGreaterThan(asked, 0)
+        XCTAssertGreaterThan(page.renderPasses, passes)
         XCTAssertTrue(drawer.isClosing)
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        asked = 0
+        passes = page.renderPasses
         RunLoop.main.run(until: Date().addingTimeInterval(0.06))
-        XCTAssertEqual(asked, 0)
-        XCTAssertFalse(drawer.view.frameClockRunning)
+        XCTAssertEqual(page.renderPasses, passes)
+        XCTAssertFalse(try XCTUnwrap(drawer.view as? LoomMacPageView).frameClock.isRunning)
         drawer.present(in: parent)
-        XCTAssertGreaterThan(asked, 0)
+        XCTAssertGreaterThan(page.renderPasses, passes)
         XCTAssertFalse(drawer.isClosing)
         RunLoop.main.run(until: Date().addingTimeInterval(0.22))
         XCTAssertTrue(drawer.view.superview === parent)
@@ -209,13 +214,13 @@ final class DrawerTests: LoomUITestCase {
         drawer.present(in: parent)
         defer { drawer.removeImmediately() }
         for theme in [LoomTheme.light, .dark] {
-            drawer.view.theme = theme
+            drawer.view.replaceTheme(theme)
             drawer.view.updateNow()
-            XCTAssertEqual(drawer.view.content.backgroundColor?.alpha ?? 0, 0)
+            XCTAssertEqual(try XCTUnwrap(drawer.view as? LoomMacPageView).content.backgroundColor?.alpha ?? 0, 0)
             let scrim = try XCTUnwrap(scrimLayer(drawer))
             XCTAssertEqual(Double(scrim.opacity), 0.4, accuracy: 0.001)
             XCTAssertEqual(scrim.backgroundColor?.alpha ?? 0, 1, accuracy: 0.001)
-            XCTAssertEqual(try XCTUnwrap(drawer.content as? LoomView).content.backgroundColor?.alpha, 1)
+            XCTAssertEqual(try XCTUnwrap(drawer.content as? LoomMacPageView).content.backgroundColor?.alpha, 1)
         }
     }
 
@@ -273,7 +278,7 @@ final class DrawerTests: LoomUITestCase {
         content.updateNow()
         var direct: [Bool] = []
         content.onEmit = { [weak content] _, _ in direct.append(content?.runtime.isHandlingDirectInput == true) }
-        let actions = content.userActions
+        let actions = content.session.userActions
         let button = try XCTUnwrap(content.pageRect(id: "more"))
         let spot = content.convert(NSPoint(x: button.midX, y: button.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -283,7 +288,7 @@ final class DrawerTests: LoomUITestCase {
         XCTAssertEqual(content.runtime.value(of: "count"), .int(1))
         XCTAssertEqual(direct, [true])
         XCTAssertFalse(content.runtime.isHandlingDirectInput)
-        XCTAssertEqual(content.userActions, actions + 1)
+        XCTAssertEqual(content.session.userActions, actions + 1)
     }
 
     func testResizeKeepsTheChildAndItsStateAndRightToLeftUsesTheTrailingEdge() throws {

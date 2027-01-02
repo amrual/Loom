@@ -102,33 +102,11 @@ public extension CATransform3D {
     }
 }
 
-extension LoomRowMotion {
-    package static func verticalFlight<Result>(on layer: CALayer, key: String, sample: (CGFloat, TimeInterval, (TimeInterval) -> Double) -> Result) -> Result? {
-        guard let animation = layer.animation(forKey: key) as? CABasicAnimation,
-              let from = (animation.fromValue as? NSValue)?.pointValue.y else { return nil }
-        return sample(from, animation.beginTime) { LoomResidualCurve.progress(animation, elapsed: $0) }
-    }
-}
-
-public typealias LoomPluginLayer = CALayer
 public typealias LoomPluginTransform = CATransform3D
 
 public enum LoomPluginLayerPose {
-    public static let identity: CATransform3D = CATransform3DIdentity
-
     public static func scale(x: CGFloat, y: CGFloat, movedBy offset: CGPoint = .zero) -> CATransform3D {
         CATransform3DConcat(CATransform3DMakeScale(x, y, 1), CATransform3DMakeTranslation(offset.x, offset.y, 0))
-    }
-
-    public static func isIdentity(_ transform: CATransform3D) -> Bool {
-        CATransform3DIsIdentity(transform)
-    }
-
-    public static func apply(_ transform: CATransform3D, to object: AnyObject?) {
-        guard let layer = object as? CALayer else { return }
-        if !CATransform3DEqualToTransform(layer.transform, transform) {
-            layer.transform = transform
-        }
     }
 }
 
@@ -144,33 +122,12 @@ package enum LoomCubeTurn {
     package static let fadeKey = LoomCubeTurnPlan.fadeKey
     package static let duration = LoomCubeTurnPlan.duration
 
-    package static func place(_ layer: CALayer, transform: LoomTransform3D, opacity: Float) {
-        let transform = CATransform3D(transform)
-        LoomLayerTransaction.still {
-            if !CATransform3DEqualToTransform(layer.transform, transform) { layer.transform = transform }
-            if layer.opacity != opacity { layer.opacity = opacity }
-        }
-    }
-
     package static func settle(_ layer: CALayer, from: CGFloat, to: CGFloat, fade: (from: Float, to: Float), pose: (CGFloat) -> LoomTransform3D) {
         layer.add(turn(from: from, to: to, pose: pose), forKey: key)
         if fade.from != fade.to {
             layer.add(LoomCurve.timed(.named("easeOut"), duration: duration, delay: 0).animation(keyPath: "opacity", from: fade.from, to: fade.to), forKey: fadeKey)
         } else {
             layer.removeAnimation(forKey: fadeKey)
-        }
-    }
-
-    package static func cancel(_ layer: CALayer) {
-        layer.removeAnimation(forKey: key)
-        layer.removeAnimation(forKey: fadeKey)
-    }
-
-    package static func end(_ layer: CALayer) {
-        LoomLayerTransaction.still {
-            cancel(layer)
-            layer.transform = CATransform3DIdentity
-            layer.opacity = 1
         }
     }
 

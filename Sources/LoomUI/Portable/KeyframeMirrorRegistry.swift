@@ -53,26 +53,22 @@ private extension LoomKeyframeMirrorOptions {
 public extension LoomPageView {
     @discardableResult
     func playKeyframes(of id: String, onto target: LoomKeyframeTarget, flipped: Bool = true, holdsLastFrame: Bool = false, completesWhenCut: Bool = false, completion: (() -> Void)? = nil) -> Bool {
-        let view = self as? LoomView
-        var track = view?.keyframes(of: id)
-        #if os(macOS) && !LOOM_PORTABLE
-        if let direct = self as? LoomMacPageView {
-            direct.updateNow()
-            guard !id.isEmpty, var reply = direct.session.handle?.observe([.string("keyframes"), .string(id)]), let value = reply.value() else { return false }
-            track = LoomKeyframes.parse(value)
-        }
+        #if LOOM_PORTABLE
+        let track = (self as? LoomView)?.keyframes(of: id)
+        #else
+        updateNow()
+        guard !id.isEmpty, var reply = rowSession?.handle?.observe([.string("keyframes"), .string(id)]), let value = reply.value() else { return false }
+        let track = LoomKeyframes.parse(value)
         #endif
         guard let frames = track else { return false }
-        target.applyKeyframes(frames, .init(view?.trust ?? .app, flipped: flipped, holdsLastFrame: holdsLastFrame, completesWhenCut: completesWhenCut), completion: completion)
+        target.applyKeyframes(frames, .init(rowSession?.trust ?? .app, flipped: flipped, holdsLastFrame: holdsLastFrame, completesWhenCut: completesWhenCut), completion: completion)
         return true
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     func keyframes(of id: String) -> LoomKeyframes? {
-        #if os(macOS) && !LOOM_PORTABLE
-        if let page = rustPage, page.isLive, rustDeferredLayout { return page.keyframes(of: id) }
-        #endif
         return element(id: id)?.style.keyframes
     }
 
@@ -93,3 +89,4 @@ extension LoomView {
         keyframeMirrors.sync(trust, resolve ?? { self.element(id: $0, within: self.runtime.root)?.style.keyframes })
     }
 }
+#endif

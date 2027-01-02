@@ -143,26 +143,27 @@ final class ScrollToTests: XCTestCase {
         on offset(animated) { scroll.toOffset("strip", 120, animated) }
         """, width: 300, height: 90)
         let strip = try XCTUnwrap(view.element(id: "strip"))
-        let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
 
         view.handle("center")
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, 255)
-        let first = layer.content.animation(forKey: LoomRevealMotion.key) as? CABasicAnimation
+        let card = try XCTUnwrap(view.attachmentLayers(id: "card-4").first)
+        let content = try XCTUnwrap(sequence(first: card) { $0.superlayer }.first { $0.animation(forKey: LoomRevealMotion.key) != nil })
+        let first = content.animation(forKey: LoomRevealMotion.key) as? CABasicAnimation
         XCTAssertEqual(first?.fromValue as? CGFloat, 0)
         XCTAssertEqual(first?.toValue as? CGFloat, -255)
 
         view.handle("offset", [.bool(false)])
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, 120)
-        XCTAssertNil(layer.content.animation(forKey: LoomRevealMotion.key))
+        XCTAssertNil(content.animation(forKey: LoomRevealMotion.key))
 
         view.handle("center")
         view.updateNow()
         view.handle("offset", [.bool(true)])
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, 120)
-        let last = layer.content.animation(forKey: LoomRevealMotion.key) as? CABasicAnimation
+        let last = content.animation(forKey: LoomRevealMotion.key) as? CABasicAnimation
         XCTAssertEqual(last?.toValue as? CGFloat, -120)
     }
 

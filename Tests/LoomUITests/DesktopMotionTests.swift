@@ -66,7 +66,7 @@ final class DesktopMotionTests: LoomUITestCase {
     }
 
     func testEaseOutCircDrawerSlidesAndDimsLikeTheDesktopMainMenu() throws {
-        let content = LoomView(document: try LoomCompiler.compile("Text(\"Menu\").fillWidth().fillHeight()"), frame: .zero, trust: .user, rendersInitially: false)
+        let content = openPage(document: try LoomCompiler.compile("Text(\"Menu\").fillWidth().fillHeight()"), frame: .zero, trust: .user, rendersInitially: false)
         let drawer = LoomDrawer(content: content, motion: .named("easeOutCirc", milliseconds: 200))
         drawer.rightToLeft = false
         drawer.present(in: parent())
@@ -82,7 +82,7 @@ final class DesktopMotionTests: LoomUITestCase {
             XCTAssertEqual(Self.sample(scrim, at: t), 0.32 * curve, accuracy: 0.0005)
         }
         let settled = Date().timeIntervalSince1970 + 0.5
-        drawer.view.rustPage?.clock = { settled }
+        _ = try XCTUnwrap(drawer.view as? LoomMacPageView).display.advance(to: settled)
         drawer.dismiss()
         let back = try XCTUnwrap(content.layer?.animation(forKey: "position") as? CABasicAnimation)
         let fade = try XCTUnwrap(scrimLayer.animation(forKey: "opacity") as? CAKeyframeAnimation)

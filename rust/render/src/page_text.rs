@@ -916,6 +916,8 @@ impl PageText {
             if let Some(before) = before.filter(|_| reveal.is_none()) {
                 let (lines, backgrounds, spoilers) = (self.lines.len(), self.backgrounds.len(), self.spoilers.len());
                 let quotes = self.quotes.len();
+                let pictures = self.pictures.len();
+                let mut emoji = 0;
                 let (mut clip, mut shift) = (None, 0.);
                 let mut reveal_bands = None;
                 let mut output = TextOutput {
@@ -923,8 +925,8 @@ impl PageText {
                     view: layer.frame,
                     first_background: backgrounds,
                     first_spoiler: spoilers,
-                    first_picture: self.pictures.len(),
-                    emoji: &mut 0,
+                    first_picture: pictures,
+                    emoji: &mut emoji,
                     first_icon: self.icons.len(),
                     clip: &mut clip,
                     backgrounds: &mut self.backgrounds,
@@ -954,8 +956,8 @@ impl PageText {
                         instance: layer.instance,
                         lines: appended(lines, self.lines.len())?,
                         turns: empty,
-                        pictures: empty,
-                        emoji: 0,
+                        pictures: appended(pictures, self.pictures.len())?,
+                        emoji,
                         icons: empty,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,

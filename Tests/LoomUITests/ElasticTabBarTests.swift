@@ -17,13 +17,13 @@ final class ElasticTabBarTests: LoomUITestCase {
         super.tearDown()
     }
 
-    private func view(_ body: String, state: String = "", height: CGFloat = 300) throws -> LoomView {
+    private func view(_ body: String, state: String = "", height: CGFloat = 300) throws -> LoomMacPageView {
         let source = state + "\nZStack(alignment: .topLeading) {\n" + body + "\n}.frame(width: 400, height: \(Int(height)))"
-        return LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: LoomTheme.light,
+        return openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: LoomTheme.light,
                         frame: NSRect(x: 0, y: 0, width: 400, height: height))
     }
 
-    private func show(_ view: LoomView) {
+    private func show(_ view: LoomMacPageView) {
         keepWindow(view)
     }
 
@@ -48,7 +48,7 @@ final class ElasticTabBarTests: LoomUITestCase {
         return (image.width, image.height, data)
     }
 
-    private func elasticTabs(icons: Bool = false, selects: Bool = false, reorder: Bool = false, fill: String = "#808080", flips: Bool = false, selectedInk: String = "accent") throws -> LoomView {
+    private func elasticTabs(icons: Bool = false, selects: Bool = false, reorder: Bool = false, fill: String = "#808080", flips: Bool = false, selectedInk: String = "accent") throws -> LoomMacPageView {
         let shape = flips ? ##"Rect().fill("#000000").frame(width: 10, height: 20).margin(leading: i == 2 && flip ? 10 : 0)"## : "Rect().fill(\"\(fill)\").frame(width: 20, height: 20)"
         let icon = "ZStack(alignment: .topLeading) { \(shape) }.frame(width: 20, height: 20).margin(leading: 39, top: 10).background(\"#00000000\").id(\"tabs.icon.\" + str(i))"
         let view = try view("""
@@ -75,14 +75,14 @@ final class ElasticTabBarTests: LoomUITestCase {
         return view
     }
 
-    private func mouse(_ view: LoomView, _ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+    private func mouse(_ view: LoomMacPageView, _ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(NSPoint(x: x, y: 124), to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0,
                                          context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
-    private func mounted(_ view: LoomView) -> MountedTabs { MountedTabs(view: view, ids: (0 ..< 4).map { "tabs.item.\($0)" }) }
+    private func mounted(_ view: LoomMacPageView) -> MountedTabs { MountedTabs(view: view, ids: (0 ..< 4).map { "tabs.item.\($0)" }) }
 
-    private func barRow(_ view: LoomView) throws -> [[Int]] {
+    private func barRow(_ view: LoomMacPageView) throws -> [[Int]] {
         let picture = try bytes(XCTUnwrap(view.snapshotImage(scale: 2))), row = picture.height * 124 / 200 * picture.width * 4
         return (0..<picture.width).map { x in picture.data[(row + x * 4)..<(row + x * 4 + 4)].map(Int.init) }
     }
@@ -103,7 +103,7 @@ final class ElasticTabBarTests: LoomUITestCase {
         let row = try barRow(view)
         XCTAssertEqual(row[106], [36, 129, 204, 255])
         for x in [151, 249, 347] { XCTAssertEqual(row[x * 2], [0, 0, 0, 255]) }
-        view.cancelPressForReorder()
+        view.dropPress()
         for _ in 0..<6 { spin() }
         let rest = try barRow(view)
         XCTAssertEqual(rest[106], [36, 129, 204, 255])
@@ -226,14 +226,14 @@ final class ElasticTabBarTests: LoomUITestCase {
             XCTAssertEqual(try dark(254), !left, "step \(step)")
         }
         for _ in 0..<4 { spin() }
-        let redraws = RedrawCounter(root), draws = LoomShaders.drawCount, counters = view.renderCounters
+        let redraws = RedrawCounter(root), draws = LoomShaders.drawCount, counters = view.renderPasses
         for _ in 0..<5 {
             spin()
             redraws.sample(root)
         }
         XCTAssertEqual(redraws.count, 0)
         XCTAssertEqual(LoomShaders.drawCount, draws)
-        XCTAssertEqual(view.renderCounters, counters)
+        XCTAssertEqual(view.renderPasses, counters)
     }
 
     func testAPressThatTurnsTheLensOnLiftsItLikeEveryOtherPress() throws {
@@ -242,18 +242,18 @@ final class ElasticTabBarTests: LoomUITestCase {
             LoomTabGroup.lensEnabled = { enabled }
             let view = try elasticTabs(), tabs = mounted(view)
             LoomTabGroup.lensEnabled = { true }
-            view.rustPage?.surfaceChanged()
+            view.needsLayout = true
             spin()
-            var time = CACurrentMediaTime() + 1
-            view.rustPage?.clock = { time }
+            let clock = view.frameClock
+            clock.useManualTime(period: 1.0 / 60)
             view.mouseDown(with: try mouse(view, .leftMouseDown, 151))
             springs.append(tabs.spring)
             view.mouseDragged(with: try mouse(view, .leftMouseDragged, 151))
-            time += 3
-            view.rustPage?.sync(.motion)
+            clock.advanceManual(to: clock.frameTarget + 3)
+            view.updateNow()
             XCTAssertTrue(tabs.isHeld)
             frames.append(try XCTUnwrap(tabs.marker))
-            view.cancelPressForReorder()
+            view.dropPress()
         }
         let lift = LoomGlassPressSpringParameters.barLiftOn
         XCTAssertEqual(frames[0], frames[1])
@@ -271,7 +271,7 @@ final class ElasticTabBarTests: LoomUITestCase {
             XCTAssertTrue(mounted(view).isHeld)
             let first = try red(from)
             XCTAssertLessThan(abs(first - bar), abs(rest - bar) + 6)
-            view.cancelPressForReorder()
+            view.dropPress()
         }
     }
 
@@ -337,7 +337,7 @@ final class ElasticTabBarTests: LoomUITestCase {
                 }
                 view.mouseUp(with: try mouse(view, .leftMouseUp, 249))
             } else {
-                view.cancelPressForReorder()
+                view.dropPress()
             }
             for step in 0..<12 {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))

@@ -57,7 +57,7 @@ final class RustLeavingViewTests: RustPageTestCase {
         try compareDrawing(page(content), size: Self.size, at: Self.points, tolerance: 40, spare: 24) { hand in
             hand.view.runtime.set("shown", .bool(false)); hand.view.updateNow()
             try hand.look("before", after: 0.4)
-            hand.view.wakeSwiftLayout()
+            XCTAssertTrue(hand.view.session.adoptFrames(hand.view.runtime, placed: true))
             try hand.look("after", after: 0.4)
             try hand.look("gone", after: 1.7)
         }
@@ -86,7 +86,7 @@ final class RustLeavingViewTests: RustPageTestCase {
             try hand.look("leaving", after: 0.1)
             try hand.look("gone", after: 0.6)
             XCTAssertLessThan(count(root), before)
-            XCTAssertTrue(hand.view.rustDeferredLayout)
+            XCTAssertTrue(hand.view.session.hasDeferredRust)
         }
     }
 }

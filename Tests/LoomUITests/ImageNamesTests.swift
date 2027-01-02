@@ -27,14 +27,14 @@ final class ImageNamesTests: XCTestCase {
         watched.append(name)
     }
 
-    private func makeView(_ source: String) throws -> LoomView {
+    private func makeView(_ source: String) throws -> LoomMacPageView {
         var theme = LoomTheme.light
         theme.images = { [weak self] in self?.published[$0] }
         return try rendered(source, width: 300, height: 300, theme: theme)
     }
 
-    private func imageLayer(_ view: LoomView, _ id: String) throws -> ImageLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? ImageLayer)
+    private func imageLayer(_ view: LoomMacPageView, _ id: String) throws -> CALayer {
+        try XCTUnwrap(view.attachmentLayer(id: id))
     }
 
     func testDimmedIconCompositesItsBackgroundAndImageTogether() throws {
@@ -139,7 +139,7 @@ final class ImageNamesTests: XCTestCase {
         XCTAssertNil(a.animation(forKey: "contents"))
     }
 
-    func testBothPagesPaintAPictureAndAMaskThatArriveLater() throws {
+    func testDirectPagePaintsAPictureAndAMaskThatArriveLater() throws {
         let name = "dyn.\(UUID().uuidString).late", other = name + ".other", mask = name + ".mask"
         for key in [name, other, mask] { watch(key) }
         let document = try LoomCompiler.compile("""
@@ -150,15 +150,15 @@ final class ImageNamesTests: XCTestCase {
             Rect().fill("#00ff00").frame(width: 40, height: 40).mask("\(mask)")
         }
         """)
-        for choice in ["off", "late"] {
+        do {
             published = [:]
             LoomImageNames.invalidate([name, other, mask])
             var context = LoomUIContext(theme: .light, localize: { $0 })
             context.theme.images = { [weak self] in self?.published[$0] }
-            context.platform.directPage = choice
+            context.platform.directPage = "late"
             let app = LoomApplicationPage(id: "late", document: document, context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 160, height: 40), trust: .app)
             defer { app.page?.close() }
-            XCTAssertEqual(app.view == nil, choice == "late")
+            XCTAssertTrue(app.platformView is LoomMacPageView)
             app.startSources()
             func colors() throws -> [[Int]] {
                 app.platformView.updateNow()
@@ -176,23 +176,23 @@ final class ImageNamesTests: XCTestCase {
             let empty = try colors()
             publish(name, 0.2)
             let first = try colors()
-            XCTAssertNotEqual(first[0], empty[0], choice)
-            XCTAssertNotEqual(first[1], empty[1], choice)
-            XCTAssertEqual(first[2], empty[2], choice)
+            XCTAssertNotEqual(first[0], empty[0])
+            XCTAssertNotEqual(first[1], empty[1])
+            XCTAssertEqual(first[2], empty[2])
             publish(name, 0.7)
-            XCTAssertNotEqual(try colors()[0], first[0], choice)
-            XCTAssertNotEqual(try colors()[0], empty[0], choice)
+            XCTAssertNotEqual(try colors()[0], first[0])
+            XCTAssertNotEqual(try colors()[0], empty[0])
             publish(mask, 0)
             let masked = try colors()[3]
-            XCTAssertGreaterThan(masked[1] - masked[0], 200, choice)
-            XCTAssertEqual(try colors()[2], empty[2], choice)
+            XCTAssertGreaterThan(masked[1] - masked[0], 200)
+            XCTAssertEqual(try colors()[2], empty[2])
         }
     }
 
     func testUnwatchedNamesAreNotTracked() throws {
         let name = "dyn.\(UUID().uuidString).plain"
         let view = try makeView("VStack { Image(\"\(name)\").frame(width: 40, height: 40).id(\"a\") }")
-        XCTAssertNil(LoomImageNames.layers[name])
+        XCTAssertNil(LoomImageNames.watched[name])
         let a = try imageLayer(view, "a")
         let shown = a.contents as AnyObject?
         let arrived = image(0.5)
@@ -246,16 +246,16 @@ final class ImageNamesTests: XCTestCase {
         XCTAssertFalse(ImageLayer.cache.keys.contains { $0.name == name })
     }
 
-    func testWatchCountsAndUnwatchDropsTheLayers() throws {
+    func testWatchCountsAndUnwatchDropsTheName() throws {
         let name = "dyn.\(UUID().uuidString).counted"
         LoomImageNames.watch(name)
         LoomImageNames.watch(name)
         _ = try makeView("VStack { Image(\"\(name)\").frame(width: 40, height: 40) }")
-        XCTAssertNotNil(LoomImageNames.layers[name])
+        XCTAssertEqual(LoomImageNames.watched[name], 2)
         LoomImageNames.unwatch(name)
         XCTAssertTrue(LoomImageNames.isWatched(name))
         LoomImageNames.unwatch(name)
         XCTAssertFalse(LoomImageNames.isWatched(name))
-        XCTAssertNil(LoomImageNames.layers[name])
+        XCTAssertNil(LoomImageNames.watched[name])
     }
 }

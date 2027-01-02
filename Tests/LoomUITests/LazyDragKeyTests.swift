@@ -5,8 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class LazyDragKeyTests: LoomUITestCase {
-    private func makeView() throws -> LoomView {
-        return shown(try loomView("""
+    private func makeView() throws -> LoomMacPageView {
+        return shown(try openPage("""
         state items = map(range(0, 300), i => ["id": i, "v": 0])
         state moves = []
         state ends = []
@@ -25,7 +25,7 @@ final class LazyDragKeyTests: LoomUITestCase {
         """, width: 300, height: 300, encoded: true))
     }
 
-    private func recycleFirstRow(_ view: LoomView) throws {
+    private func recycleFirstRow(_ view: LoomMacPageView) throws {
         XCTAssertTrue(adoptPlacedRows(view))
         let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
         let before = try XCTUnwrap(grid.lazyRows?[0])

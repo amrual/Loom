@@ -58,6 +58,6 @@ final class ListUpdateAnimationTests: XCTestCase {
         let keys = row.animationKeys() ?? []
         XCTAssertTrue(keys.contains { let p = (row.animation(forKey: $0) as? CABasicAnimation)?.keyPath; return p == "bounds.size.height" || p == "bounds" }, "the height animates")
         XCTAssertTrue(keys.contains { (row.animation(forKey: $0) as? CABasicAnimation)?.keyPath == "position" })
-        XCTAssertEqual(row.contentsGravity, .bottomLeft, "LoomView is flipped: bottomLeft pins the bitmap to the visual top")
+        XCTAssertEqual(row.contentsGravity, .bottomLeft, "LoomMacPageView is flipped: bottomLeft pins the bitmap to the visual top")
     }
 }

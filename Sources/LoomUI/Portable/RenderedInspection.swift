@@ -3,14 +3,18 @@ import LoomCore
 
 public extension LoomPageView {
     func visualStyle(ofElement id: String) -> ElementStyle? {
+        #if LOOM_PORTABLE
         if let view = self as? LoomView { return view.visualStyle(ofElement: id) }
+        #endif
         guard !id.isEmpty, let session = rowSession, var reply = session.handle?.observe([.string("style"), .string(id)]), let rows = reply.rows() else { return nil }
         return Element.detached(rows, vectors: session.document.vectors, contentOnly: false)?.element.style
     }
 
     @discardableResult
     func dispatchLink(_ link: String, id: String, directInput: Bool = true) -> Bool {
+        #if LOOM_PORTABLE
         if let view = self as? LoomView { return view.element(id: id).map { view.dispatchLink(link, on: $0, directInput: directInput) } ?? false }
+        #endif
         guard !id.isEmpty, let session = rowSession, var reply = session.handle?.observe([.string("lentRow"), .string(id)]),
               reply.integer(8) != nil, let node = reply.integer(4), reply.integer(4) != nil, let direction = reply.byte(), reply.rect() != nil,
               direction & 8 == 0 || reply.rect() != nil, let size = direction & 4 == 0 ? 0 : reply.count(), reply.slice(size) != nil,
@@ -20,42 +24,48 @@ public extension LoomPageView {
     }
 
     func element(withId id: String) -> Element? {
-        if let view = self as? LoomView { return view.element(withId: id) }
         #if os(macOS) && !LOOM_PORTABLE
         return automationElements.flatMap { automationElement(id, in: $0) }
         #else
-        return nil
+        return (self as? LoomView)?.element(withId: id)
         #endif
     }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
-        if let view = self as? LoomView { return view.elements(where: match, limit: limit) }
         #if os(macOS) && !LOOM_PORTABLE
         return automationElements.map { RenderedInspection.elements(in: $0, limit: limit, where: match) } ?? []
         #else
-        return []
+        return (self as? LoomView)?.elements(where: match, limit: limit) ?? []
         #endif
     }
 
     func rect(of element: Element) -> CGRect {
+        #if LOOM_PORTABLE
         (self as? LoomView)?.rect(of: element) ?? element.frame
+        #else
+        element.frame
+        #endif
     }
 
     func absoluteFrame(_ element: Element) -> CGRect {
+        #if LOOM_PORTABLE
         (self as? LoomView)?.absoluteFrame(element) ?? element.frame
+        #else
+        element.frame
+        #endif
     }
 
     func attachmentLayer(for element: Element) -> LoomPlatformLayer? {
-        if let view = self as? LoomView { return view.attachmentLayer(for: element) }
         #if os(macOS) && !LOOM_PORTABLE
         if let page = self as? LoomMacPageView, let ref = element.renderObject as? LoomRowReference,
            let layers = page.namedLayers(target: .list(ref.handle)), layers.count == 1 { return layers[0] }
+        #else
+        if let view = self as? LoomView { return view.attachmentLayer(for: element) }
         #endif
         return element.style.id.isEmpty ? nil : attachmentLayer(id: element.style.id)
     }
 
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        if let view = self as? LoomView { return view.deepestElement(at: point, where: match) }
         #if os(macOS) && !LOOM_PORTABLE
         guard let root = automationElements else { return nil }
         if var hits = hitQuery("hitTargets", point) {
@@ -74,12 +84,11 @@ public extension LoomPageView {
         }
         return RenderedInspection.elements(in: root, limit: .max) { $0.frame.contains(point) && match($0) }.last
         #else
-        return nil
+        return (self as? LoomView)?.deepestElement(at: point, where: match)
         #endif
     }
 
     func scroll(_ element: Element, by dy: CGFloat) {
-        if let view = self as? LoomView { return view.scroll(element, by: dy) }
         #if os(macOS) && !LOOM_PORTABLE
         guard let page = self as? LoomMacPageView,
               let owner = (element.renderObject as? LoomRowReference)?.handle.last ?? element.scrollInstance.map({ .int(Int(truncatingIfNeeded: $0)) }) else { return }
@@ -87,59 +96,33 @@ public extension LoomPageView {
         page.session.dirty = true
         page.needsLayout = true
         page.updateNow()
+        #else
+        if let view = self as? LoomView { return view.scroll(element, by: dy) }
         #endif
     }
 }
 
+#if LOOM_PORTABLE
 public extension LoomView {
     func visualStyle(ofElement id: String) -> ElementStyle? {
-        #if os(macOS) && !LOOM_PORTABLE
-        if let page = rustPage, page.isLive, rustDeferredLayout { return page.style(of: id) }
-        #endif
         return pageElement(id: id)?.style
     }
 
     func element(id: String) -> Element? {
-        #if os(macOS) && !LOOM_PORTABLE
-        if let page = rustPage, let field = page.inputField(id: id) {
-            if rustDeferredLayout, !id.isEmpty, field.parent != nil { _ = page.lendRow([.string(id)]) }
-            return field
-        }
-        if rustDeferredLayout, !id.isEmpty { return rustPage?.lendRow([.string(id)]) }
-        if !id.isEmpty, rustPage?.excludesElement(id, built: true) == true { return nil }
-        if LoomSwiftTrial.enabled { prepareInput(id: id) } else { wakeSwiftLayout(id: id) }
-        return element(id: id, within: runtime.root)
-        #else
         return element(id: id, within: runtime.root) ?? (id.isEmpty ? nil : pageSlots.mounts.values.first { $0.element.style.id == id }?.element)
-        #endif
     }
 
     func element(id: String, within root: Element) -> Element? {
-        #if os(macOS) && !LOOM_PORTABLE
-        if rustDeferredLayout, root !== runtime.root, let page = rustPage, let key = page.lentIdentity(root) {
-            return page.lendRow([.string(id), .int(Int(truncatingIfNeeded: key))])
-        }
-        #endif
         return LoomInputLookup.element(id: id, in: root)
     }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] { elements(in: nil, where: match, limit: limit) }
     func elements(in id: String?, where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
-        #if os(macOS) && !LOOM_PORTABLE
-        if rustDeferredLayout, let page = rustPage, page.isLive {
-            guard limit > 0 else { return [] }
-            var elements: [Element] = []
-            page.inspect(false, in: id) { element, _, _ in
-                if match(element) { elements.append(element) }; return elements.count < limit
-            }
-            return elements
-        }
-        wakeSwiftLayout()
-        #endif
         if let id { return element(id: id).map { RenderedInspection.elements(in: $0, limit: limit, where: match) } ?? [] }
         return RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
     }
 }
+#endif
 
 protocol InspectionOutlineLayer: LoomHostLayer {
     var borderColor: LoomColor? { get set }

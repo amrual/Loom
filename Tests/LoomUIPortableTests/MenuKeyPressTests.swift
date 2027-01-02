@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomCore
 @testable import LoomUI
 import XCTest
@@ -18,20 +19,23 @@ final class MenuKeyPressTests: XCTestCase {
         let label = LoomMenuNavigation.returnKeyEquivalent(key: "\r", modifiers: [.command, .shift])
         XCTAssertEqual(label, "⇧⌘↩")
         for code: UInt16 in [36, 76] {
-            let press = LoomMenuKeyPress(key(code, "\r", [.command, .shift]))
-            XCTAssertEqual(press.key, "return")
-            XCTAssertEqual(press.returnKey?.prefix, "⇧⌘")
+            let press = LoomMenuStroke(key(code, "\r", [.command, .shift]))
+            XCTAssertEqual(LoomKeyNames.navigation(press.code), "return")
+            XCTAssertEqual(LoomMenuNavigation.ReturnKey(.init(rawValue: UInt(press.modifiers))).prefix, "⇧⌘")
         }
-        XCTAssertNil(LoomMenuKeyPress(key(0, "a", [.command, .shift])).returnKey)
+        XCTAssertNotEqual(LoomKeyNames.navigation(LoomMenuStroke(key(0, "a", [.command, .shift])).code), "return")
     }
 
     func testAKeyEventBecomesAPress() {
-        XCTAssertEqual(LoomMenuKeyPress(key(125)).key, "down")
-        XCTAssertEqual(LoomMenuKeyPress(key(53)).key, "escape")
-        let copy = LoomMenuKeyPress(key(8, "c", .command))
-        XCTAssertEqual(copy.shortcut, "⌘C")
-        XCTAssertTrue(copy.command)
-        XCTAssertFalse(copy.isRepeat)
+        XCTAssertEqual(LoomKeyNames.navigation(LoomMenuStroke(key(125)).code), "down")
+        XCTAssertEqual(LoomKeyNames.navigation(LoomMenuStroke(key(53)).code), "escape")
+        let event = key(8, "c", .command)
+        let shortcut = LoomMenuNavigation.keyEquivalent(for: event)
+        let copy = LoomMenuStroke(event, shortcut: shortcut != nil)
+        XCTAssertEqual(shortcut, "⌘C")
+        XCTAssertTrue(copy.shortcut)
+        XCTAssertEqual(UInt(copy.modifiers), LoomModifierFlags.command.rawValue)
+        XCTAssertFalse(copy.repeated)
     }
 
     func testEventKindsReachTheMenuPolicy() {

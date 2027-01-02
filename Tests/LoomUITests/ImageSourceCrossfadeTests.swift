@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomUI
 
 final class ImageSourceCrossfadeTests: XCTestCase {
-    private func layer(_ view: LoomView, _ id: String) -> CALayer? {
+    private func layer(_ view: LoomMacPageView, _ id: String) -> CALayer? {
         var found: CALayer?
         view.runtime.root.forEachDescendant { element in
             if found == nil, element.kind == .image, element.style.id == id { found = element.renderObject as? CALayer }
@@ -13,7 +13,7 @@ final class ImageSourceCrossfadeTests: XCTestCase {
         return found
     }
 
-    private func view(_ images: FakeImageSource) throws -> LoomView {
+    private func view(_ images: FakeImageSource) throws -> LoomMacPageView {
         _ = NSApplication.shared
         return try rendered("""
         state active = false

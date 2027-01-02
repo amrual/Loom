@@ -154,6 +154,27 @@ fn a_restarted_focus_pulse_begins_at_the_displayed_opacity() {
 }
 
 #[test]
+fn a_focus_pulse_asked_for_a_row_that_just_came_plays_on_it() {
+    let mut stage = sized(r##"
+state shown = false
+VStack {
+    if shown { Rect().fill("#000000").frame(width: 40, height: 40).opacity(0).id("row") }
+}
+"##, [40., 40.]);
+    request_focus_pulse(&stage, 1.);
+    stage.draw(1.05, &[]);
+    stage.set("shown", Bool(true));
+    stage.draw(1.25, &[]);
+    assert_eq!(center_alpha(&stage), 0.);
+    stage.set("shown", Bool(false));
+    stage.draw(2., &[]);
+    stage.set("shown", Bool(true));
+    request_focus_pulse(&stage, 3.);
+    stage.draw(3.25, &[]);
+    within(center_alpha(&stage), 0.5 * 0.94203, 0.005);
+}
+
+#[test]
 fn removing_a_row_with_a_focus_pulse_stops_its_wake_and_pixels() {
     let mut stage = sized(r##"
 state shown = true

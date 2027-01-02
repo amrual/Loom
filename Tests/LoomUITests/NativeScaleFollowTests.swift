@@ -5,11 +5,9 @@ import XCTest
 @testable import LoomUI
 
 final class NativeScaleFollowTests: LoomUITestCase {
-    private func makeView(_ source: String) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 400, encoded: true)
+    private func makeView(_ source: String) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 400, encoded: true)
         view.structuralAnimation = 0
-        view.hostedViewsFollowScroll = false
-        view.nativesFollowAncestorScale = true
         view.media = { _, _ in EmptyControl(followsMotion: true) }
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.updateNow()
@@ -25,7 +23,7 @@ final class NativeScaleFollowTests: LoomUITestCase {
     }.fillWidth().fillHeight().scale(pinch).id("page")
     """
 
-    private func frame(of layer: CALayer, in view: LoomView) throws -> CGRect {
+    private func frame(of layer: CALayer, in view: LoomMacPageView) throws -> CGRect {
         layer.convert(layer.bounds, to: try XCTUnwrap(view.layer))
     }
 
@@ -36,7 +34,7 @@ final class NativeScaleFollowTests: LoomUITestCase {
         for pinch in [1.04, 0.96] {
             view.runtime.set("pinch", .double(pinch))
             view.updateNow()
-            let drawn = try XCTUnwrap(view.element(id: "d1")?.renderObject as? CALayer)
+            let drawn = try XCTUnwrap(view.attachmentLayer(id: "d1"))
             let drawnFrame = try frame(of: drawn, in: view)
             let nativeFrame = try frame(of: try XCTUnwrap(native.layer), in: view)
             XCTAssertEqual(try XCTUnwrap(native.layer).transform.m11, CGFloat(pinch), accuracy: 0.0001)

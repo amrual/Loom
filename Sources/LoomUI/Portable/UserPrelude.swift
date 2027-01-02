@@ -727,8 +727,7 @@ public final class LoomUserPrelude {
             let functions = try Self.prefixFunctions(of: bytes)
             if let problem = libraries.violation(functionNames: functions, trust: trust) {
                 compiled = .failure(problem)
-            } else if skin != nil, let base = resolver.prelude,
-                      (try? LoomCompilation.encoded(source, prelude: base, libraries: libraries, trust: trust, modules: screen.modules, sourceID: screen.sourceID)) == bytes {
+            } else if skin != nil, screen.page() == bytes {
                 compiled = .served
             } else {
                 compiled = .memory(bytes)

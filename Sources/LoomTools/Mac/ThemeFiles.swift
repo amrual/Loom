@@ -11,7 +11,7 @@ extension LoomPreviewSheet {
         func rect(_ values: [Double]) -> CGRect { values.count == 4 ? CGRect(x: values[0], y: values[1], width: values[2], height: values[3]) : .zero }
     }
 
-    static func render(_ candidates: [Candidate], output: URL? = nil, make: (Candidate) throws -> LoomDeveloperSession) throws -> Row {
+    static func render(_ candidates: [Candidate], make: (Candidate) throws -> LoomDeveloperSession) throws -> Row {
         var tiles = [(image: CGImage, size: CGSize, candidate: Candidate, rows: [Row])]()
         for candidate in candidates {
             let prior = tiles.map { [$0.image.width, $0.image.height] }
@@ -60,15 +60,8 @@ extension LoomPreviewSheet {
         }
         let reportData = try LoomToolRequest.run("sheet", ["action": "reports", "tiles": zip(layout.labels, tiles).map { ["label": $0, "rows": $1.rows] as Row }])
         let reports = try JSONSerialization.jsonObject(with: reportData) as? [Row] ?? []
-        var result: Row = ["variants": reports, "width": layout.width, "height": layout.height]
-        if let output {
-            try pngData.write(to: output, options: .atomic)
-            result["png"] = output.path
-        } else {
-            guard pngData.count <= 2 << 20 else { throw LoomToolError("Reduce the preview size or number of variants") }
-            result["images"] = [["base64": pngData.base64EncodedString()]]
-        }
-        return result
+        guard pngData.count <= 2 << 20 else { throw LoomToolError("Reduce the preview size or number of variants") }
+        return ["variants": reports, "width": layout.width, "height": layout.height, "images": [["base64": pngData.base64EncodedString()]]]
     }
 }
 

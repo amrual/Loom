@@ -19,7 +19,7 @@ final class CheckboxLayerTests: XCTestCase {
             var theme = LoomTheme.light
             theme.images = { $0 == "box" ? box : $0 == "tick" ? tick : nil }
             let view = try rendered("VStack { Image(\"box\").checkmark(\"tick\").selected(\(on)).frame(width: 20, height: 20) }", width: 100, height: 100, theme: theme)
-            let root = try XCTUnwrap(view.rustPage?.shownContent)
+            let root = view.content
             let layer = try XCTUnwrap(sequence(first: root) { $0.sublayers?.first }.first { LoomMacKeptPaint($0) is CALayer })
             let mark = try XCTUnwrap(LoomMacKeptPaint(layer) as? CALayer)
             XCTAssertEqual(mark.opacity, on ? 1 : 0)
@@ -36,9 +36,14 @@ final class CheckboxLayerTests: XCTestCase {
         }
     }
 
-    func testABoxWithoutAFrameGetsAPictureOfTwentyPoints() {
-        XCTAssertEqual(LoomCheckboxControl.imageSize(.zero), CGSize(width: 20, height: 20))
-        XCTAssertEqual(LoomCheckboxControl.imageSize(CGSize(width: 14, height: 0)), CGSize(width: 14, height: 0))
+    func testABoxWithoutAFrameGetsAPictureOfTwentyPoints() throws {
+        for (size, expected) in [(CGSize.zero, CGSize(width: 20, height: 20)), (CGSize(width: 14, height: 0), CGSize(width: 14, height: 0))] {
+            let name = "checkbox-size-\(size.width)"
+            defer { ImageLayer.cache.remove { $0.name == name } }
+            _ = ImageLayer.checkboxImage(name, Style(), FontSpec(), nil, size: size, theme: .light, scale: 1)
+            let key = try XCTUnwrap(ImageLayer.cache.keys.first { $0.name == name })
+            XCTAssertEqual(CGSize(width: key.width, height: key.height), expected)
+        }
     }
 
     func testDirectPagePaintsBothPaymentChoicesAndChangesThemIndependently() throws {

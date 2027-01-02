@@ -4,6 +4,10 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
+extension RetinaTestWindow: LoomMenuPanel.Viewport {
+    var menuVisibleFrame: CGRect { CGRect(x: 0, y: 0, width: 1280, height: 900) }
+}
+
 final class MenuPanelChromeTests: XCTestCase {
     private let fill = CGColor(gray: 1, alpha: 1)
 
@@ -281,7 +285,7 @@ final class MenuPanelChromeTests: XCTestCase {
 
     @MainActor func testTopPanelExtraStripIsNotTopPanelEventAndClearsKeepOpen() async throws {
         let doc = try LoomCompiler.compile("state items = []\nText(\"Row\")")
-        let window = makeWindow(frame: NSRect(x: 200, y: 200, width: 500, height: 400), style: [.titled])
+        let window = RetinaTestWindow(frame: NSRect(x: 200, y: 200, width: 500, height: 400), style: [.titled])
         let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
         window.contentView = anchor
         window.orderFront(nil)
@@ -290,7 +294,7 @@ final class MenuPanelChromeTests: XCTestCase {
         let topView = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 60))
         let entry = LoomMenuEntry(title: "Reply", data: .record(LoomRecord(["title": .string("Reply")])))
         let presenter = LoomMenuPresenter(entries: [entry], style: .init(backdrop: .veil, dark: false, fill: fill, rim: false)) { _ in
-            LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+            openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 40))
         }
         presenter.topPanel = LoomMenuPresenter.TopPanel(view: topView, size: topView.frame.size, extra: 40)
         let showEvent = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 200, y: 260), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))

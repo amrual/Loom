@@ -102,25 +102,15 @@ extension CALayer: LoomAnimatedLayer {
     public func resumeAnimations() {
         guard speed == 0 else { return }
         let paused = timeOffset
-        let restored = takePausedSpeed()
+        let previous = (value(forKey: Self.pausedSpeedKey) as? NSNumber)?.floatValue
+        setValue(nil, forKey: Self.pausedSpeedKey)
+        let restored = LoomInactivePausePolicy.restoredSpeed(previous)
         speed = 1
         timeOffset = 0
         beginTime = 0
         let now = convertTime(CACurrentMediaTime(), from: nil)
         speed = restored
         beginTime = LoomInactivePausePolicy.resumedBeginTime(now: now, pausedOffset: paused, speed: restored)
-    }
-
-    public func resetAnimations() {
-        guard speed == 0 else { return }
-        speed = takePausedSpeed()
-        timeOffset = 0
-        beginTime = 0
-    }
-
-    public func holdAnimations(at time: Double) {
-        speed = 0
-        timeOffset = time
     }
 
     public func timingTracks(for keys: [String]) -> [LoomAnimationTimingTrack] {
@@ -136,12 +126,6 @@ extension CALayer: LoomAnimatedLayer {
             )
         }
     }
-
-    private func takePausedSpeed() -> Float {
-        let paused = (value(forKey: Self.pausedSpeedKey) as? NSNumber)?.floatValue
-        setValue(nil, forKey: Self.pausedSpeedKey)
-        return LoomInactivePausePolicy.restoredSpeed(paused)
-    }
 }
 
 public enum LoomAlphaFilter {
@@ -151,8 +135,6 @@ public enum LoomAlphaFilter {
         return filter
     }
 }
-
-public typealias LoomLayerPlaybackTarget = LoomKeyframePlaybackTarget<CALayer>
 
 public extension CALayer {
     var shownCornerRadius: CGFloat { (presentation() ?? self).cornerRadius }
@@ -182,11 +164,6 @@ public extension NSAppearance {
         if #available(macOS 10.14, *) { return bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
         return name == .vibrantDark
     }
-}
-
-public enum LoomSelectionColors {
-    public static var inactive: CGColor { NSColor.lightGray.cgColor }
-    public static var system: CGColor { NSColor.selectedTextBackgroundColor.cgColor }
 }
 
 extension CGColor {

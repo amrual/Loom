@@ -602,6 +602,35 @@ fn hits_and_highlights_only_the_named_menu_rows_on_the_live_page() {
 }
 
 #[test]
+fn the_rows_of_a_menu_are_those_of_the_alternative_that_fits_now() {
+    use crate::{Environment, Input, Opening, Trust, View, command_page, open_page};
+    use crate::page::motion_tests::test_document;
+
+    let bytes = test_document(r#"
+        ViewThatFits {
+            VStack { Rect().frame(width: 20, height: 20).offset(x: 30, y: 0).id("menu.0") }.frame(width: 50, height: 20, alignment: .topLeading)
+            VStack { Rect().frame(width: 20, height: 20).id("menu.0") }
+        }
+    "#);
+    let view = View {
+        size: [50., 20.], scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: true, is_capturing: false,
+        is_active: true, is_key: true, reduces_transparency: false, reduces_motion: false, blurs: true, is_spoken: false, forbids_selection: false,
+    };
+    let (page, _) = open_page(Opening {
+        bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(),
+        view, sounds: Some(None), fonts: &[],
+    }).unwrap();
+    let hovered = |width: f64| {
+        View { size: [width, 20.], ..view }.with(|settings| {
+            command_page(page, &[Input::Text("render"), settings, Input::List(&[])]).unwrap();
+        });
+        live_rows(page, &[4], 10., 10., false).hovered
+    };
+    assert_eq!([hovered(50.), hovered(20.), hovered(50.)], [-1, 0, -1]);
+    assert!(crate::free(page));
+}
+
+#[test]
 fn the_live_page_gives_the_frame_of_a_menu_row() {
     let page = crate::page::motion_tests::test_page(
         r#"ZStack { Rect().frame(width: 80, height: 60).id("menu.4") }"#,
@@ -631,7 +660,7 @@ fn menu_pointer_rows_keep_entry_order_and_the_first_duplicate() {
     "#);
     let view = View {
         size: [120., 100.], scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: true, is_capturing: false,
-        is_active: true, is_key: true, reduces_transparency: false, reduces_motion: false, blurs: true, is_spoken: false,
+        is_active: true, is_key: true, reduces_transparency: false, reduces_motion: false, blurs: true, is_spoken: false, forbids_selection: false,
     };
     let (page, _) = open_page(Opening {
         bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(),

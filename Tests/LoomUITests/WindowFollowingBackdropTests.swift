@@ -5,17 +5,16 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class WindowFollowingBackdropTests: LoomUITestCase {
-    private func makeView(_ modifier: String, material: String = "light") throws -> (view: LoomView, window: NSWindow) {
+    private func makeView(_ modifier: String, material: String = "light") throws -> (view: LoomMacPageView, window: NSWindow) {
         let source = "VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"\(material)\"\(modifier)).id(\"m\") }"
-        let view = try loomView(source, width: 200, height: 100)
-        view.trust = .app
+        let view = try openPage(source, width: 200, height: 100, trust: .app)
         let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 200, height: 100), style: [.titled], deferred: true)
         view.updateNow()
         return (view, window)
     }
 
-    private func material(_ view: LoomView) throws -> LoomMaterial {
-        let layer = try XCTUnwrap(view.element(id: "m")?.renderObject as? LoomLayer)
+    private func material(_ view: LoomMacPageView) throws -> LoomMaterial {
+        let layer = try XCTUnwrap(view.mountedLayer("m"))
         return try XCTUnwrap(layer.surface?.material)
     }
 
@@ -102,11 +101,10 @@ final class WindowFollowingBackdropTests: LoomUITestCase {
     }
 
     func testAMaterialCreatedWhileTheWindowIsInactiveStartsInactive() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state on = false
         VStack { if on { ZStack {}.frame(width: 100, height: 40).backdrop(material: "light", followsWindow: true).id("m") } }
-        """, width: 200, height: 100)
-        view.trust = .app
+        """, width: 200, height: 100, trust: .app)
         view.updateNow()
         view.renderer.setWindowInactive(true)
         view.runtime.set("on", .bool(true))
@@ -121,7 +119,7 @@ final class WindowFollowingBackdropTests: LoomUITestCase {
         XCTAssertFalse(window.isKeyWindow)
         XCTAssertTrue(view.renderer.windowInactive)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 200, height: 100), deferred: true)
-        view.syncWindowMaterials()
+        view.windowStateChanged()
         XCTAssertFalse(view.renderer.windowInactive)
         XCTAssertEqual(try material(view).key?.inactive, false)
     }
@@ -139,8 +137,7 @@ final class WindowFollowingBackdropTests: LoomUITestCase {
 
     func testViewsOfAWindowShareTheWindowObserversAndLeaveThemWhenRemoved() throws {
         let (view, window) = try makeView(", followsWindow: true")
-        let second = try loomView("VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"light\", followsWindow: true).id(\"m\") }", width: 200, height: 50)
-        second.trust = .app
+        let second = try openPage("VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"light\", followsWindow: true).id(\"m\") }", width: 200, height: 50, trust: .app)
         view.addSubview(second)
         second.updateNow()
         XCTAssertEqual(LoomWindowActivity.shared.attachedViewCount(in: window), 2)

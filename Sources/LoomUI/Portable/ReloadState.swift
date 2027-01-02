@@ -38,6 +38,7 @@ import LoomCore
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomReloadState {
     func hold(in view: LoomView, updateImmediately: Bool) {
         if let row { view.setScrollPosition(LoomScrollPosition(key: row.key, offset: row.offset), updateImmediately: updateImmediately) }
@@ -51,6 +52,7 @@ extension LoomReloadState {
         }
     }
 }
+#endif
 
 private extension Element {
     func scroll(where matches: (Element) -> Bool) -> Element? {

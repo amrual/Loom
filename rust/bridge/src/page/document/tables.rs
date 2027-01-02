@@ -500,6 +500,25 @@ mod tests {
     }
 
     #[test]
+    fn host_counts_match_the_compiled_page_and_bundled_notice() {
+        let source = r#"state n = 1 VStack { Text("\(n + 1)").onTap { n += 2 } Text("\(n * 3)") }"#;
+        let compiled = crate::page::motion_tests::compiled(source);
+        assert_eq!(compiled.actions.len(), 1);
+        let bytes = compiled.encoded().unwrap();
+        let (_, notice) = crate::page::LAYOUT_PLANS.iter().find(|(name, _)| *name == "Notice").unwrap();
+        for (input, expressions, actions) in [
+            (bytes.as_slice(), compiled.exprs.len(), 1),
+            (*notice, 1, 0),
+        ] {
+            let document = loom_runtime::document::decode(input, DecodeProfile::Bundled).unwrap();
+            let mut tables = Tables::default();
+            tables.lists(&document, [0; 3]);
+            let words = result(tables.finish());
+            assert_eq!(words[1..3], [expressions as u32, actions]);
+        }
+    }
+
+    #[test]
     fn names_are_answered_without_the_tables_of_the_page() {
         let source = "import events\non go() { events.send(\"seen\", 1) }\nImage(\"icon.more\").id(\"more\").onTap { emit(\"menu\", 1) }";
         let bytes = crate::page::motion_tests::compiled(source).encoded().unwrap();

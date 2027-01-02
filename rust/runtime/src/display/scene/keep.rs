@@ -506,18 +506,33 @@ fn is_pure_shift(t: Affine) -> bool {
     t.a == 1.0 && t.b == 0.0 && t.c == 0.0 && t.d == 1.0
 }
 
-fn turn_blocks_move(page: &PageLayout, command: &Command) -> bool {
+#[inline(always)]
+fn is_vertical_flip(t: Affine) -> bool {
+    t.a == 1.0 && t.b == 0.0 && t.c == 0.0 && t.d == -1.0
+}
+
+pub(super) fn turn_blocks_move(page: &PageLayout, command: &Command, fractional: bool) -> bool {
     let element = command.element;
     let distorted_step = match command.step {
-        Step::Group { effect: Effect::Transform(t), .. } => !is_pure_shift(t),
+        Step::Group { effect: Effect::Transform(t), .. } => !is_pure_shift(t) && !is_vertical_flip(t),
         Step::Group { effect: Effect::Blur(_), .. } => false,
         _ => true,
     };
     let distorted_pose = page
         .poses
         .get(&element)
-        .is_some_and(|pose| pose.is_distorted(page.layout.tree.n(element).has(bit::RTL)));
-    distorted_step || distorted_pose || page.movers.moves_now(element)
+        .is_some_and(|pose| {
+            let flipped_y = pose.rotation == 0.0
+                && pose.scale == [1.0, 1.0, -1.0]
+                && !(pose.flips && page.layout.tree.n(element).has(bit::RTL));
+            !flipped_y && pose.is_distorted(page.layout.tree.n(element).has(bit::RTL))
+        });
+    let blocks_fraction = fractional
+        && (page.layout.tree.n(element).kids.count != 0
+            || page.is_fractional(element)
+            || !matches!(command.step, Step::Group { effect: Effect::Transform(_), .. })
+            || page.effects.get(&element).is_some_and(|fx| fx.matrix().is_some() || fx.spaced().is_some() || fx.tilt().is_some()));
+    distorted_step || distorted_pose || blocks_fraction || page.movers.moves_now(element)
 }
 
 pub(super) fn same_group_clip([first, last]: [f64; 2], [top, bottom]: [f64; 2], old: [f64; 2]) -> bool {
@@ -572,10 +587,10 @@ pub(super) fn keep_scene_subtree(
     let loops = seen.loop_first as usize..seen.loop_end as usize;
     let turns = &into.last.turn_origins[seen.turn_first as usize..seen.turn_end as usize];
     let moves = dx != 0.0 || dy != 0.0;
+    let fractional = [dx, dy].iter().any(|by| (by * density).fract() != 0.0);
     if moves && !turns.is_empty()
         && (!is_pure_shift(scope.transform())
-            || [dx, dy].iter().any(|by| (by * density).fract() != 0.0)
-            || turns.iter().any(|&(at, _)| turn_blocks_move(page, &into.last.commands[at])))
+            || turns.iter().any(|&(at, _)| turn_blocks_move(page, &into.last.commands[at], fractional)))
         || !loops.is_empty()
             && into.last.loops[loops.clone()].iter().any(|(_, known, _)| page.movers.shows_exits || known.is_over(page.movers.time))
     {

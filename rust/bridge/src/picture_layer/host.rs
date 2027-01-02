@@ -457,4 +457,29 @@ mod tests {
         assert_eq!(&pixels[0..4], &[0, 255, 0, 255]);
         assert!(free(canvas.answer.id));
     }
+
+    #[test]
+    fn hard_edges_cover_whole_pixels_at_every_scale() {
+        extern "C" fn card(hard: u64, _: usize, _: bool) -> Node {
+            Node {
+                frame: Rect { x: 4.4, y: 6.3, width: 20., height: 10. },
+                fill: Pixel { blue: 1., green: 1., red: 1., alpha: 1. },
+                hard: hard != 0,
+                ..read_solid(0, 0, false)
+            }
+        }
+        let area = Frame { x: -3., y: -3., width: 80., height: 70. };
+        for scale in [1., 1.25, 1.5, 2., 3.75] {
+            let device = Affine { a: scale, d: scale, ..Affine::IDENTITY };
+            for hard in [false, true] {
+                let planner = Planner { id: hard.into(), read: card, ops: RefCell::default(), paints: RefCell::default() };
+                host::draw(&planner, device, 1., false, false);
+                let mut stack = vec![PictureLayer::covering(device.bounds(area)).unwrap()];
+                assert_eq!(execute(&mut stack, &planner.ops.into_inner(), None, false), Some(true));
+                let pixels = stack[0].bgra();
+                assert!(pixels.contains(&0) && pixels.contains(&255));
+                assert_eq!(pixels.iter().all(|&v| v == 0 || v == 255), hard, "{scale}");
+            }
+        }
+    }
 }

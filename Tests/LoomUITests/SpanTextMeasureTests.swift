@@ -55,23 +55,22 @@ final class SpanTextMeasureTests: XCTestCase {
         return theme
     }
 
-    private func mount(_ spans: [Value], width: Double, theme: LoomTheme) throws -> LoomView {
+    private func mount(_ spans: [Value], width: Double, theme: LoomTheme) throws -> LoomMacPageView {
         let document = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
-        let view = LoomView(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), initialState: ["spans": .list(spans), "width": .double(width)],
+        let view = openPage(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), initialState: ["spans": .list(spans), "width": .double(width)],
                             frame: NSRect(x: 0, y: 0, width: 1200, height: 400), trust: .app, rendersInitially: false)
-        view.shapesOffMain = false
         view.updateNow()
         return view
     }
 
-    private func measured(_ view: LoomView) throws -> [Double] {
+    private func measured(_ view: LoomMacPageView) throws -> [Double] {
         let text = try XCTUnwrap(view.element(id: "measured")?.style.text)
         return try text.split(separator: " ").map { try XCTUnwrap(Double($0)) }
     }
 
-    private func rendered(_ view: LoomView) throws -> TextBox {
+    private func rendered(_ view: LoomMacPageView) throws -> TextBox {
         let element = try XCTUnwrap(view.element(id: "rendered"))
-        return try XCTUnwrap(view.textBox(element))
+        return try XCTUnwrap(view.text.box(element, maxWidth: element.frame.width))
     }
 
     func testShapedSpansKeepNumericAndPlainItems() throws {
@@ -195,11 +194,11 @@ final class SpanTextMeasureTests: XCTestCase {
         ]
         let view = try mount(spans, width: 400, theme: theme)
         let box = try rendered(view)
-        XCTAssertEqual(view.textShapings, 2, "the span list is shaped once for text.measure and the rendered Text, plus the label that prints the size")
+        XCTAssertEqual(view.text.layouts, 2, "the span list is shaped once for text.measure and the rendered Text, plus the label that prints the size")
         XCTAssertEqual(try measured(view)[0], Double(box.size.width), accuracy: 0.001)
         view.runtime.set("width", .double(390))
         view.updateNow()
-        XCTAssertEqual(view.textShapings, 2, "a new width that still fits reuses the same box for both")
+        XCTAssertEqual(view.text.layouts, 2, "a new width that still fits reuses the same box for both")
     }
 }
 

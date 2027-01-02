@@ -40,9 +40,9 @@ final class ListStabilityDebugTests: XCTestCase {
         print("DEBUG trace", h.trace.suffix(12))
         print("DEBUG offset", h.scroll.scrollOffset.y, "max", h.maxOffset, "presented", h.presentedOffset)
         if let fe = h.list {
-            for row in fe.children {
-                guard let id = h.id(of: row), id < 3 || row.locals.last?.asInt ?? 99 < 3, let l = h.topLayer(row) else { continue }
-                print("DEBUG row", id, "index", row.locals.last?.asInt ?? -1, "model", h.modelFrame(id) ?? .zero, "layer", l.frame, "pres", h.screenFrame(l), "anims", (l.animationKeys() ?? []).map { k in "\(k) \((l.animation(forKey: k) as? CABasicAnimation)?.keyPath ?? "") from \((l.animation(forKey: k) as? CABasicAnimation)?.fromValue ?? "") begin \(l.animation(forKey: k)!.beginTime)" })
+            for row in h.view.renderedRows() {
+                guard let id = row.key.asInt, id < 3 || row.index < 3, let l = h.anchorLayer(id) else { continue }
+                print("DEBUG row", id, "index", row.index, "model", h.modelFrame(id) ?? .zero, "layer", l.frame, "pres", h.screenFrame(l), "anims", (l.animationKeys() ?? []).map { k in "\(k) \((l.animation(forKey: k) as? CABasicAnimation)?.keyPath ?? "") from \((l.animation(forKey: k) as? CABasicAnimation)?.fromValue ?? "") begin \(l.animation(forKey: k)!.beginTime)" })
             }
             print("DEBUG list offsets", fe.rowOffsets.prefix(62).suffix(5), "t", h.t)
         }
@@ -61,11 +61,11 @@ final class ListStabilityDebugTests: XCTestCase {
             }
             for s in l.sublayers ?? [] { dump(s, depth + 1) }
         }
-        print("t", h.t, "offset", h.scroll.scrollOffset.y, "max", h.maxOffset, "content pos", (h.scroll.renderObject as! ScrollLayer).content.position)
-        dump(h.view.content, 0)
+        print("t", h.t, "offset", h.scroll.scrollOffset.y, "max", h.maxOffset, "content pos", try XCTUnwrap(h.view.attachmentLayer(id: h.scroll.style.id)).position)
+        dump(h.view.renderer.root, 0)
         h.replay(trace: trace, keys: keys)
         print(h.failures)
         print(h.trace.suffix(5))
-        dump(h.view.content, 0)
+        dump(h.view.renderer.root, 0)
     }
 }

@@ -50,8 +50,16 @@ impl Edge {
         }
     }
 
-    fn is_held(&self) -> bool {
+    pub(super) fn is_held(&self) -> bool {
         self.stretch.settling.is_none()
+    }
+
+    pub(super) fn due(&self) -> Option<f64> {
+        (self.is_held() && self.until.is_finite()).then_some(self.until)
+    }
+
+    pub(super) fn settling_bounce(&self) -> Option<(u32, loom_motion::GlidePlan)> {
+        self.fling.is_none().then_some((self.instance, self.stretch.settling?))
     }
 
     fn is_placed(&self, s: ScrollPosition) -> bool {
@@ -683,6 +691,27 @@ mod stretch_tests {
             controls.step_edge(&mut scene, 3.);
             assert_eq!(scene.targets[instance as usize].scroll.unwrap().value, 500.);
             assert!(controls.edge.is_none());
+        });
+    }
+
+    #[test]
+    fn a_held_edge_waits_for_its_deadline_and_settling_exposes_its_bounce() {
+        with_scroll(Kind::Scroll, 0, |page, session, e, instance| {
+            page.layout.tree.m(e).frame = Frame { width: 200., height: 100., ..Default::default() };
+            page.layout.tree.own_scroll(e).content = Size { width: 200., height: 500. };
+            let mut view = ControlPage::default();
+            view.sync(session, page).unwrap();
+            let mut scene = view.scene().unwrap();
+            let mut controls = Controls::default();
+            controls.stretch_edge(&mut scene, Point { x: 10., y: 10. }, 20., Axis::Vertical, None, 1.);
+            assert!(controls.edge.is_some());
+            assert!(!controls.steps_move(1.01));
+            assert_eq!(controls.edge_due(), Some(1. + LONGEST_HOLD));
+            assert!(controls.settling_bounce().is_none());
+            assert!(controls.release_edge(&mut scene, 1.05));
+            assert!(controls.steps_move(1.06));
+            assert_eq!(controls.edge_due(), None);
+            assert_eq!(controls.settling_bounce().map(|(at, _)| at), Some(instance));
         });
     }
 }

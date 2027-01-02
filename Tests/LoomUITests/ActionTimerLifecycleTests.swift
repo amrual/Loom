@@ -40,7 +40,7 @@ final class ActionTimerLifecycleTests: LoomUITestCase {
 
     func testClosingAWindowStopsTheRetainedRuntime() throws {
         let witness = try witness()
-        let view = LoomView(document: try document("Main"), frame: NSRect(x: 0, y: 0, width: 240, height: 120), trust: .app)
+        let view = openPage(document: try document("Main"), frame: NSRect(x: 0, y: 0, width: 240, height: 120), trust: .app)
         let window = makeWindow(view, style: [.titled])
         let runtime = view.runtime
         XCTAssertTrue(runtime.handle("start"))
@@ -58,7 +58,7 @@ final class ActionTimerLifecycleTests: LoomUITestCase {
         let witness = try witness()
         let document = try document("Initial")
         let context = LoomUIContext(theme: .light, localize: { $0 })
-        let view = LoomView(document: document, native: context, trust: .app)
+        let view = openPage(document: document, context: context, trust: .app)
         let runtime = view.runtime
         XCTAssertTrue(runtime.handle("start"))
         view.update(context: context, document: document)

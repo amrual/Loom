@@ -1,7 +1,7 @@
-use super::{Error, desktop_rows::Prepared, resources::ShapedText};
+use super::{Error, desktop_rows::Prepared, desktop_text::{InlineMedia, Reel}, resources::ShapedText};
 use loom_render::{
     Frame,
-    list::TextLine,
+    list::{Picture, TextLine},
     page_font::{LineHeight, PageFont},
     page_text::{
         KeptText, MarkedText, QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput,
@@ -158,27 +158,35 @@ struct Extras {
     backgrounds: Box<[TextBackground]>,
     spoilers: Box<[Frame]>,
     quotes: Box<[QuoteBox]>,
+    reels: Box<[(Picture, Reel)]>,
     clip: Option<Frame>,
     reveal_bands: Option<Box<[Frame]>>,
 }
 
 impl Extras {
-    fn collect(output: &TextOutput<'_>, headers: Vec<ShapedText>) -> Option<Box<Self>> {
+    fn collect(output: &TextOutput<'_>, headers: Vec<ShapedText>, reels: &[Reel]) -> Option<Box<Self>> {
         let backgrounds = output.written_backgrounds();
         let spoilers = output.written_spoilers();
         let quotes = output.written_quotes();
         let clip = output.current_clip();
         let bands = output.current_reveal_bands();
         if headers.is_empty() && backgrounds.is_empty() && spoilers.is_empty() && quotes.is_empty()
-            && clip.is_none() && bands.is_none()
+            && reels.is_empty() && clip.is_none() && bands.is_none()
         {
             return None;
         }
+        let reels: Box<[(Picture, Reel)]> = output
+            .written_pictures()
+            .iter()
+            .copied()
+            .zip(reels.iter().cloned())
+            .collect();
         Some(Box::new(Self {
             _headers: headers,
             backgrounds: backgrounds.into(),
             spoilers: spoilers.into(),
             quotes: quotes.into(),
+            reels,
             clip,
             reveal_bands: bands.map(Into::into),
         }))
@@ -186,7 +194,7 @@ impl Extras {
 }
 
 impl CachedEntry {
-    fn emit(&self, frame: Frame, output: &mut TextOutput<'_>) -> Result<(), Error> {
+    fn emit(&self, id: u64, frame: Frame, output: &mut TextOutput<'_>, media: &mut Vec<InlineMedia>) -> Result<(), Error> {
         if let Some(bands) = self.extras.as_ref().and_then(|e| e.reveal_bands.as_ref()) {
             output.place_reveal_bands(Some(bands.to_vec()));
         }
@@ -216,6 +224,20 @@ impl CachedEntry {
         }
         for &quote in &extras.quotes {
             output.quote(QuoteBox { frame: shifted(quote.frame), ..quote })?;
+        }
+        if !extras.reels.is_empty() {
+            let mut mounted = Vec::with_capacity(extras.reels.len());
+            for (picture, reel) in &extras.reels {
+                let mut picture = *picture;
+                picture.handle = 0;
+                picture.tint = None;
+                picture.shape.frame = shifted(picture.shape.frame);
+                picture.image = shifted(picture.image);
+                let at = output.next_attachment();
+                output.emoji(picture)?;
+                mounted.push(Reel { at, name: reel.name.clone(), frame: shifted(reel.frame), ink: reel.ink });
+            }
+            media.push(InlineMedia::from_reels(id, mounted));
         }
         if let Some(clip) = extras.clip {
             output.set_clip(Some(shifted(clip)));
@@ -407,7 +429,13 @@ impl PreparedTextCache {
         self.entries.values().filter(|entry| entry.fast.session_revision < revision).count()
     }
 
-    pub(super) fn reuse_kept(&mut self, text: KeptText, frame: Frame, output: &mut TextOutput<'_>) -> Result<bool, Error> {
+    pub(super) fn reuse_kept(
+        &mut self,
+        text: KeptText,
+        frame: Frame,
+        output: &mut TextOutput<'_>,
+        media: &mut Vec<InlineMedia>,
+    ) -> Result<bool, Error> {
         let Some(entry) = self.entries.get_mut(&text.identity.0) else {
             return Ok(false);
         };
@@ -417,7 +445,7 @@ impl PreparedTextCache {
         self.written += 1;
         entry.stamp = self.frame;
         entry.command = text.command;
-        entry.emit(frame, output)?;
+        entry.emit(text.identity.0, frame, output, media)?;
         Ok(true)
     }
 
@@ -425,6 +453,7 @@ impl PreparedTextCache {
         &mut self,
         key: &TextFastKey,
         output: &mut TextOutput<'_>,
+        media: &mut Vec<InlineMedia>,
     ) -> Result<bool, Error> {
         let Some(entry) = self.entries.get_mut(&key.identity.0) else {
             return Ok(false);
@@ -437,7 +466,7 @@ impl PreparedTextCache {
         entry.stamp = self.frame;
         entry.fast = next;
         entry.command = key.command;
-        entry.emit(key.frame, output)?;
+        entry.emit(key.identity.0, key.frame, output, media)?;
         Ok(true)
     }
 
@@ -446,6 +475,7 @@ impl PreparedTextCache {
         key: &TextLayerKey<'_>,
         session: &Session<'_>,
         output: &mut TextOutput<'_>,
+        media: &mut Vec<InlineMedia>,
     ) -> Result<bool, Error> {
         let fast = &key.fast;
         let id = fast.identity.0;
@@ -486,7 +516,7 @@ impl PreparedTextCache {
         entry.stamp = self.frame;
         entry.fast = next;
         entry.command = fast.command;
-        entry.emit(fast.frame, output)?;
+        entry.emit(id, fast.frame, output, media)?;
         Ok(true)
     }
 
@@ -542,6 +572,7 @@ impl PreparedTextCache {
         block: ShapedText,
         headers: Vec<ShapedText>,
         lookup: Option<Lookup<'_>>,
+        reels: &[Reel],
     ) -> Option<(ShapedText, Vec<ShapedText>)> {
         let id = key.fast.identity.0;
         let Some(content) = self.content(id).filter(|content| content[0] == 0) else {
@@ -571,7 +602,7 @@ impl PreparedTextCache {
                 _block: block,
                 _layout: layout,
                 lines: CachedLines::from_slice(output.written_lines()),
-                extras: Extras::collect(output, headers),
+                extras: Extras::collect(output, headers, reels),
             },
         );
         self.released |= replaced.is_some();
@@ -892,5 +923,127 @@ mod tests {
             let layouts = PageText::of(snapshot.session).0.borrow();
             assert_eq!(layouts.entries.len(), usize::from(count > 0));
         }
+    }
+
+    #[test]
+    fn text_with_inline_frame_reel_reuses_cache_across_scroll_shift() {
+        use super::super::{DesktopMeasurer, NativePage};
+        use loom_render::{list::Trust, runtime::{Page, PageEvent, PageSurface, Size, SlotId, StateInput}};
+        let _guard = crate::desktop::media::tests::exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let source = r#"
+            state offset = 0
+            VStack(spacing: 0) {
+                Rect().frame(width: 10, height: offset)
+                Text(spans: [["emoji": "frames:emoji.1:loop", "text": "x"]]).font(size: 14).frame(height: 24).fillWidth()
+                Spacer()
+            }
+        "#;
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None,
+            libraries: &loom_compiler::libraries::Libraries::standard(), resolver: None,
+            source_id: None, lints: false, pixels: false,
+        };
+        let data = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let mut host = DesktopMeasurer::new(1.);
+        let mut surface = PageSurface { viewport: Size { width: 200., height: 240. }, ..Default::default() };
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+        page.set_scene_only(true);
+        let mut native = NativePage::default();
+        let snap1 = page.step(&[], &[], surface, &mut host).unwrap();
+        native.prepare(&snap1, |_| false).unwrap();
+        assert_eq!(native.text_cache.entries.len(), 1);
+        assert_eq!(native.media.len(), 1);
+        assert_eq!(native.media[0].reels().1.len(), 1);
+        let y1 = native.media[0].reels().1[0].frame.y;
+        let origin1 = native.text_cache.entries.values().next().unwrap().origin;
+        surface.now += 0.1;
+        let snap2 = page.step(&[PageEvent::Set(SlotId(0), StateInput::Int(24))], &[], surface, &mut host).unwrap();
+        native.prepare(&snap2, |_| false).unwrap();
+        assert_eq!(native.text_cache.entries.len(), 1);
+        assert_eq!(native.text_cache.entries.values().next().unwrap().origin, origin1);
+        assert_eq!(native.media.len(), 1);
+        assert_eq!(native.media[0].reels().1.len(), 1);
+        assert!((native.media[0].reels().1[0].frame.y - (y1 + 24.)).abs() < 0.01);
+    }
+
+    #[test]
+    fn kept_flipped_pictures_skip_re_resolve_across_scroll_and_same_turn_forget() {
+        use super::super::{DesktopMeasurer, NativePage};
+        use crate::desktop::media::{
+            self,
+            named_pictures::{HostPicture, RegisteredAsset, loom_host_page_image_source, loom_host_page_image_versions},
+        };
+        use loom_render::{list::Trust, runtime::{Page, PageSurface, Scroll, Size}};
+        use safer_ffi::prelude::char_p;
+        use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        static TEX: AtomicU32 = AtomicU32::new(0);
+        extern "C" fn resolve(_: char_p::Raw, _: char_p::Raw, w: f64, h: f64, _: f64, _: u32, source: u64) -> HostPicture {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            HostPicture {
+                id: TEX.load(Ordering::Relaxed),
+                width: w.max(16.),
+                height: h.max(16.),
+                template: true,
+                registered: true,
+                source,
+                ..Default::default()
+            }
+        }
+        extern "C" fn version(_: char_p::Raw) -> RegisteredAsset {
+            RegisteredAsset { version: 1, handle: TEX.load(Ordering::Relaxed) }
+        }
+        let _guard = crate::desktop::media::tests::exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let tex = media::loom_image_create();
+        assert!(media::show_snapshot(tex, 16, 16, [255u8; 16 * 16 * 4].to_vec()));
+        TEX.store(tex, Ordering::Relaxed);
+        CALLS.store(0, Ordering::Relaxed);
+        loom_host_page_image_source(Some(resolve));
+        loom_host_page_image_versions(Some(version));
+        let source = r#"
+            state rows = [1, 2, 3, 4, 5, 6, 7, 8]
+            ScrollView {
+                List {
+                    for row in rows key row {
+                        HStack {
+                            Image("icon.chatListRead").frame(width: 16, height: 16).scale(x: 1, y: -1)
+                        }.frame(height: 60).fillWidth()
+                    }
+                }
+            }
+        "#;
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None,
+            libraries: &loom_compiler::libraries::Libraries::standard(), resolver: None,
+            source_id: None, lints: false, pixels: false,
+        };
+        let data = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let mut host = DesktopMeasurer::new(2.);
+        let mut surface = PageSurface { viewport: Size { width: 200., height: 240. }, ..Default::default() };
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+        page.set_scene_only(true);
+        let mut native = NativePage::default();
+        let snap1 = page.step(&[], &[], surface, &mut host).unwrap();
+        let scroll_instance = (0..snap1.session.instances().len())
+            .find(|&i| snap1.layout.element(i).is_some_and(|e| snap1.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll))
+            .unwrap() as u32;
+        native.prepare(&snap1, |_| false).unwrap();
+        let first_calls = CALLS.load(Ordering::Relaxed);
+        assert!(first_calls > 0);
+        native.resources.text.forget();
+        native.resources.images.forget();
+        native.prepare(&snap1, |_| false).unwrap();
+        assert_eq!(CALLS.load(Ordering::Relaxed), first_calls);
+        surface.now += 0.1;
+        let snap2 = page.step(&[], &[Scroll { instance: scroll_instance, distance: 13.3 }], surface, &mut host).unwrap();
+        assert!(snap2.display.drawing().is_some_and(|s| s.kept_commands() > 0));
+        native.prepare(&snap2, |_| false).unwrap();
+        let after_scroll = CALLS.load(Ordering::Relaxed);
+        assert!(after_scroll <= first_calls + 2, "first_calls={first_calls} after_scroll={after_scroll} kept={:?}", snap2.display.drawing().map(|s| s.kept_commands()));
+        loom_host_page_image_versions(None);
+        loom_host_page_image_source(None);
+        media::loom_image_close(tex);
     }
 }

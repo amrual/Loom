@@ -212,7 +212,9 @@ impl FrameClockRegistry {
 
     pub fn next_due(&mut self, start: usize, now: f64, bracketed: bool) -> Option<(usize, usize, Due)> {
         if !bracketed && start == 0 {
-            if let [only] = self.subscribers.as_mut_slice() {
+            if !self.removed
+                && let [only] = self.subscribers.as_mut_slice()
+            {
                 return only.notify(now).map(|due| (0, only.id, due));
             }
             self.open_snapshot();

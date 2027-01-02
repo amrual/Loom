@@ -104,6 +104,9 @@ impl GlideTrack<'_> {
         let (end, samples) = times.split_last_mut()?;
         let first = *samples.first()?;
         let span = swift_max(samples.last()? - first, 0.) + hold;
+        if !(span > 0. && span.is_finite()) {
+            return None;
+        }
         *end = 1.;
         for t in samples { *t = (*t - first) / span; }
         for offset in offsets { *offset = -*offset - position; }

@@ -59,7 +59,6 @@ public struct ElementStyle {
     public var glyphRange: Value { element.storedStyle.glyphRange }
     public var truncation: UInt8 { element.storedStyle.truncation }
     public var checkmark: String { element.storedStyle.checkmark }
-    public var hardEdges: Bool { element.storedStyle.hardEdges }
     public var hold: Bool { element.storedStyle.hold }
     public var smoothFonts: Bool { element.storedStyle.smoothFonts }
     public var glassGroup: CGFloat { element.storedStyle.glassGroup }
@@ -190,8 +189,6 @@ public struct ElementStyle {
     public var preventsCapture: Bool { element.storedStyle.preventsCapture }
     public var cube: Value { element.storedStyle.cube }
     public var hasSurface: Bool { element.storedStyle.hasSurface }
-    public var stepCount: Int { element.storedStyle.stepCount }
-    public var stepsTitled: Bool { element.storedStyle.stepsTitled }
     public var secure: Bool { element.storedStyle.secure }
     public var limit: Int { element.storedStyle.limit }
     public var secretField: String { element.storedStyle.secretField }
@@ -241,14 +238,4 @@ public struct ElementStyle {
     public var clip: Bool { element.storedStyle.clip }
     public var disabled: Bool { element.storedStyle.disabled }
     package var hasMarkup: Bool { !markdown.isEmpty || !spans.isNull }
-}
-
-package struct PointerCensus: OptionSet {
-    package let rawValue: UInt8
-    package init(rawValue: UInt8) { self.rawValue = rawValue }
-    package static let hoverColor = PointerCensus(rawValue: 1)
-    package static let cursor = PointerCensus(rawValue: 2)
-    package static let markupText = PointerCensus(rawValue: 4)
-    package static let selectableText = PointerCensus(rawValue: 8)
-    package static let textActions = PointerCensus(rawValue: 16)
 }

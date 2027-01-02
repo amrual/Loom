@@ -398,6 +398,19 @@ fn mixed_physics_options_keep_literal_limits_and_game_checks() {
         Instr::MakeRecord(["gravity".into(), "hz".into()].into()),
     ]);
     starts("plugin", &computed_before, "Add-on Physics steps at most 120");
+
+    let mut branched = computed_after.clone();
+    branched.state = vec![loom_compiler::StateSlot { name: "flag".into(), initial: Value::Bool(false) }];
+    branched.exprs[0] = Expr::new(vec![
+        Instr::Push(Value::Int(100_000)),
+        Instr::Slot(0),
+        Instr::JumpIfFalse(5),
+        Instr::Push(Value::Int(1)),
+        Instr::Jump(6),
+        Instr::Push(Value::Int(2)),
+        Instr::MakeRecord(["hz".into(), "gravity".into()].into()),
+    ]);
+    starts("plugin", &branched, "Add-on Physics steps at most 120");
 }
 
 #[test]
@@ -522,4 +535,15 @@ fn a_negative_duration_takes_nothing_from_the_burst() {
     let over = particles(&[("birthRate", Value::Int(602))]);
     let negative = particles(&[("birthRate", Value::Int(6000)), ("duration", Value::Double(-0.5))]);
     starts("plugin", &page(vec![over, negative]), "Add-on particles would emit about 301");
+}
+
+#[test]
+fn sprite_pixel_dimensions_must_be_positive() {
+    for (w, h) in [(0, 100_000), (100_000, 0), (-1, 100_000), (100_000, -1), (-300, -200)] {
+        starts(
+            "plugin",
+            &sprite(art(w, h, 1)),
+            "Add-on sprites draw pixels art declared in the document, at most 65536 pixels",
+        );
+    }
 }

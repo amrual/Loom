@@ -23,13 +23,12 @@ final class HorizontalScrollViewTests: XCTestCase {
         """
     }
 
-    func make(count: Int = 12, reveal: String = "", native: Bool = false, center: Bool = false) throws -> (LoomView, Element, Element) {
-        let view = LoomView(document: try LoomCompiler.compile(HorizontalScrollViewTests.source(count: count, reveal: reveal, center: center)), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.hostedViewsFollowScroll = native
+    func make(count: Int = 12, reveal: String = "", center: Bool = false) throws -> (LoomMacPageView, Element, Element) {
+        let view = openPage(document: try LoomCompiler.compile(HorizontalScrollViewTests.source(count: count, reveal: reveal, center: center)), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.updateNow()
         let page = try XCTUnwrap(view.firstScroll())
         var strip: Element?
-        view.runtime.root.forEachDescendant { if $0.kind == .hscroll { strip = $0 } }
+        view.tree.forEachDescendant { if $0.kind == .hscroll { strip = $0 } }
         return (view, page, try XCTUnwrap(strip))
     }
 
@@ -46,7 +45,7 @@ final class HorizontalScrollViewTests: XCTestCase {
     let offStrip = CGPoint(x: 150, y: 200)
 
     func testWheelMovesHoverBetweenTilesUnderAStationaryPointer() throws {
-        hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
+        hold(LoomMacPageView.primaryButtonDown, { false }) { LoomMacPageView.primaryButtonDown = $0 }
         let view = try rendered("""
         state events = ""
         ScrollView(.horizontal) {
@@ -78,13 +77,13 @@ final class HorizontalScrollViewTests: XCTestCase {
         view.scrollWheel(with: next, at: point)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+0-0+1-1+3"))
 
-        LoomView.primaryButtonDown = { true }
+        LoomMacPageView.primaryButtonDown = { true }
         view.scrollWheel(with: next, at: point)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+0-0+1-1+3"))
     }
 
     func testWheelMovesTheHighlightBetweenTilesUnderAStationaryPointer() throws {
-        hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
+        hold(LoomMacPageView.primaryButtonDown, { false }) { LoomMacPageView.primaryButtonDown = $0 }
         let view = try rendered("""
         ScrollView(.horizontal) {
             for i in range(6) key i { Rect().frame(width: 80, height: 80).hoverColor(.accent).id("t\\(i)") }
@@ -94,7 +93,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
             modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
         view.mouseMoved(with: move)
-        func fill(_ id: String) -> CGColor? { (view.element(id: id)?.renderObject as? CALayer)?.backgroundColor }
+        func fill(_ id: String) -> CGColor? { (view.attachmentLayer(id: id))?.backgroundColor }
         let highlight = try XCTUnwrap(fill("t0"))
         view.scrollWheel(with: wheel(dy: -80), at: point)
         XCTAssertNotEqual(fill("t0"), highlight)
@@ -102,7 +101,7 @@ final class HorizontalScrollViewTests: XCTestCase {
     }
 
     func testScrollingUnderAStationaryPointerMovesTheHoverToTheRowThatArrives() throws {
-        hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
+        hold(LoomMacPageView.primaryButtonDown, { false }) { LoomMacPageView.primaryButtonDown = $0 }
         let view = try rendered("""
         state events = ""
         ScrollView {
@@ -118,17 +117,15 @@ final class HorizontalScrollViewTests: XCTestCase {
             modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
         view.mouseMoved(with: move)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2"))
-        func fill(_ id: String) -> CGColor? { (view.element(id: id)?.renderObject as? CALayer)?.backgroundColor }
+        func fill(_ id: String) -> CGColor? { (view.attachmentLayer(id: id))?.backgroundColor }
         let highlight = try XCTUnwrap(fill("r2"))
         view.scrollWheel(with: wheel(dy: -5, lines: true), at: point)
-        view.layerScrollMotion.tick(0)
         XCTAssertEqual(view.firstScroll()?.scrollOffset.y, 120)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2-2+5"))
         XCTAssertNotEqual(fill("r2"), highlight)
         XCTAssertEqual(fill("r5"), highlight)
         view.scrollWheel(with: wheel(phase: .began), at: point)
         view.scrollWheel(with: wheel(dy: -40, phase: .changed), at: point)
-        view.layerScrollMotion.tick(0)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2-2+5-5+6"))
         view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 0, animated: false)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2-2+5-5+6"), "a scroll from the document leaves the hover to the pointer")
@@ -183,39 +180,39 @@ final class HorizontalScrollViewTests: XCTestCase {
     }
 
     func testNoIndicatorAndNoScrollCallbackForTheStrip() throws {
-        let (view, page, strip) = try make(native: true)
-        let layer = try XCTUnwrap(strip.renderObject as? ScrollLayer)
-        XCTAssertEqual(layer.indicator.opacity, 0, "HorizontalTableView has no scroller")
-        XCTAssertFalse(layer.indicatorScrollable)
-        XCTAssertTrue((page.renderObject as? ScrollLayer)?.indicatorScrollable == true)
-        var reported: [Element] = []
-        view.onScroll = { reported.append($0) }
+        let (view, page, strip) = try make()
+        XCTAssertTrue(page.style.scrollIndicators && page.maxScrollOffset > 0)
+        XCTAssertFalse(strip.kind == .scroll && strip.style.scrollIndicators)
+        var reported: [CGFloat] = []
+        view.followPageScroll { reported.append($0.scrollOffset.y) }
         view.scrollWheel(with: wheel(dy: -40), at: onStrip)
         XCTAssertEqual(strip.scrollOffset.x, 40)
         XCTAssertTrue(reported.isEmpty, "hosts read onScroll as the page offset")
-        let plain = try make()
-        plain.0.scrollWheel(with: wheel(dy: -40), at: onStrip)
-        XCTAssertEqual(((plain.2.renderObject as? ScrollLayer)?.indicator.opacity), 0)
+        var layers = [view.content]
+        while let layer = layers.popLast() {
+            if layer.bounds.height == 4 { XCTAssertEqual(layer.opacity, 0) }
+            layers += layer.sublayers ?? []
+        }
     }
 
     func testAccessibilityRevealScrollsTheStripThenTheList() throws {
         let (view, page, strip) = try make()
         let cards = strip.layoutChildren.filter { $0.kind == .rect }
-        view.reveal(cards[9])
+        XCTAssertTrue(view.reveal(id: cards[9].style.id))
         XCTAssertEqual(strip.scrollOffset.x, 605, "the card's trailing edge comes into view, as for rows")
         XCTAssertEqual(page.scrollOffset.y, 0, "the strip is already inside the list's viewport")
-        view.scroll(strip, byX: -605)
+        view.scrollWheel(with: wheel(dx: 605), at: onStrip)
         view.scroll(page, by: 374)
-        view.reveal(cards[1])
+        XCTAssertTrue(view.reveal(id: cards[1].style.id))
         XCTAssertEqual(strip.scrollOffset.x, 0)
         XCTAssertEqual(page.scrollOffset.y, 300, "then the list scrolls the strip's top into view")
     }
 
     func testTapsLandOnTheScrolledCard() throws {
         let (view, _, strip) = try make()
-        view.scroll(strip, byX: 200)
-        let hit = view.hit(view.runtime.root, onStrip, { $0.style.onTap != nil })
-        XCTAssertEqual(hit?.0.style.id, "t3", "x 150 + 200 = 350 lies in t3 (275…365)")
+        view.scrollWheel(with: wheel(dx: -200), at: onStrip)
+        XCTAssertEqual(strip.scrollOffset.x, 200)
+        XCTAssertEqual(view.interactiveRegion(at: onStrip)?.id, "t3", "x 150 + 200 = 350 lies in t3 (275…365)")
     }
 }
 
@@ -227,7 +224,7 @@ final class CornerCurveTests: XCTestCase {
         """
         let view = try rendered(source, width: 200, height: 100)
         var card: Element?
-        view.runtime.root.forEachDescendant { if $0.style.id == "card" { card = $0 } }
+        view.tree.forEachDescendant { if $0.style.id == "card" { card = $0 } }
         let layer = try XCTUnwrap(card?.renderObject as? CALayer)
         XCTAssertEqual(layer.cornerCurve, .continuous)
         XCTAssertEqual(layer.cornerRadius, 10)

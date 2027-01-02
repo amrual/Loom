@@ -623,3 +623,28 @@ VStack { Text(value).frame(maxWidth: .infinity).id("label") }"#,
     assert_eq!(layout.host.calls, before + 1);
     assert_eq!(layout.named_frame("label"), narrow);
 }
+
+#[test]
+fn widening_a_panel_restores_the_full_text_frame() {
+    for (text, size) in [("3", 13), ("😀", 40), ("A", 24), ("2 3", 13), ("Settings", 13)] {
+        for modifier in ["", ".lineLimit(1)", ".align(.center)"] {
+            let bytes = compile(&format!(r#"
+                state panel = 200
+                VStack {{ VStack {{ Text("{text}").font(size: {size}){modifier}.id("title") }}.frame(width: panel) }}
+            "#));
+            let open = |width| {
+                let mut layout = Layout::open(&bytes, Trust::Untrusted, Measure::Words, Some(Input::Double(width)));
+                layout.place(300., 200.);
+                layout
+            };
+            let expected = open(200.).named_frame("title");
+            assert!(expected.width > 5.);
+            for width in [0., 1., 5.] {
+                let mut layout = open(width);
+                layout.set(Input::Double(200.));
+                layout.place(300., 200.);
+                assert_eq!(layout.named_frame("title"), expected, "{text}{modifier} from {width}");
+            }
+        }
+    }
+}

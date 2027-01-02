@@ -8,8 +8,37 @@ const WIDTH: usize = 32;
 pub(super) struct Shapes {
     recent: [TableRange; RECENT],
     next: usize,
-    literals: Vec<Option<Literal>>,
-    merges: Vec<Option<Merge>>,
+    literals: Option<Box<ShapeCache<Literal>>>,
+    merges: Option<Box<ShapeCache<Merge>>>,
+}
+
+struct ShapeCache<T> {
+    indices: [u8; PLACES],
+    entries: Vec<T>,
+}
+
+const _: () = assert!(PLACES <= u8::MAX as usize);
+
+impl<T> Default for ShapeCache<T> {
+    fn default() -> Self {
+        Self { indices: [u8::MAX; PLACES], entries: Vec::new() }
+    }
+}
+
+impl<T> ShapeCache<T> {
+    fn get(&self, place: usize) -> Option<&T> {
+        self.entries.get(self.indices[place] as usize)
+    }
+
+    fn insert(&mut self, place: usize, value: T) {
+        let index = &mut self.indices[place];
+        if *index == u8::MAX {
+            *index = self.entries.len() as u8;
+            self.entries.push(value);
+        } else {
+            self.entries[*index as usize] = value;
+        }
+    }
 }
 
 struct Literal {
@@ -51,7 +80,7 @@ impl Arena {
         values: &[Value],
     ) -> Result<Value> {
         let place = source.start as usize % PLACES;
-        if let Some(Some(known)) = self.shapes.literals.get(place)
+        if let Some(known) = self.shapes.literals.as_ref().and_then(|cache| cache.get(place))
             && known.source == source
             && values.len() == keys.len()
             && known.shape.count as usize == keys.len()
@@ -74,10 +103,7 @@ impl Arena {
                 };
                 *to = at as u8;
             }
-            if self.shapes.literals.is_empty() {
-                self.shapes.literals.resize_with(PLACES, || None);
-            }
-            self.shapes.literals[place] = Some(Literal { source, shape, order });
+            self.shapes.literals.get_or_insert_default().insert(place, Literal { source, shape, order });
         }
         Ok(record)
     }
@@ -111,11 +137,9 @@ impl Arena {
             arena: self,
         };
         let ((left, first), (right, second)) = (view.record(left)?, view.record(right)?);
-        let known = self.shapes.merges.get(Self::merge_place(left, right));
-        let Some(Some(known)) = known.filter(|_| !left.is_empty() && !right.is_empty()) else {
-            return Ok(None);
-        };
-        if known.left != left || known.right != right {
+        let Some(cache) = &self.shapes.merges else { return Ok(None) };
+        let Some(known) = cache.get(Self::merge_place(left, right)) else { return Ok(None) };
+        if left.is_empty() || right.is_empty() || known.left != left || known.right != right {
             return Ok(None);
         }
         let mut items = [Value::Null; WIDTH];
@@ -175,10 +199,7 @@ impl Arena {
             keys: keys.to_vec(),
             from,
         };
-        if self.shapes.merges.is_empty() {
-            self.shapes.merges.resize_with(PLACES, || None);
-        }
-        self.shapes.merges[place] = Some(merge);
+        self.shapes.merges.get_or_insert_default().insert(place, merge);
         Ok(())
     }
 }
@@ -199,6 +220,27 @@ mod tests {
         let (keys, values) = view.record(id).unwrap();
         let names = keys.iter().map(|&key| view.string(key).unwrap().to_owned());
         names.zip(values.iter().copied()).collect()
+    }
+
+    #[test]
+    fn colliding_literals_replace_one_entry_even_after_every_place_is_used() {
+        let constants = Constants::of_texts(&["a", "b"]);
+        let mut arena = Arena::default();
+        for round in 0..2 {
+            for i in (0..PLACES).rev() {
+                let source = TableRange { start: (i + round * PLACES) as u32, count: 2 };
+                let keys = if round == 0 { [0, 1] } else { [1, 0] }.map(StringId);
+                let values = [Value::Int(i as i64), Value::Int(99)];
+                for _ in 0..2 {
+                    let record = arena.literal_record(&constants, source, &keys, &values).unwrap();
+                    assert_eq!(fields(&arena, &constants, record)[0].1, values[round]);
+                }
+                let cache = arena.shapes.literals.as_ref().unwrap();
+                assert_eq!(cache.entries.len(), if round == 0 { PLACES - i } else { PLACES });
+                assert_eq!(cache.get(i).unwrap().source, source);
+            }
+        }
+        assert!(arena.shapes.merges.is_none());
     }
 
     #[test]

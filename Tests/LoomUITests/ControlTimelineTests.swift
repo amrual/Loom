@@ -25,35 +25,35 @@ final class ControlTimelineTests: LoomUITestCase {
                 .keyframes(params: go ? ["width": [34, 60, 18], "speed": [0.24, 6.5, 6.5]] : nil, events: go ? [["at": 0.5, "name": "spin", "args": [7, 0.7]]] : [], times: [0, 0.5, 1], duration: 1).id("d")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app, rendersInitially: false)
+        let view = openPage(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app, rendersInitially: false)
         view.media = { _, _ in probe }
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
         host(view)
-        clock.advance()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         XCTAssertTrue(probe.applied.isEmpty)
         view.runtime.set("go", .bool(true))
         view.updateNow()
         XCTAssertEqual(probe.applied.last?["width"] ?? -1, 34, accuracy: 1e-9)
         let first = probe.applied.count
-        for _ in 0..<30 { clock.advance() }
+        for _ in 0..<30 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertEqual(probe.applied.count - first, 30)
         XCTAssertEqual(probe.applied.last?["width"] ?? -1, 60, accuracy: 1e-6)
         XCTAssertEqual(probe.applied.last?["speed"] ?? -1, 6.5, accuracy: 1e-6)
         XCTAssertEqual(probe.events.map(\.0), ["spin"])
         XCTAssertEqual(probe.events.first?.1, [.int(7), .double(0.7)])
-        for _ in 0..<45 { clock.advance() }
+        for _ in 0..<45 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertEqual(probe.applied.last?["width"] ?? -1, 18, accuracy: 1e-6)
         let settled = probe.applied.count
-        for _ in 0..<10 { clock.advance() }
+        for _ in 0..<10 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertEqual(probe.applied.count, settled)
         XCTAssertEqual(probe.events.count, 1)
-        XCTAssertNil(view.controlTimelineStop)
-        let quarter = try XCTUnwrap(view.controlParameters(id: "d", elapsed: 0.25))
-        XCTAssertEqual(quarter["width"] ?? -1, 47, accuracy: 1e-6)
+        XCTAssertFalse(clock.isRunning)
+        XCTAssertEqual(probe.applied[first + 14]["width"] ?? -1, 47, accuracy: 1e-6)
     }
 
     func testReduceMotionFreezesOnTheLastValuesWithoutEventsAndARecreatedControlGetsTheCurrentValues() throws {
-        hold(LoomControlTimeline.reducesMotion, { true }) { LoomControlTimeline.reducesMotion = $0 }
+        hold(LoomAccessibilityDisplay.reduceMotion, { true }) { LoomAccessibilityDisplay.reduceMotion = $0 }
         var probes: [AnimatedProbe] = []
         let source = """
         state go = false
@@ -62,7 +62,7 @@ final class ControlTimelineTests: LoomUITestCase {
                 .keyframes(params: go ? ["width": [34, 60, 18]] : nil, events: go ? [["at": 0.5, "name": "spin"]] : [], duration: 1).id("d")
         }
         """
-        let view = try loomView(source, width: 200, height: 200, trust: .app)
+        let view = try openPage(source, width: 200, height: 200, trust: .app)
         view.media = { _, _ in let p = AnimatedProbe(); probes.append(p); return p }
         host(view)
         view.updateNow()
@@ -72,10 +72,11 @@ final class ControlTimelineTests: LoomUITestCase {
         XCTAssertEqual(probe.applied.count, 1)
         XCTAssertEqual(probe.applied.last?["width"] ?? -1, 18, accuracy: 1e-9)
         XCTAssertTrue(probe.events.isEmpty)
-        XCTAssertNil(view.controlTimelineStop)
-        let e = try XCTUnwrap(view.element(id: "d"))
-        let replacement = AnimatedProbe()
-        view.syncControlTimeline(replacement, e, id: ObjectIdentifier(e))
+        XCTAssertFalse(view.frameClock.isRunning)
+        XCTAssertTrue(view.releaseNative(id: "d") === probe.view)
+        view.invalidateMedia { $0 == "diamond" }
+        let replacement = try XCTUnwrap(probes.last)
+        XCTAssertFalse(replacement === probe)
         XCTAssertEqual(replacement.applied.last?["width"] ?? -1, 18, accuracy: 1e-9)
     }
 }

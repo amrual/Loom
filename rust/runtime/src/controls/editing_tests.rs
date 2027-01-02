@@ -636,3 +636,16 @@ fn readonly_newline_and_tab_pass_through() {
     }
     assert_eq!(edit.text(), "hello");
 }
+
+#[test]
+fn backspace_takes_a_whole_sign_only_in_a_secure_field() {
+    for (secure, start) in [(false, 2), (true, 0)] {
+        let mut state = Editing {
+            secure,
+            ..Default::default()
+        };
+        let edit = TextEdit::new("ที่", 0, false);
+        let erased = state.erased(&edit, &FixtureCharacters, &Lines, "deleteBackward:");
+        assert_eq!(erased.unwrap(), Some(start..3), "{secure}");
+    }
+}

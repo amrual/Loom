@@ -24,7 +24,7 @@ final class LongParagraphTests: XCTestCase {
         for sentence in ["The quick brown fox jumps over the lazy dog, ", "Съешь же ещё этих мягких французских булок, "] {
             let paragraph = CountedText()
             paragraph.units = Array(String(repeating: sentence, count: 100).utf16)
-            let view = LoomView(document: document, initialState: ["paragraph": .string(paragraph as String)], frame: CGRect(x: 0, y: 0, width: 360, height: 4000), trust: .app)
+            let view = openPage(document: document, initialState: ["paragraph": .string(paragraph as String)], frame: CGRect(x: 0, y: 0, width: 360, height: 4000), trust: .app)
             view.updateNow()
             XCTAssertGreaterThan(try XCTUnwrap(view.element(id: "text")).frame.height, 1000)
             XCTAssertGreaterThan(paragraph.reads, paragraph.length)

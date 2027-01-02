@@ -16,7 +16,7 @@ public struct LoomPreviewCheck {
     public let issues: [[String: Any]]
     public let milliseconds: Double
 
-    public init(_ view: LoomView, started: Double) {
+    public init(_ view: LoomChromePage, started: Double) {
         milliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1000
         rows = view.inspectionRows()
         issues = LoomElementIndex(rows).validate(safeArea: view.bounds, dark: view.theme.isDark)

@@ -24,6 +24,7 @@ struct Parts {
 #[derive(Default)]
 pub(crate) struct SearchInput {
     parts: HashMap<InstanceId, Parts>,
+    pub held_cross: Option<InstanceId>,
     pub measured: Option<[u64; 4]>,
 }
 
@@ -35,7 +36,16 @@ pub struct SearchState<'a> {
 }
 
 impl PageLayout {
+    fn drop_disabled_search_press(&mut self, session: &Session<'_>) {
+        let Some(identity) = self.searches.held_cross else { return };
+        let element = session.instances().iter().position(|node| node.identity == identity).and_then(|at| self.element(at));
+        if element.is_none_or(|element| self.paints[element as usize].is_disabled) {
+            self.searches.held_cross = None;
+        }
+    }
+
     pub(crate) fn measure_searches(&mut self, session: &Session<'_>, resources: u64, host: &mut impl TextHost) -> Result<()> {
+        self.drop_disabled_search_press(session);
         if !self.native_loops || !session.document().facts().has_search_fields {
             return Ok(());
         }

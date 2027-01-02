@@ -36,14 +36,14 @@ final class TextWidthTests: RustPageTestCase {
         return result
     }
 
-    private func set(_ values: [String: Value], in view: LoomView) {
+    private func set(_ values: [String: Value], in view: LoomMacPageView) {
         for (name, value) in values { view.runtime.set(name, value) }
         view.updateNow(); RunLoop.main.run(until: Date().addingTimeInterval(0.02))
     }
 
     func testAWidthThatLostARoundingErrorStillHoldsItsText() throws {
-        let view = try rendered("Text(\"$71,03\").id(\"amount\")", width: 90, height: 40), text = try XCTUnwrap(view.element(id: "amount")), size = view.textSystem.measureText(text, maxWidth: 90)
-        XCTAssertEqual(view.textSystem.measureText(text, maxWidth: size.width.nextDown), size)
+        let view = try rendered("Text(\"$71,03\").id(\"amount\")", width: 90, height: 40), text = try XCTUnwrap(view.element(id: "amount")), size = view.text.measureText(text, maxWidth: 90)
+        XCTAssertEqual(view.text.measureText(text, maxWidth: size.width.nextDown), size)
     }
 
     func testCompactPicturesHoldLettersNearTheEdge() throws {
@@ -62,12 +62,13 @@ final class TextWidthTests: RustPageTestCase {
             }
         }.frame(width: 300)
         """
-        let view = try loomView(source, width: 300, height: 3000, state: ["texts": .list(texts.map(Value.string))], encoded: true)
+        let view = try openPage(source, width: 300, height: 3000, state: ["texts": .list(texts.map(Value.string))], encoded: true)
         view.updateNow()
         let ink = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
         var row: [String: Int] = [:], compact = 0, wide: [String] = []
-        view.runtime.root.forEachDescendant { element in
-            guard element.kind == .text, let box = element.textLayout as? TextBox else { return }
+        view.tree.forEachDescendant { element in
+            guard element.kind == .text else { return }
+            let box = view.text.box(element, maxWidth: element.frame.width)
             let text = box.string as String, kind = row[text, default: 0], size = element.frame.size
             row[text] = kind + 1
             for scale in [CGFloat(1), 2] {
@@ -102,7 +103,7 @@ final class TextWidthTests: RustPageTestCase {
         }.fillWidth().fillHeight()
         """#
         _ = try playPage(source, size: CGSize(width: 331, height: 420)) { hand in
-            let layer = try XCTUnwrap(hand.view.rustPage?.shownContent ?? hand.view.layer)
+            let layer = hand.view.content
             let window = try XCTUnwrap(hand.view.window)
             let narrow = pictures(layer)
             window.setContentSize(CGSize(width: 340, height: 420))
@@ -137,7 +138,7 @@ final class TextWidthTests: RustPageTestCase {
                 layer.sublayers?.forEach(freezeDust)
             }
             for (i, width) in [352, 331, 340, 352].enumerated() {
-                if i == 2 { view.theme = .dark }
+                if i == 2 { view.replaceTheme(.dark) }
                 try XCTUnwrap(view.window).setContentSize(CGSize(width: width, height: 420))
                 set([:], in: view)
                 freezeDust(try XCTUnwrap(view.layer))
@@ -147,7 +148,7 @@ final class TextWidthTests: RustPageTestCase {
         }
     }
 
-    private func snapshot(_ view: LoomView) throws -> Data {
+    private func snapshot(_ view: LoomMacPageView) throws -> Data {
         let image = try coreAnimationImage(of: XCTUnwrap(view.layer))
         return Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
     }
@@ -164,10 +165,13 @@ final class TextWidthTests: RustPageTestCase {
             var data: Data?
             _ = try playPage(source, size: CGSize(width: width, height: 160), state: ["ink": .string(ink)]) { hand in
                 let view = hand.view
-                view.setTextSelection(try XCTUnwrap(view.element(id: "selection")), NSRange(location: 0, length: 6))
+                let line = try XCTUnwrap(view.pageRect(id: "selection", skipHidden: true))
+                let word = CGPoint(x: line.minX + 8, y: line.minY + 8)
+                send(.leftMouseDown, to: view, word, clicks: 2, at: 1)
+                send(.leftMouseUp, to: view, word, clicks: 2, at: 1.1)
                 try XCTUnwrap(view.window).setContentSize(CGSize(width: 352, height: 160))
                 set(["ink": .string("#009900")], in: view)
-                XCTAssertEqual(view.selectedText, "Select")
+                XCTAssertEqual(view.selectedPageText?.text, "Select")
                 data = try snapshot(view)
             }
             return try XCTUnwrap(data)

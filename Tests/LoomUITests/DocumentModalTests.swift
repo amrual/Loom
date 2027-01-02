@@ -113,29 +113,29 @@ final class DocumentModalTests: XCTestCase {
         let window = window(), below = try sheet(), top = try sheet()
         window.key = true
         let root = try XCTUnwrap(window.contentView)
-        let form = LoomView(document: try LoomCompiler.compile("""
+        let form = openPage(document: try LoomCompiler.compile("""
         on key(name) { emit("bad") }
         state name = ""
         TextField("Name", text: $name).frame(width: 160, height: 24).id("name")
         """), frame: root.bounds, trust: .app)
         root.addSubview(form)
         form.updateNow()
-        let field = try XCTUnwrap(form.textField(for: try XCTUnwrap(form.element(id: "name"))))
-        XCTAssertTrue(window.makeFirstResponder(field))
-        XCTAssertNotNil(field.currentEditor())
+        XCTAssertTrue(form.focusField(id: "name"))
+        XCTAssertTrue(form.firstTextInputResponder() === form)
+        XCTAssertTrue(window.firstResponder === form)
         [below, top].forEach { $0.open(in: window) }
         XCTAssertFalse(form.handleTaking("key", [.string("escape")]))
         XCTAssertTrue(window.firstResponder === top.content)
         top.close()
         XCTAssertTrue(window.firstResponder === below.content)
         below.close()
-        XCTAssertTrue(window.firstResponder === field.currentEditor())
-        XCTAssertNotNil(field.currentEditor())
+        XCTAssertTrue(window.firstResponder === form)
+        XCTAssertEqual(form.focusedFieldId, "name")
     }
 
     func testASheetThatGrowsKeepsItsContentAndThePressInIt() throws {
         let window = window(height: 1000), below = try sheet(), sheet = try sheet(width: 360, height: 727, header: 36), content = sheet.content
-        let action = LoomView(document: try LoomCompiler.compile(#"Rect().fill(.accent).fillWidth().fillHeight().onTap { emit("chosen") }.id("primary")"#), theme: .light, frame: CGRect(x: 0, y: 0, width: 160, height: 44), trust: .app)
+        let action = openPage(document: try LoomCompiler.compile(#"Rect().fill(.accent).fillWidth().fillHeight().onTap { emit("chosen") }.id("primary")"#), theme: .light, frame: CGRect(x: 0, y: 0, width: 160, height: 44), trust: .app)
         var calls: [String] = []
         action.onEmit = { name, _ in calls.append(name) }
         content.addSubview(action)
@@ -151,8 +151,8 @@ final class DocumentModalTests: XCTestCase {
             XCTAssertEqual(sheet.box.frame, page)
             XCTAssertEqual(content.frame, page)
             action.updateNow()
-            action.rustPage?.flushPendingSync()
-            XCTAssertEqual(action.rustPage?.isLive, true)
+            action.updateNow()
+            XCTAssertEqual(action.isLive, true)
             let frame = try XCTUnwrap(action.visiblePopoverAnchor("primary")), point = CGPoint(x: frame.midX, y: frame.midY)
             XCTAssertTrue(window.contentView?.hitTest(action.convert(point, to: nil)) === action)
             send(height == 727 ? .leftMouseDown : .leftMouseUp, to: action, point, at: ProcessInfo.processInfo.systemUptime)
@@ -168,7 +168,7 @@ final class DocumentModalTests: XCTestCase {
     func testAPageThatGrowsItsSheetFillsItAtOnce() throws {
         let window = window(height: 1000), sheet = try sheet(width: 320, height: 300), content = sheet.content
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/scroll-beside-growing-field.loom"), encoding: .utf8)
-        let page = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: content.bounds)
+        let page = openPage(document: try LoomCompiler.compile(source), theme: .light, frame: content.bounds)
         page.autoresizingMask = [.width, .height]
         content.addSubview(page)
         defer { sheet.close() }
@@ -178,7 +178,7 @@ final class DocumentModalTests: XCTestCase {
         var last: CGFloat = 0
         page.onUpdate = { [unowned page] _ in
             guard let scroll = page.firstScroll() else { return }
-            let height = page.heightOutside(scroll) + scroll.contentSize.height
+            let height = page.bounds.height - scroll.frame.height + scroll.contentSize.height
             guard height != last else { return }
             last = height
             sheet.set(["requested": [320, .double(height)]])
@@ -190,7 +190,7 @@ final class DocumentModalTests: XCTestCase {
             XCTAssertEqual(sheet.sheet.frame.pageFrame.size, size)
             XCTAssertEqual(content.frame.size, size)
             XCTAssertEqual(page.frame.size, size)
-            XCTAssertEqual(page.rustPage?.laidOutSize, size)
+            XCTAssertEqual(page.tree.frame.size, size)
         }
     }
 

@@ -8,7 +8,7 @@ import AppKit
 
 public final class LoomAttributedText: LoomPlatformView {
     private let registry: LoomHostText
-    private let loom: LoomView
+    private let loom: LoomChromePage
     private let alignment: TextSystem.AttributedTextAlignment
     private let usesNativeFontSmoothing: Bool
     private var source: (text: LoomCoreTextBackend.Label, width: CGFloat, lineLimit: Int, alignment: TextSystem.AttributedTextAlignment)?
@@ -41,7 +41,11 @@ public final class LoomAttributedText: LoomPlatformView {
         self.usesNativeFontSmoothing = usesNativeFontSmoothing
         let registry = LoomHostText(limit: 1, keepsTextForRegistration: true)
         self.registry = registry
+#if LOOM_PORTABLE
         loom = LoomView(document: LoomAttributedTextDocument.document, frame: .zero, trust: .app, rendersInitially: false, hostTextRegistry: registry)
+#else
+        loom = LoomMacPageView.chrome(LoomAttributedTextDocument.document, context: LoomUIContext(theme: .light, localize: { $0 }), texts: registry)
+#endif
         super.init(frame: frameRect)
         configureHost()
         loom.acceptsFocus = false
@@ -139,7 +143,7 @@ public final class LoomAttributedText: LoomPlatformView {
 
     private func linkHit(at point: CGPoint, from view: LoomPlatformView) -> LoomPlatformView? {
         guard hasLinks, !isHidden else { return nil }
-        return loom.textLink(at: loom.convert(point, from: view)) == nil ? nil : loom
+        return loom.linkTarget(at: loom.convert(point, from: view)) == nil ? nil : loom
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomPlatformView? {

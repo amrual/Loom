@@ -57,22 +57,28 @@ final class ShaderClockAnchorTests: XCTestCase {
             .layerEffect("mosaic", [2, 1], 0.08, animated: true, clock: finishing ? ["since": since, "from": from, "to": 2.1, "duration": 0.15, "curve": [0.333333, 0, 0.666667, 1]] : ["since": since])
             .id("target")
         """, trust: .app)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
+        view.updateNow()
         let openingStart = 1.0
         view.runtime.set("since", .double(openingStart))
-        clock.advance()
+        view.updateNow()
         let shader = try XCTUnwrap(view.mountedLayer("target")?.shader)
-        for _ in 0..<30 { clock.advance() }
-        XCTAssertEqual(shader.shaderTime, clock.time, accuracy: 1e-6, "the opening runs on the media time since its start")
-        let finishStart = 1 + clock.time
+        shader.useManualTime(clock)
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
+        for _ in 0..<30 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
+        XCTAssertEqual(shader.shaderTime, clock.frameTarget - 1, accuracy: 1e-6, "the opening runs on the media time since its start")
+        let finishStart = clock.frameTarget
         let from = finishStart - openingStart
         view.runtime.set("since", .double(finishStart))
+        view.updateNow()
         view.runtime.set("from", .double(from))
         view.runtime.set("finishing", .bool(true))
+        view.updateNow()
         for frame in 0..<9 {
-            clock.advance()
-            XCTAssertEqual(shader.shaderTime, introTime(from: from, finishStart: finishStart, now: 1 + clock.time), accuracy: 1e-4, "finish frame \(frame)")
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
+            XCTAssertEqual(shader.shaderTime, introTime(from: from, finishStart: finishStart, now: clock.frameTarget), accuracy: 1e-4, "finish frame \(frame)")
         }
         XCTAssertEqual(shader.shaderTime, 2.1, accuracy: 1e-6, "the finish lands on the end of the intro")
     }

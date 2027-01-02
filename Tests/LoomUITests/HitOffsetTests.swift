@@ -17,12 +17,12 @@ final class HitOffsetTests: LoomUITestCase {
         super.tearDown()
     }
 
-    private func makeView(_ source: String, window: NSWindow? = nil, trust: LoomTrust = .app, configure: (LoomView) -> Void = { _ in }) throws -> LoomView {
+    private func makeView(_ source: String, window: NSWindow? = nil, trust: LoomTrust = .app, configure: (LoomMacPageView) -> Void = { _ in }) throws -> LoomMacPageView {
         let frame = NSRect(x: 0, y: 0, width: 300, height: 400)
         let window = window ?? NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let container = FlippedContainer(frame: frame)
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: trust)
+        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: trust)
         configure(view)
         view.media = { [weak self] e, _ in
             let box = EmptyControl()
@@ -37,14 +37,14 @@ final class HitOffsetTests: LoomUITestCase {
         return view
     }
 
-    private func event(_ type: NSEvent.EventType, _ view: LoomView, _ p: CGPoint) throws -> NSEvent {
+    private func event(_ type: NSEvent.EventType, _ view: LoomMacPageView, _ p: CGPoint) throws -> NSEvent {
         let window = try XCTUnwrap(view.window)
         return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseUp || type == .mouseMoved ? 0 : 1))
     }
 
-    private func click(_ view: LoomView, _ p: CGPoint) throws {
+    private func click(_ view: LoomMacPageView, _ p: CGPoint) throws {
         view.mouseDown(with: try event(.leftMouseDown, view, p))
         view.mouseUp(with: try event(.leftMouseUp, view, p))
     }
@@ -53,7 +53,7 @@ final class HitOffsetTests: LoomUITestCase {
         let view = try makeView(Self.fixture("hit-offset-theme-switch-keeps-pointer-backgrounds-in-the-new-palette"))
         view.mouseMoved(with: try event(.mouseMoved, view, CGPoint(x: 40, y: 18)))
         let originalRenders = view.renderPasses
-        view.theme = .dark
+        view.replaceTheme(.dark)
         XCTAssertEqual(view.renderPasses, originalRenders)
     }
 
@@ -92,7 +92,7 @@ final class HitOffsetTests: LoomUITestCase {
         let native = try XCTUnwrap(boxes["under"])
         let container = try XCTUnwrap(view.superview)
         func hit(_ p: CGPoint) -> NSView? { container.hitTest(container.convert(p, to: container.superview)) }
-        XCTAssertNotNil(view.raisedView)
+        XCTAssertNotNil(view.display.liftRoot)
         XCTAssertTrue(hit(CGPoint(x: 130, y: 210)) === view)
         XCTAssertTrue(hit(CGPoint(x: 10, y: 10)) === native)
         try click(view, CGPoint(x: 130, y: 210))
@@ -101,12 +101,11 @@ final class HitOffsetTests: LoomUITestCase {
 
     func testAnAboveNativesViewInsideAScrollMovedWithOffset() throws {
         let view = try makeView(Self.fixture("hit-offset-an-above-natives-view-inside-a-scroll-moved-with-offset")) {
-            $0.hostedViewsFollowScroll = true
             $0.aboveNativesInScrolls = true
         }
         let avatar = try XCTUnwrap(boxes["avatar"])
         func hit(_ p: CGPoint) -> NSView? { view.hitTest(view.convert(p, to: view.superview)) }
-        XCTAssertNotNil(view.raisedView)
+        XCTAssertNotNil(view.display.liftRoot)
         XCTAssertTrue(hit(CGPoint(x: 70, y: 92)) === view)
         XCTAssertTrue(hit(CGPoint(x: 30, y: 20)) === avatar)
         try click(view, CGPoint(x: 70, y: 92))

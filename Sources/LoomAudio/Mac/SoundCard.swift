@@ -2,7 +2,6 @@ import AVFoundation
 import CLoomBridge
 import LoomUI
 
-extension LoomView: LoomAudioHost {}
 extension LoomMacPageView: LoomAudioHost {}
 
 final class SoundCard {

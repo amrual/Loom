@@ -11,15 +11,15 @@ final class LayoutDirectionTests: LoomUITestCase {
         super.tearDown()
     }
 
-    private func view(_ source: String, width: CGFloat = 100, height: CGFloat = 60, rtl: Bool) throws -> LoomView {
-        let view = try loomView(source, width: width, height: height, encoded: true)
+    private func view(_ source: String, width: CGFloat = 100, height: CGFloat = 60, rtl: Bool) throws -> LoomMacPageView {
+        let view = try openPage(source, width: width, height: height, encoded: true)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         keepWindow(view, deferred: true)
         view.updateNow()
         return view
     }
 
-    private func minX(_ view: LoomView, _ id: String) throws -> CGFloat {
+    private func minX(_ view: LoomMacPageView, _ id: String) throws -> CGFloat {
         view.rect(of: try XCTUnwrap(view.element(id: id), id)).minX
     }
 
@@ -39,7 +39,7 @@ final class LayoutDirectionTests: LoomUITestCase {
                                          initialState: [:], frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .app)
         direct.startSources()
         let pages: [any LoomPageView] = [direct.platformView, try view(row, rtl: false)]
-        XCTAssertFalse(pages[0] is LoomView)
+        XCTAssertFalse(pages[0] is LoomMacPageView)
         for (rightToLeft, x) in [(true, 74), (false, 6)] as [(Bool, CGFloat)] {
             LoomNavigationStage.turnPages(rightToLeft: rightToLeft)
             XCTAssertEqual(LoomNavigationStage.rightToLeft, rightToLeft)
@@ -142,7 +142,7 @@ final class LayoutDirectionTests: LoomUITestCase {
             Rect().frame(width: 30, height: 10).border(.red, leading: 2).flipsForRightToLeft().id("f")
         }
         """
-        func bar(_ view: LoomView, _ id: String) throws -> CGRect {
+        func bar(_ view: LoomMacPageView, _ id: String) throws -> CGRect {
             let layer = try XCTUnwrap(view.attachmentLayers(id: id).first)
             let rect = try XCTUnwrap(view.pageRect(id: id))
             return (layer.sublayers?.first?.frame ?? layer.convert(layer.bounds, to: view.layer)).offsetBy(dx: -rect.minX, dy: -rect.minY)
@@ -175,7 +175,7 @@ final class LayoutDirectionTests: LoomUITestCase {
             Rect().fill("blue").frame(width: 30, height: 20).cornerRadius(bottomLeading: 4).flipsForRightToLeft().id("f")
         }
         """
-        func corners(_ view: LoomView, _ id: String) throws -> CACornerMask {
+        func corners(_ view: LoomMacPageView, _ id: String) throws -> CACornerMask {
             let layer = try XCTUnwrap(view.attachmentLayers(id: id).first)
             return (layer.sublayers?.first ?? layer).maskedCorners
         }
@@ -261,8 +261,9 @@ final class LayoutDirectionTests: LoomUITestCase {
         for rtl in [false, true] {
             let v = try view(source, rtl: rtl)
             let r = v.rect(of: try XCTUnwrap(v.element(id: "pad")))
-            v.gestureMouseDown(CGPoint(x: r.minX + 10, y: r.midY))
-            XCTAssertTrue(v.gestureMouseDragged(CGPoint(x: r.minX + 30, y: r.midY)))
+            v.mouseDown(with: event(v, .leftMouseDown, CGPoint(x: r.minX + 10, y: r.midY)))
+            let point = CGPoint(x: r.minX + 30, y: r.midY)
+            XCTAssertTrue(v.pointer(6, at: point, window: point, flags: 0, [.double(v.dragThreshold)]))
             XCTAssertEqual(v.runtime.value(of: "moved")?.asDouble, rtl ? -20 : 20)
             XCTAssertEqual(v.runtime.value(of: "grab")?.asDouble, rtl ? 90 : 10)
         }
@@ -275,8 +276,8 @@ final class LayoutDirectionTests: LoomUITestCase {
             if e.storedDirection != 0 { marked += 1 }
             e.children.forEach(walk)
         }
-        walk(ltr.runtime.root)
+        walk(ltr.tree)
         XCTAssertEqual(marked, 0)
-        XCTAssertFalse(ltr.layoutEngine.rightToLeft)
+        XCTAssertFalse(ltr.isRightToLeftLayout)
     }
 }

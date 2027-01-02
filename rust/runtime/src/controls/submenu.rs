@@ -109,14 +109,22 @@ pub fn update(
             ..Default::default()
         };
     }
-    let moved = |row: usize| match previous.get(row).and_then(|e| e.id) {
-        Some(id) => entries.iter().position(|e| e.id == Some(id)),
-        None => Some(row),
+    let moved = |row: usize| {
+        let old = previous.get(row)?;
+        if let Some(id) = old.id {
+            return entries.iter().position(|e| e.id == Some(id));
+        }
+        if old.submenu && old.source.is_some() && !entries.get(row).is_some_and(|e| e.source == old.source) {
+            return entries.iter().position(|e| e.source == old.source);
+        }
+        Some(row)
     };
     let next_child = child.and_then(moved);
     let next_selection = selected.and_then(|row| {
         let old = previous.get(row)?;
-        if old.id.is_some() || old.source.is_some() || old.submenu || entries.len() == previous.len() {
+        if old.id.is_some() || old.source.is_some() || old.submenu
+            || entries.len() == previous.len() && entries[row].title == old.title
+        {
             return moved(row);
         }
         if entries.len() > previous.len() && entries[..=row] == previous[..=row] {

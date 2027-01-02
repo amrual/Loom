@@ -3,24 +3,6 @@ import LoomCore
 import LoomCoreAnimationCA
 import LoomGeometry
 
-extension LoomView {
-    func ancestorTransform(of e: Element) -> LoomTransform3D {
-        if e.kind == .media, let pose = rustPage?.mountedPose(e) { return pose }
-        var total = LoomTransform3D.identity
-        var x: Element? = e
-        while let element = x {
-            if let layer = element.renderObject as? LoomLayer {
-                let own = LoomTransform3D(layer.transform)
-                if !own.isIdentity { total = total.concatenating(own.anchored(at: layer.anchorPoint, in: unposedFrameInRoot(element))) }
-            }
-            x = element.parent
-        }
-        return total
-    }
-
-    func followAncestorTransforms(_ control: LoomNativeControl, _ e: Element) { applyNativePose(ancestorTransform(of: e), to: control) }
-}
-
 typealias LoomSlotPlay = (control: LoomNativeControl, place: CALayer?, pose: LoomTransform3D?, tracks: [LoomSlotTrack], anchor: CGPoint)
 
 extension LoomPlatformView {

@@ -187,11 +187,11 @@ final class ThemeColourTests: XCTestCase {
         XCTAssertEqual(rgba(try box()), [255, 0, 0, 255])
         XCTAssertEqual(rgba(try particle()), [0, 255, 0, 255])
 
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
         view.updateNow()
         func viewBox() throws -> CGColor { try XCTUnwrap((view.element(id: "box")?.renderObject as? CALayer)?.backgroundColor) }
         XCTAssertEqual(rgba(try viewBox()), [255, 0, 0, 255])
-        view.theme = mono
+        view.replaceTheme(mono)
         view.updateNow()
         XCTAssertEqual(rgba(try viewBox()), [76, 76, 76, 255])
     }

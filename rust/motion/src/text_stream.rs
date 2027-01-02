@@ -139,6 +139,12 @@ mod tests {
         assert!(is_numeric_update("\u{661} a", "\u{6f2}\u{66c}3 a"));
         assert!(is_numeric_update("الرصيد ٩٩٩", "الرصيد ١٬٠٠٠"));
         assert!(is_numeric_update("۹", "۱۰٫۵"));
+        assert!(is_numeric_update("بقي ١٢:٣٤", "بقي ١٢:٣٥"));
+        assert!(is_numeric_update("بقي ۱۲:۳۴", "بقي ۱۲:۳۵"));
+        assert!(is_numeric_update("Total: 9.5.", "Total: 1,204."));
+        assert!(!is_numeric_update("Downloading 42 MB", "Installing 42 MB"));
+        assert!(!is_numeric_update("Saved.", "Saved:"));
+        assert!(!is_numeric_update("Wait...", "Wait."));
         assert!(!is_numeric_update("5 files", "5 files"));
         assert!(!is_numeric_update("5 files", "5 pages"));
         assert!(!is_numeric_update("a.b", "a,b"));

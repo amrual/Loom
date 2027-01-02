@@ -241,9 +241,7 @@ impl From<Act> for LoomSplitAct {
             Act::Hold(frame) => place(20, 0, frame),
             Act::Mount(id, frame) => place(21, id, frame),
             Act::Cursor => make(22),
-            Act::Resize(point) => {
-                Self { frame: ControlRect { x: point.x, y: point.y, ..Default::default() }, ..make(23) }
-            }
+            Act::Resize(leading) => Self { leading, ..make(23) },
             Act::Fold(is_on) => Self { is_on, ..make(24) },
         }
     }
@@ -257,8 +255,6 @@ pub struct LoomSplitPlan {
     pub(crate) backdrop: ControlRect,
     pub(crate) state: LoomBridgeAnswer,
     pub(crate) acts: LoomBridgeAnswer,
-    pub(crate) resize_x: f64,
-    pub(crate) resize_y: f64,
     pub(crate) available: f64,
     pub(crate) current: u64,
     pub(crate) docked: u64,
@@ -271,7 +267,7 @@ pub struct LoomSplitPlan {
     pub(crate) has_slot: bool,
     pub(crate) has_backdrop: bool,
     pub(crate) has_accessory: bool,
-    pub(crate) asks_cursor: bool,
+    pub(crate) cursor_both: bool,
     pub(crate) cursor_left: bool,
 }
 
@@ -444,16 +440,13 @@ fn encode_acts(split: &mut Split) -> LoomBridgeAnswer {
 fn plan(split: &mut Split) -> LoomSplitPlan {
     let (slot, backdrop) = (split.slot(), split.backdrop());
     let handle = rect(split.handle());
-    let resize = split.resize_point(Point { x: handle.x + handle.width / 2., y: handle.y + handle.height / 2. });
-    let (asks_cursor, cursor_left) = split.resize_cursor(resize);
+    let (cursor_both, cursor_left) = split.resize_cursor(split.resize_x(handle.x + handle.width / 2.));
     LoomSplitPlan {
         handle,
         slot: slot.map(rect).unwrap_or_default(),
         backdrop: backdrop.map(rect).unwrap_or_default(),
         state: LoomBridgeAnswer::default(),
         acts: encode_acts(split),
-        resize_x: resize.x,
-        resize_y: resize.y,
         available: split.available(),
         current: split.current().unwrap_or(0),
         docked: split.docked().unwrap_or(0),
@@ -466,7 +459,7 @@ fn plan(split: &mut Split) -> LoomSplitPlan {
         has_slot: slot.is_some(),
         has_backdrop: backdrop.is_some(),
         has_accessory: split.has_accessory(),
-        asks_cursor,
+        cursor_both,
         cursor_left,
     }
 }
@@ -574,20 +567,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_plan_tells_the_resize_point_of_its_handle() {
+    fn the_plan_tells_the_cursor_of_its_handle() {
         let id = two_panes();
-        let left = tell(id, 0, host(false), LoomSplitAsk { kind: 9, ..Default::default() }, Some(&[LIVE; 2]), None);
+        let _ = tell(id, 0, host(false), LoomSplitAsk { kind: 4, mode: 1, ..Default::default() }, Some(&[LIVE; 2]), None);
+        let ask = || LoomSplitAsk { kind: 9, ..Default::default() };
+        let left = tell(id, 0, host(false), ask(), Some(&[LIVE; 2]), None);
         let _ = decode_acts(left.acts);
-        let middle = Point { x: left.handle.x + left.handle.width / 2., y: left.handle.y + left.handle.height / 2. };
-        assert_eq!([left.resize_x, left.resize_y], [middle.x, middle.y]);
-        assert_eq!(left.available, 700.);
-        let right = tell(id, 0, host(true), LoomSplitAsk::default(), Some(&[LIVE; 2]), None);
+        assert_eq!((left.available, left.cursor_both, left.cursor_left), (700., true, true));
+        let sized = |content_minimum| LoomSplitHost { list_minimum: 300., content_minimum, ..host(true) };
+        let right = tell(id, 0, sized(1.), ask(), Some(&[LIVE; 2]), None);
         let _ = decode_acts(right.acts);
-        let middle =
-            Point { x: right.handle.x + right.handle.width / 2., y: right.handle.y + right.handle.height / 2. };
-        let told = with(id, |split| split.resize_point(middle));
-        assert_eq!([right.resize_x, right.resize_y], [told.x, told.y]);
-        assert_eq!(right.resize_x, 1000. - middle.x);
+        let middle = right.handle.x + right.handle.width / 2.;
+        for (content_minimum, cursor_both) in [(middle - 1., true), (middle, false)] {
+            let right = tell(id, 0, sized(content_minimum), ask(), Some(&[LIVE; 2]), None);
+            let _ = decode_acts(right.acts);
+            assert_eq!((right.cursor_both, right.cursor_left), (cursor_both, false), "{content_minimum}");
+        }
     }
 
     #[test]

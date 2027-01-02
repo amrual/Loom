@@ -7,7 +7,7 @@ import LoomNavigation
 public typealias LoomSplitCursor = String
 
 extension LoomSplit.Host {
-    static let leftCursor = "resizeLeft", rightCursor = "resizeRight", laysOutAfterFrame = true
+    static let leftCursor = "resizeLeft", rightCursor = "resizeRight", bothCursor = "resizeLeftRight", laysOutAfterFrame = true
     static var reducesMotion: Bool { LoomView.input.reducesMotion }
 
     func beginHandleLiveResize(in view: LoomView) {

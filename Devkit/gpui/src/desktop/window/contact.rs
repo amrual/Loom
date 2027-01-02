@@ -21,6 +21,7 @@ pub(super) struct Change {
     dy: f32,
     source: Source,
     pending: bool,
+    pictures: bool,
     last: Instant,
 }
 
@@ -64,20 +65,42 @@ pub(super) fn flush_fling() {
     if HELD.get().is_some_and(|change| change.source == Source::Fling) { flush(); }
 }
 
+const ASYNC_PICTURE: u32 = 59;
+
 pub(super) fn batchable(reason: u32) -> bool {
     const PAGE_FLUSH: u32 = 52;
-    const ASYNC_PICTURE: u32 = 59;
     const REGISTERED_PICTURE: u32 = 64;
     const VIEW_RENDERED: u32 = 71;
     const ROW_MEMBERSHIP: u32 = 75;
     const RUNTIME_FLUSH: u32 = 107;
     const LAYER_BOUNDS: u32 = 110;
-    matches!(reason, PAGE_FLUSH | ASYNC_PICTURE | REGISTERED_PICTURE | VIEW_RENDERED..=ROW_MEMBERSHIP | RUNTIME_FLUSH..=LAYER_BOUNDS)
+    matches!(
+        reason,
+        PAGE_FLUSH
+            | ASYNC_PICTURE
+            | REGISTERED_PICTURE
+            | VIEW_RENDERED..=ROW_MEMBERSHIP
+            | RUNTIME_FLUSH..=LAYER_BOUNDS
+    )
+}
+
+pub(super) fn gather_without_cancel() -> bool {
+    if flight::gather_picture() { return true; }
+    let Some(change) = HELD.get() else { return false };
+    HELD.set(Some(Change { pictures: true, ..change }));
+    frame_log::count(frame_log::Work::Gathered);
+    true
 }
 
 pub(in crate::desktop) fn gather(reason: u32) -> bool {
     const SCROLL_REPORT: u32 = 51;
-    (reason == SCROLL_REPORT || batchable(reason)) && defer_until_refill()
+    const WINDOW_INPUT: u32 = 272;
+    if matches!(reason, SCROLL_REPORT | WINDOW_INPUT | 67 | 129..=133 | 139 | 140) && moving() {
+        frame_log::count(frame_log::Work::Gathered);
+        return true;
+    }
+    if reason == ASYNC_PICTURE && gather_without_cancel() { return true; }
+    batchable(reason) && defer_until_refill()
 }
 
 pub(in crate::desktop) fn moving() -> bool {
@@ -94,8 +117,15 @@ pub(super) fn defer_until_refill() -> bool {
 }
 
 pub(super) fn flush() {
-    let Some(Change { at, dy, source, pending, .. }) = HELD.take() else { return };
-    if pending { super::PENDING.with_borrow_mut(|p| p.updates = true); }
+    let Some(Change { at, dy, source, pending, pictures, .. }) = HELD.take() else { return };
+    if pending {
+        super::PENDING.with_borrow_mut(|p| { p.updates = true; p.scroll_only = false; });
+    } else if pictures {
+        super::PENDING.with_borrow_mut(|p| {
+            if !p.updates { p.scroll_only = true; }
+            p.updates = true;
+        });
+    }
     if dy == 0. { return; }
     if matches!(source, Source::Glide | Source::Fling) {
         step(at.x.into(), at.y.into(), 0., dy);
@@ -142,6 +172,12 @@ pub(in crate::desktop) fn drag_sheet(event: &gpui::TouchDragEvent, window: &mut 
         shown.scene = scene;
     }
     frame_log::asked(Why::Scroll);
+    #[cfg(feature = "redraw_log")]
+    {
+        super::redraw_log::ask("scroll_drag", 0, 0);
+        super::redraw_log::begin_frame(time);
+        super::redraw_log::set_way(super::redraw_log::Way::RustOnly);
+    }
     cx.notify(shown.view);
     NEXT.set(Some(shown));
     window.prevent_default();
@@ -247,14 +283,23 @@ pub(super) fn prepare(window: &mut Window, cx: &App) {
             {
                 super::RUST_PAGE.with_borrow_mut(|page| page.cancel_refill());
             }
-            flush();
             if let Some(change) = held {
-                HELD.set(Some(Change { dy: 0., pending: false, ..change }));
+                HELD.set(Some(Change { dy: 0., pending: false, pictures: false, ..change }));
+                if change.pending { super::PENDING.with_borrow_mut(|p| { p.updates = true; p.scroll_only = false; }); }
+                if change.dy != 0. {
+                    if matches!(change.source, Source::Glide | Source::Fling) {
+                        step(change.at.x.into(), change.at.y.into(), 0., change.dy);
+                    } else {
+                        input(|h| (h.scroll)(change.at.x.into(), change.at.y.into(), 0., change.dy, true, 0));
+                    }
+                }
             }
             let place = |window: &mut Window, cx: &mut App| {
                 super::loom_host_drawing();
                 frame_log::asked(Why::Scroll);
                 frame_log::count(frame_log::Work::Refill);
+                #[cfg(feature = "redraw_log")]
+                super::redraw_log::ask("refill", 0, 0);
                 super::restage_at(window, cx, Some(time));
             };
             if let Some((distance, ahead)) = travel {
@@ -307,8 +352,21 @@ pub(super) fn shift(at: Point<Pixels>, dx: f32, dy: f32, source: Source, window:
         send_at_rest(window, cx);
     }
     frame_log::asked(Why::Scroll);
+    #[cfg(feature = "redraw_log")]
+    {
+        super::redraw_log::ask("scroll_drag", 0, 0);
+        super::redraw_log::begin_frame(time);
+        super::redraw_log::set_way(super::redraw_log::Way::RustOnly);
+    }
     cx.notify(shown.view);
-    HELD.set(Some(Change { at, dy: previous.map_or(dy, |p| p.dy + dy), source, pending: previous.is_some_and(|p| p.pending), last: cx.background_executor().now() }));
+    HELD.set(Some(Change {
+        at,
+        dy: previous.map_or(dy, |p| p.dy + dy),
+        source,
+        pending: previous.is_some_and(|p| p.pending),
+        pictures: previous.is_some_and(|p| p.pictures),
+        last: cx.background_executor().now(),
+    }));
     super::gather_queued();
     shown.scene.accept_inline();
     if shown.paint == super::PaintState::Changed { shown.paint = super::PaintState::Current; }
@@ -777,8 +835,17 @@ fn portraits_of_new_rows_enter_while_they_wait_and_when_they_arrive_without_host
 }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
+#[test]
+fn arriving_pictures_in_a_fling_do_not_cancel_the_refill() {
+    let expected = scroll_rows(Source::Drag, false, false, true, false, RowBinding::Arriving);
+    let actual = scroll_rows(Source::Drag, false, false, false, false, RowBinding::Arriving);
+    assert_eq!(actual.len(), 5);
+    assert!(expected == actual);
+}
+
+#[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[derive(Clone, Copy, PartialEq)]
-enum RowBinding { Plain, Linked, Reserved, Vacant, Portraits, Photo, Resized, Hosted, Mounted, Icon, Vector, Button, Ring, Sparks, Frames(bool), Cold, Bare, Beside(bool), Redraw { night: bool, refresh: bool } }
+enum RowBinding { Plain, Linked, Reserved, Vacant, Portraits, Arriving, Photo, Resized, Hosted, Mounted, Icon, Vector, Button, Ring, Sparks, Frames(bool), Cold, Bare, Beside(bool), Redraw { night: bool, refresh: bool } }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[test]
@@ -1262,6 +1329,9 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
                     }
                     super::wake_from_host(1. / 60., 103);
                     super::settle(window, cx);
+                } else if binding == RowBinding::Arriving {
+                    super::redraw_from_host(ASYNC_PICTURE);
+                    super::settle(window, cx);
                 }
                 if redraw && painted == 101 {
                     let before = WHEELS.get();
@@ -1315,9 +1385,12 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
                 assert_eq!(total(Work::Redraw), if echo { 7 } else { 0 });
                 assert_eq!(total(Work::Window), if echo { 7 } else { 0 });
                 assert_eq!(total(Work::Replaced), if echo && picture { 100 } else { 0 });
-                assert_eq!(total(Work::Gathered), if busy { 2702 } else { 0 });
+                assert_eq!(total(Work::Gathered), if busy { 2702 } else if binding == RowBinding::Arriving { 100 } else { 0 });
                 assert_eq!(total(Work::Queued), 0);
             }
+        }
+        if binding == RowBinding::Arriving {
+            assert!(super::PENDING.with_borrow(|p| p.redraw_alone) || STAGING.get());
         }
         frame_log::system::open(false);
         if trackpad {
@@ -1380,7 +1453,7 @@ fn applying_a_held_drag_in_a_frame_does_not_ask_for_a_second_frame() {
     cx.update_window(handle, |_, window, cx| {
         window.draw(cx).clear(cx);
         CALLS.set((0, 0));
-        let change = Change { at: point(px(80.), px(80.)), dy: 5., source: Source::Drag, pending: false, last: cx.background_executor().now() };
+        let change = Change { at: point(px(80.), px(80.)), dy: 5., source: Source::Drag, pending: false, pictures: false, last: cx.background_executor().now() };
         HELD.set(Some(change));
         super::restage(window, cx);
         assert_eq!(CALLS.get(), (1, 1));
@@ -1429,7 +1502,7 @@ fn a_press_stops_the_held_glide_and_its_late_trackpad_steps() {
         ] {
             TEST_TIME.set(Some(1.05));
             MOMENTUM.set(super::Momentum::Moves(1.));
-            HELD.set(Some(Change { at: position, dy: 5., source: Source::Glide, pending: false, last: cx.background_executor().now() }));
+            HELD.set(Some(Change { at: position, dy: 5., source: Source::Glide, pending: false, pictures: false, last: cx.background_executor().now() }));
             window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button, position, click_count: 1, ..Default::default() }), cx);
             window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, click_count: 1, ..Default::default() }), cx);
             assert_eq!(MOVES.take(), [(true, 5.), (true, 0.)]);
@@ -1442,5 +1515,88 @@ fn a_press_stops_the_held_glide_and_its_late_trackpad_steps() {
     }).unwrap();
     super::STEP.set(None);
     TEST_TIME.set(None);
+    forget();
+}
+
+#[cfg(all(test, feature = "capture"))]
+#[test]
+fn rust_only_pace_and_clips_do_not_cancel_held_scroll_or_call_swift() {
+    use super::{PENDING, capture_context, forget, screen};
+    use gpui::{AnyWindowHandle, AppContext, point, px, size};
+    forget();
+    let mut cx = capture_context();
+    let handle: AnyWindowHandle = cx.open_headless_window(size(px(360.), px(800.)), screen).unwrap().into();
+    cx.update_window(handle, |_, window, cx| {
+        let change = Change {
+            at: point(px(80.), px(80.)),
+            dy: 5.,
+            source: Source::Drag,
+            pending: false,
+            pictures: false,
+            last: cx.background_executor().now(),
+        };
+        HELD.set(Some(change));
+        assert!(gather(51));
+        assert!(gather(132));
+        assert!(gather(67));
+        assert!(gather(140));
+        let after = HELD.get().unwrap();
+        assert!(!after.pending);
+        assert!(!after.pictures);
+        assert!(gather(59));
+        assert!(HELD.get().unwrap().pictures);
+        assert!(gather_without_cancel());
+        assert!(!HELD.get().unwrap().pending);
+        assert!(gather(71));
+        assert!(HELD.get().unwrap().pending);
+        PENDING.with_borrow_mut(|p| p.pace_wait = false);
+        super::pace_window(0.05, false);
+        assert!(!PENDING.with_borrow(|p| p.pace_wait));
+        super::pace_window(0.05, true);
+        assert!(PENDING.with_borrow(|p| p.pace_wait));
+        let _ = window;
+    }).unwrap();
+    forget();
+}
+
+#[cfg(all(test, feature = "capture"))]
+#[test]
+fn scroll_report_and_window_input_keep_scroll_only_and_suppress_noise_during_scroll() {
+    use super::{PENDING, capture_context, forget, screen};
+    use gpui::{AnyWindowHandle, AppContext, point, px, size};
+    forget();
+    let mut cx = capture_context();
+    let handle: AnyWindowHandle = cx.open_headless_window(size(px(360.), px(800.)), screen).unwrap().into();
+    cx.update_window(handle, |_, _, cx| {
+        assert!(super::requested(51, true));
+        assert!(PENDING.with_borrow(|p| p.updates && p.scroll_only && !p.redraw && !p.redraw_alone));
+        assert!(super::requested(272, true));
+        assert!(PENDING.with_borrow(|p| p.updates && p.scroll_only && !p.redraw && !p.redraw_alone));
+        assert!(super::requested(71, true));
+        assert!(PENDING.with_borrow(|p| p.updates && !p.scroll_only));
+        PENDING.take();
+        let change = Change {
+            at: point(px(80.), px(80.)),
+            dy: 5.,
+            source: Source::Drag,
+            pending: false,
+            pictures: false,
+            last: cx.background_executor().now(),
+        };
+        HELD.set(Some(change));
+        assert!(gather(51));
+        assert!(gather(272));
+        assert!(gather(132));
+        assert!(gather(67));
+        assert!(gather(140));
+        let after = HELD.get().unwrap();
+        assert!(!after.pending && !after.pictures);
+        assert!(gather(59));
+        let after = HELD.get().unwrap();
+        assert!(!after.pending && after.pictures);
+        HELD.set(Some(Change { dy: 0., ..after }));
+        flush();
+        assert!(PENDING.with_borrow(|p| p.updates && p.scroll_only && !p.redraw && !p.redraw_alone));
+    }).unwrap();
     forget();
 }

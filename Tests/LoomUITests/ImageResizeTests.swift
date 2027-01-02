@@ -5,7 +5,6 @@ import XCTest
 @testable import LoomUI
 
 final class ImageResizeTests: XCTestCase {
-    private var now: CFTimeInterval = 100
 
     private let source = """
     state columns = 4
@@ -19,26 +18,25 @@ final class ImageResizeTests: XCTestCase {
     }.id("scroll")
     """
 
-    private func grid(_ images: LoomImageSource) throws -> LoomView {
+    private func grid(_ images: LoomImageSource) throws -> LoomMacPageView {
         try make(source, NSRect(x: 0, y: 0, width: 400, height: 400), images)
     }
 
-    private func make(_ source: String, _ frame: NSRect, _ images: LoomImageSource) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, images: images)
-        view.renderer.imageResizeClock = { [unowned self] in now }
+    private func make(_ source: String, _ frame: NSRect, _ images: LoomImageSource) throws -> LoomMacPageView {
+        let view = openPage(document: try LoomCompiler.compile(source), frame: frame, images: images)
         view.updateNow()
         return view
     }
 
-    private func setColumns(_ columns: Int, _ view: LoomView) {
+    private func setColumns(_ columns: Int, _ view: LoomMacPageView) {
         set(view, "columns", .int(columns))
     }
 
-    private func layer(_ index: Int, _ view: LoomView) -> ImageLayer? {
-        view.element(id: "tile\(index)")?.renderObject as? ImageLayer
+    private func layer(_ index: Int, _ view: LoomMacPageView) -> CALayer? {
+        view.attachmentLayer(id: "tile\(index)")
     }
 
-    private func created(_ view: LoomView) -> [Int] { (0..<400).filter { layer($0, view) != nil } }
+    private func created(_ view: LoomMacPageView) -> [Int] { (0..<400).filter { layer($0, view) != nil } }
 
     private func isNear(_ index: Int, columns: Int, offset: CGFloat = 0, margin: CGFloat = 200) -> Bool {
         let side = 400 / CGFloat(columns)
@@ -50,9 +48,8 @@ final class ImageResizeTests: XCTestCase {
 
     private func names(_ tiles: [Int]) -> [String] { tiles.map { "peer:\($0)" }.sorted() }
 
-    private func passThePause(_ view: LoomView) {
-        now += LoomPipelineHost.imageResizePause
-        view.renderer.updatePostponedImages()
+    private func passThePause(_ view: LoomMacPageView) {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
     }
 
     func testTilesAwayFromTheScreenKeepTheirPictureUntilTheGridStopsResizing() throws {
@@ -75,7 +72,7 @@ final class ImageResizeTests: XCTestCase {
         XCTAssertTrue(images.loads.allSatisfy { $0.size == CGSize(width: 200, height: 200) })
     }
 
-    private func gridWithTilesThatStayAway(_ images: FakeImageSource) throws -> (view: LoomView, away: [Int]) {
+    private func gridWithTilesThatStayAway(_ images: FakeImageSource) throws -> (view: LoomMacPageView, away: [Int]) {
         let view = try grid(images)
         setColumns(6, view)
         passThePause(view)
@@ -132,10 +129,10 @@ final class ImageResizeTests: XCTestCase {
         XCTAssertEqual(waiting, created(view).filter { $0 * 50 + 5 >= 400 })
         XCTAssertGreaterThan(waiting.count, 2)
         let scroll = try XCTUnwrap(view.element(id: "scroll"))
-        let renders = view.renderer.renders
+        let renders = view.renderPasses
         images.loads = []
         view.scroll(scroll, by: 60)
-        XCTAssertEqual(view.renderer.renders, renders)
+        XCTAssertEqual(view.renderPasses, renders)
         XCTAssertEqual(names(images), names(Array(waiting.prefix(2))))
         XCTAssertTrue(images.loads.allSatisfy { $0.size.width == 80 })
     }
@@ -143,7 +140,6 @@ final class ImageResizeTests: XCTestCase {
     func testWaitingPicturesLoadByThemselvesAndStayBehindTheVisibleOnes() throws {
         let images = PrioritySource()
         let view = try grid(images)
-        view.renderer.imageResizeClock = CACurrentMediaTime
         images.visible = [:]
         setColumns(2, view)
         let far = created(view).filter { !isNear($0, columns: 2) }
@@ -196,7 +192,7 @@ final class ImageResizeTests: XCTestCase {
         """, NSRect(x: 0, y: 0, width: 100, height: 100), images)
         XCTAssertEqual(images.loads.map(\.size.width), [40])
         set(view, "large", .bool(true))
-        let picture = try XCTUnwrap(view.element(id: "picture")?.renderObject as? ImageLayer)
+        let picture = try XCTUnwrap(view.attachmentLayer(id: "picture"))
         XCTAssertTrue(picture.contents as AnyObject? === FakeImageSource.image("peer:1"))
         XCTAssertEqual(images.loads.map(\.size.width), [40])
         passThePause(view)

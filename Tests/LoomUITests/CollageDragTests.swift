@@ -2,34 +2,39 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class CollageDragTests: LoomUITestCase {
     func testDragReadsTheHeldModifiers() throws {
-        let view = try hostedView("""
+        let view = try hostedPage("""
         state mods = nil
         state free = nil
         Rect().frame(width: 80, height: 60).onDrag { mods = modifiers; free = contains(modifiers, "shift") }.id("tile")
         """)
         let frame = view.absoluteFrame(try XCTUnwrap(view.element(id: "tile")))
-        view.gestureMouseDown(CGPoint(x: frame.minX + 10, y: frame.minY + 10))
-        XCTAssertTrue(view.gestureMouseDragged(CGPoint(x: frame.minX + 30, y: frame.minY + 20)))
-        XCTAssertEqual(view.runtime.value(of: "mods"), LoomView.keyModifiers(LoomModifierFlags(NSEvent.modifierFlags)))
-        XCTAssertEqual(view.runtime.value(of: "free"), .bool(NSEvent.modifierFlags.contains(.shift)))
+        let down = CGPoint(x: frame.minX + 10, y: frame.minY + 10)
+        view.pointer(0, at: down, window: view.convert(down, to: nil), flags: LoomPlatformView.input.modifiers.rawValue, [.int(1)])
+        let drag = CGPoint(x: frame.minX + 30, y: frame.minY + 20)
+        XCTAssertTrue(view.pointer(6, at: drag, window: view.convert(drag, to: nil), flags: LoomPlatformView.input.modifiers.rawValue, [.double(view.dragThreshold)]))
+        XCTAssertEqual(view.runtime.value(of: "mods"), LoomMacPageView.keyModifiers(LoomPlatformView.input.modifiers))
+        XCTAssertEqual(view.runtime.value(of: "free"), .bool(LoomPlatformView.input.modifiers.contains(.shift)))
     }
 
     func testDragReportsTheGrabPointInTheViewsOwnCoordinates() throws {
-        let view = try hostedView("""
+        let view = try hostedPage("""
         state gx = -1
         state gy = -1
         state last = false
         ZStack(alignment: .topLeading) { VStack(spacing: 0) { Rect().frame(width: 80, height: 60).onDrag { gx = x; gy = y; last = ended }.id("tile") }.padding(leading: 100, top: 50) }
         """)
-        view.gestureMouseDown(CGPoint(x: 130, y: 70))
-        XCTAssertTrue(view.gestureMouseDragged(CGPoint(x: 150, y: 90)))
+        let down = CGPoint(x: 130, y: 70)
+        view.pointer(0, at: down, window: view.convert(down, to: nil), flags: LoomPlatformView.input.modifiers.rawValue, [.int(1)])
+        let drag = CGPoint(x: 150, y: 90)
+        XCTAssertTrue(view.pointer(6, at: drag, window: view.convert(drag, to: nil), flags: LoomPlatformView.input.modifiers.rawValue, [.double(view.dragThreshold)]))
         XCTAssertEqual(view.runtime.value(of: "gx")?.asDouble, 30)
         XCTAssertEqual(view.runtime.value(of: "gy")?.asDouble, 20)
-        XCTAssertTrue(view.gestureMouseUp(CGPoint(x: 160, y: 95)))
+        let up = CGPoint(x: 160, y: 95)
+        XCTAssertTrue(view.pointer(1, at: up, window: view.convert(up, to: nil), flags: LoomPlatformView.input.modifiers.rawValue, [.null, .bool(false), .int(1)]))
         XCTAssertEqual(view.runtime.value(of: "gx")?.asDouble, 30, "the grab point stays the mouse-down point")
         XCTAssertEqual(view.runtime.value(of: "last"), .bool(true))
     }
@@ -103,17 +108,20 @@ final class CollageDragTests: LoomUITestCase {
     """
 
     func testCollageTileLiftsShrinksAroundTheGrabPointAndReorders() throws {
-        let view = try hostedView(CollageDragTests.collage)
-        view.gestureMouseDown(CGPoint(x: 100, y: 50))
-        XCTAssertTrue(view.gestureMouseDragged(CGPoint(x: 120, y: 60)))
+        let view = try hostedPage(CollageDragTests.collage)
+        let down = CGPoint(x: 100, y: 50)
+        view.pointer(0, at: down, window: view.convert(down, to: nil), flags: LoomPlatformView.input.modifiers.rawValue, [.int(1)])
+        let drag = CGPoint(x: 120, y: 60)
+        XCTAssertTrue(view.pointer(6, at: drag, window: view.convert(drag, to: nil), flags: LoomPlatformView.input.modifiers.rawValue, [.double(view.dragThreshold)]))
         let tile = try XCTUnwrap(view.element(id: "t0"))
         XCTAssertEqual(tile.frame.size, CGSize(width: 150, height: 150))
         let l = try XCTUnwrap(tile.renderObject as? CALayer)
         XCTAssertEqual(l.frame.minX, 20 - (150 - 200) * 100 / 200, accuracy: 0.01, "shrinks around the grab point like legacy fitted(150)")
         XCTAssertEqual(l.frame.minY, 10 - (150 - 200) * 50 / 200, accuracy: 0.01)
-        let other = try XCTUnwrap(view.element(id: "t1")?.renderObject as? CALayer)
+        let other = try XCTUnwrap(view.attachmentLayer(id: "t1"))
         XCTAssertEqual(other.frame.origin, CGPoint(x: 202, y: 0), "the other tiles stay put while dragging, as legacy")
-        XCTAssertTrue(view.gestureMouseUp(CGPoint(x: 300, y: 150)))
+        let up = CGPoint(x: 300, y: 150)
+        XCTAssertTrue(view.pointer(1, at: up, window: view.convert(up, to: nil), flags: LoomPlatformView.input.modifiers.rawValue, [.null, .bool(false), .int(1)]))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "order"), .list([.int(2), .int(1), .int(0)]))
         let moved = try XCTUnwrap(view.element(id: "t0"))
@@ -122,13 +130,13 @@ final class CollageDragTests: LoomUITestCase {
     }
 
     func testMovingAKeyLastRaisesItsLayerAboveTheOthers() throws {
-        let view = try hostedView("""
+        let view = try hostedPage("""
         state order = [0, 1, 2]
         ZStack(alignment: .topLeading) {
             for slot in order key slot { Rect().fill("#3a6ea5").frame(width: 100, height: 100).offset(x: slot * 40).id("r" + str(slot)) }
         }.frame(width: 300, height: 100).id("host")
         """)
-        let r0 = try XCTUnwrap(view.element(id: "r0")?.renderObject as? CALayer)
+        let r0 = try XCTUnwrap(view.attachmentLayer(id: "r0"))
         let host = try XCTUnwrap(r0.superlayer)
         XCTAssertTrue(host.sublayers?.first === r0)
         view.runtime.set("order", .list([.int(1), .int(2), .int(0)]))

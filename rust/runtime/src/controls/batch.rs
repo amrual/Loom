@@ -168,6 +168,14 @@ impl Target {
         }
     }
 
+    pub(crate) fn keeps_window_still(&self) -> bool {
+        self.control.kind == Kind::Field
+            || self.is_picker
+            || !self.control.disabled && self.on_drag.is_some()
+            || self.scrolls_content()
+            || self.control.interactive()
+    }
+
     fn scrolls_content(&self) -> bool {
         self.scroll.is_some_and(|s| s.furthest > 0.) && !(self.scroll_policy.pager && self.control.disabled)
     }
@@ -2656,7 +2664,20 @@ impl Controls {
     }
 
     pub fn steps_move(&self, time: f64) -> bool {
-        self.edge.is_some() || self.step_wake(time).is_some_and(|wait| wait <= crate::display::FRAME)
+        self.edge.as_ref().is_some_and(|edge| !edge.is_held())
+            || self.step_wake(time).is_some_and(|wait| wait <= crate::display::FRAME)
+    }
+
+    pub(crate) fn edge_due(&self) -> Option<f64> {
+        self.edge.as_ref().and_then(super::edge::Edge::due)
+    }
+
+    pub(crate) fn settling_bounce(&self) -> Option<(u32, loom_motion::GlidePlan)> {
+        self.edge.as_ref().and_then(super::edge::Edge::settling_bounce)
+    }
+
+    pub(crate) fn non_edge_steps_move(&self, time: f64) -> bool {
+        self.step_wake(time).is_some_and(|wait| wait <= crate::display::FRAME)
     }
 
     pub fn thumbs(&mut self, time: f64) -> Vec<(InstanceId, ThumbLook)> {

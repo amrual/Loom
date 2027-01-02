@@ -26,7 +26,7 @@ pub enum Act {
     Hold(Rect),
     Mount(u64, Rect),
     Cursor,
-    Resize(Point),
+    Resize(f64),
     Fold(bool),
     Forget(u64),
 }
@@ -297,18 +297,18 @@ impl Split {
             self.acts.push(Act::Cursor);
         }
         if dragged.resizes {
-            let raw = dragged.point;
+            let raw = dragged.x;
             match self.host.column_minimums {
                 Some(minimums) if !self.host.folds => {
                     let fixed = self.current_accessory_width();
                     let maximum = self.host.size.width - minimums.content - fixed;
-                    let width = min(max(raw.x - fixed, minimums.list), maximum);
-                    self.acts.push(Act::Resize(Point { x: width.round(), y: raw.y }));
+                    let width = min(max(raw - fixed, minimums.list), maximum);
+                    self.acts.push(Act::Resize(width.round()));
                 }
                 Some(_) => {}
                 None => self.acts.push(Act::Resize(raw)),
             }
-            self.acts.extend(self.folds_at(raw.x).map(Act::Fold));
+            self.acts.extend(self.folds_at(raw).map(Act::Fold));
         }
     }
 

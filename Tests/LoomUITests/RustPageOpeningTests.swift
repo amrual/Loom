@@ -31,17 +31,17 @@ final class RustPageOpeningTests: VisibleWindowTestCase {
     }
 
     private func open(width: CGFloat = 240, theme: LoomTheme = .light) throws -> Opening {
-        weak var closed: LoomView?
+        weak var closed: LoomMacPageView?
         let opening = try autoreleasepool {
-            let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, initialState: rows, frame: CGRect(x: 0, y: 0, width: width, height: 300), trust: .app, rendersInitially: false)
+            let view = openPage(document: try LoomCompiler.compile(source), theme: theme, initialState: rows, frame: CGRect(x: 0, y: 0, width: width, height: 300), trust: .app, rendersInitially: false)
             closed = view
             let window = makeWindow(view)
             window.orderFrontRegardless()
             defer { window.contentView = nil; window.close() }
             view.updateNow()
             CATransaction.flush()
-            let layouts = view.textSystem.layouts
-            return Opening(layouts: layouts, picture: try coreAnimationImage(of: XCTUnwrap(view.layer)), isLive: view.rustPage != nil)
+            let layouts = view.text.layouts
+            return Opening(layouts: layouts, picture: try coreAnimationImage(of: XCTUnwrap(view.layer)), isLive: view.isLive)
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertNil(closed, "nothing but the opening's own cache may keep the layouts")
@@ -49,7 +49,7 @@ final class RustPageOpeningTests: VisibleWindowTestCase {
         return opening
     }
 
-    private func picture(_ view: LoomView) throws -> Data? {
+    private func picture(_ view: LoomMacPageView) throws -> Data? {
         view.updateNow()
         CATransaction.flush()
         return try coreAnimationImage(of: XCTUnwrap(view.layer)).tiffRepresentation
@@ -83,17 +83,17 @@ final class RustPageOpeningTests: VisibleWindowTestCase {
 
     func testAPageThatChangedItsThemeKeepsItsColorsWhenAnotherOpensInTheOldOne() throws {
         let light = try open(), dark = try open(theme: .dark)
-        let stays = LoomView(document: try LoomCompiler.compile(source), theme: .light, initialState: rows, frame: CGRect(x: 0, y: 0, width: 240, height: 300), trust: .app, rendersInitially: false)
+        let stays = openPage(document: try LoomCompiler.compile(source), theme: .light, initialState: rows, frame: CGRect(x: 0, y: 0, width: 240, height: 300), trust: .app, rendersInitially: false)
         let window = makeWindow(stays)
         window.orderFrontRegardless()
         defer { window.contentView = nil; window.close() }
         XCTAssertEqual(try picture(stays), bytes(light))
-        stays.theme = .dark
+        stays.replaceTheme(.dark)
         XCTAssertEqual(try picture(stays), bytes(dark))
         XCTAssertEqual(bytes(try open()), bytes(light))
-        stays.setDeveloperRasterScale(3)
+        _ = stays.prepareScale(.init(percent: 100, backing: 3))
         _ = try picture(stays)
-        stays.setDeveloperRasterScale(nil)
+        _ = stays.prepareScale(.init(percent: 100, backing: window.backingScaleFactor))
         XCTAssertEqual(try picture(stays), bytes(dark))
     }
 }

@@ -767,6 +767,64 @@ fn every_row_selected_takes_the_table_and_leaves_a_paragraph() {
     assert_eq!(grid(&editor).len(), 2);
 }
 
+fn row_spanning(span: u32) -> Block {
+    let mut block = table(["tall", "top"]);
+    let Kind::Table(table) = &mut block.kind else { unreachable!() };
+    table.rows[0].cells[0].row_span = span;
+    let extra = |id: &str, cells: Vec<Cell>| Row { id: BlockId(id.into()), height: None, cells };
+    let template = table.rows[0].cells[1].clone();
+    let cell = |id: &str, text: &str| {
+        let mut cell = template.clone();
+        cell.id = BlockId(id.into());
+        cell.blocks = vec![paragraph(&format!("{id}p"), text)];
+        cell
+    };
+    table.rows.push(extra("r1", vec![cell("c1", "mid")]));
+    if span >= 3 {
+        table.rows.push(extra("r2", vec![cell("c2", "end")]));
+    } else {
+        table.rows.push(extra("r2", vec![cell("c2a", "left"), cell("c2b", "right")]));
+    }
+    block
+}
+
+#[test]
+fn deleting_rows_shrinks_and_moves_cells_that_span_them() {
+    let mut top = editor(vec![row_spanning(2)], 0, 0);
+    let table_id = top.document().blocks[0].id.clone();
+    top.execute(Command::SelectTable { table: table_id.clone(), columns: false, first: 0, last: 0 });
+    top.execute(Command::DeleteRows);
+    assert_eq!(grid(&top), [vec![(1, 1), (1, 1)], vec![(1, 1), (1, 1)]]);
+    assert_eq!(shape(&top.document().blocks), "table('tall'|'mid'|'left'|'right')");
+    let Kind::Table(table) = &top.document().blocks[0].kind else { panic!("a table") };
+    assert!(table.rows[0].cells.iter().all(|cell| cell.header));
+    top.execute(Command::Undo);
+    assert_eq!(grid(&top), [vec![(1, 2), (1, 1)], vec![(1, 1)], vec![(1, 1), (1, 1)]]);
+
+    let mut middle = editor(vec![row_spanning(2)], 0, 0);
+    middle.execute(Command::SelectTable { table: table_id.clone(), columns: false, first: 1, last: 1 });
+    middle.execute(Command::DeleteRows);
+    assert_eq!(grid(&middle), [vec![(1, 1), (1, 1)], vec![(1, 1), (1, 1)]]);
+    assert_eq!(shape(&middle.document().blocks), "table('tall'|'top'|'left'|'right')");
+
+    let mut many = editor(vec![row_spanning(3)], 0, 0);
+    many.execute(Command::SelectTable { table: table_id.clone(), columns: false, first: 0, last: 1 });
+    many.execute(Command::DeleteRows);
+    assert_eq!(grid(&many), [vec![(1, 1), (1, 1)]]);
+    assert_eq!(shape(&many.document().blocks), "table('tall'|'end')");
+    let Kind::Table(table) = &many.document().blocks[0].kind else { panic!("a table") };
+    assert!(table.rows[0].cells.iter().all(|cell| cell.header));
+
+    let mut two = row_spanning(2);
+    let Kind::Table(table) = &mut two.kind else { unreachable!() };
+    table.rows.pop();
+    let mut last = editor(vec![two], 0, 0);
+    last.execute(Command::SelectTable { table: table_id, columns: false, first: 1, last: 1 });
+    last.execute(Command::DeleteRows);
+    assert_eq!(grid(&last), [vec![(1, 1), (1, 1)]]);
+    assert_eq!(shape(&last.document().blocks), "table('tall'|'top')");
+}
+
 #[test]
 fn a_colour_goes_to_the_selected_column_and_typing_drops_the_selection() {
     let mut editor = editor(vec![table(["a", "b"])], 0, 0);

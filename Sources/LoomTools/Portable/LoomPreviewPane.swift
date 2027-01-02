@@ -1,7 +1,7 @@
 import Foundation
 import LoomCompiler
 import LoomCore
-import LoomUI
+@_spi(LoomTools) import LoomUI
 
 public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
     private static let compileQueue = DispatchQueue(label: "LoomPreviewPane.compile", qos: .userInitiated)
@@ -9,7 +9,7 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
     private static let gateDocument = Result { try LoomCompiler.compile(EditorChromeDocuments.consentGate, trust: .app) }
 
     public private(set) var configuration: LoomEditorConfiguration
-    public private(set) var preview: LoomView?
+    public private(set) var preview: LoomChromePage?
     public var onChange: (() -> Void)?
     public var maxTreeRows = 400
     public var error: String? { session.error }
@@ -23,7 +23,7 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 
     private let eventLog = LoomPreviewEventLog()
     private var session = LoomPreviewSessionState<EditorCompilation>(source: { $0.source })
-    private(set) var consentGate: LoomView?
+    private(set) var consentGate: LoomChromePage?
     private var revision = 0
     private var pendingCompile: DispatchWorkItem?
     private var pendingNotify = false
@@ -122,15 +122,27 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 
     private func show(_ document: Document) {
         closeGate()
+        #if !LOOM_PORTABLE
+        guard configuration.trust == .app else { return stopPreview() }
+        #endif
         if let preview {
             configuration.documentScope?.detach(preview.runtime)
+            #if LOOM_PORTABLE
             preview.update(context: configuration.context, document: document)
+            #else
+            preview.reload(context: configuration.context, document: document)
+            #endif
             _ = configuration.documentScope?.attach(preview.runtime)
             return
         }
+        #if LOOM_PORTABLE
         let view = LoomView(document: document, context: configuration.context, initialState: configuration.initialState, frame: previewFrame,
                             images: configuration.images, media: configuration.media, trust: configuration.trust, rendersInitially: false)
         view.routesKeys = true
+        #else
+        let view = LoomMacPageView.chrome(document, context: configuration.context, state: configuration.initialState, frame: previewFrame,
+                                          images: configuration.images, media: configuration.media)
+        #endif
         view.onEmit = { [weak self] name, arguments in self?.record(name, arguments) }
         view.onUpdate = { [weak self] _ in self?.notifySoon() }
         _ = configuration.documentScope?.attach(view.runtime)
@@ -158,7 +170,11 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 
     private func openGate() {
         guard let document = try? Self.gateDocument.get() else { return }
+        #if LOOM_PORTABLE
         let gate = LoomView(document: document, context: gateContext, frame: bounds, trust: .app, rendersInitially: false)
+        #else
+        let gate = LoomMacPageView.chrome(document, context: gateContext, frame: bounds)
+        #endif
         gate.onEmit = { [weak self] name, _ in
             if name == "review" { self?.reviewConsent() }
         }
@@ -179,7 +195,7 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 #endif
     }
 
-    private func stage(_ view: LoomView?) {
+    private func stage(_ view: LoomChromePage?) {
         if let view { addSubview(view) } else { preview?.removeFromSuperview() }
     }
 
@@ -234,20 +250,17 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
     }
 
     public var treeRows: [LoomPreviewTreeRow] {
+        #if LOOM_PORTABLE
         guard let preview, let root = preview.runtime.root else { return [] }
+        let frame = preview.renderedFrame
+        #else
+        guard let root = preview?.automationElements else { return [] }
+        let frame = \Element.frame as (Element) -> CGRect
+        #endif
         return EditorTreeModel.rows(root: root, limit: maxTreeRows) { element, index, depth in
-            LoomPreviewTreeRow(index: index, depth: depth, kind: "\(element.kind)", identifier: element.style.id, frame: preview.renderedFrame(element),
-                               layers: Self.layerCount(element), flags: EditorTreeModel.flags(element))
+            LoomPreviewTreeRow(index: index, depth: depth, kind: "\(element.kind)", identifier: element.style.id, frame: frame(element),
+                               layers: 0, flags: EditorTreeModel.flags(element))
         }
-    }
-
-    private static func layerCount(_ element: Element) -> Int {
-#if LOOM_PORTABLE
-        return 0
-#else
-        func count(_ layer: CALayer) -> Int { 1 + (layer.sublayers ?? []).reduce(0) { $0 + count($1) } }
-        return (element.renderObject as? CALayer).map(count) ?? element.children.reduce(0) { $0 + layerCount($1) }
-#endif
     }
 
     private func stopPreview() {

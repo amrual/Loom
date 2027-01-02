@@ -248,7 +248,7 @@ public extension NavigationBarStyle {
     static var loadBundled: (() -> Document)?
     static var blurEnabled: () -> Bool = { false }
     private struct Bar {
-        weak var view: LoomView?
+        weak var view: LoomChromePage?
         weak var owner: LoomScreenHost?
     }
 
@@ -266,7 +266,11 @@ public extension NavigationBarStyle {
         for bar in bars {
             guard let view = bar.view else { continue }
             let document = skinned?(base, bar.owner) ?? base
+            #if LOOM_PORTABLE
             view.update(context: context(), document: document)
+            #else
+                        view.reload(context: context(), document: document)
+            #endif
             view.updateNow()
         }
     }
@@ -277,8 +281,12 @@ public extension NavigationBarStyle {
         return context
     }
 
-    internal static func surface(document: Document = ContainerLayout.document, frame: CGRect = .zero) -> LoomView {
+    internal static func surface(document: Document = ContainerLayout.document, frame: CGRect = .zero) -> LoomChromePage {
+#if LOOM_PORTABLE
         let view = LoomView(document: document, context: context(), frame: frame, trust: .app, rendersInitially: false)
+#else
+        let view = LoomMacPageView.chrome(document, context: context(), frame: frame)
+#endif
         view.backgroundToken = "clear"
         view.acceptsFocus = false
         if document == ContainerLayout.document {
@@ -287,7 +295,7 @@ public extension NavigationBarStyle {
         return view
     }
 
-    static func make(owner: LoomScreenHost? = nil, slots: @escaping () -> NavigationBarSlots?) -> LoomView {
+    static func make(owner: LoomScreenHost? = nil, slots: @escaping () -> NavigationBarSlots?) -> LoomChromePage {
         let base = bundled
         let view = surface(document: skinned?(base, owner) ?? base)
         bars.removeAll { $0.view == nil }
@@ -332,7 +340,7 @@ public extension LoomPageView {
 
 open class LoomScreenHost: LoomController {
     public internal(set) var page: LoomPage<LoomPlatformView>?
-    weak var pageContent: LoomView? {
+    weak var pageContent: LoomChromePage? {
         didSet {
             navigationBarSurface = nil
             trailingPane = nil
@@ -346,9 +354,9 @@ open class LoomScreenHost: LoomController {
         pageContent?.clipCorners(to: radius)
     }
 
-    weak var trailingPane: LoomView?
+    weak var trailingPane: LoomChromePage?
     var trailingInset: CGFloat?
-    public internal(set) weak var navigationBarSurface: LoomView?
+    public internal(set) weak var navigationBarSurface: LoomChromePage?
     var mountedSlots = NavigationBarSlots()
     #if LOOM_PORTABLE
     var pageMotion: LoomFrameMotion? { didSet { oldValue.map(LoomHostMotion.stop); pageMotion.map(LoomHostMotion.play) } }
@@ -538,7 +546,7 @@ extension LoomScreenHost: LoomSplitTrailingOwner {
         return navigation.controller !== self
     }
     public var splitOwnerNavigationMinY: CGFloat { navigationController?.view.frame.minY ?? 0 }
-    public func splitTrailingHost(reservedWidth: CGFloat?) -> LoomView? {
+    public func splitTrailingHost(reservedWidth: CGFloat?) -> LoomChromePage? {
         guard let navigation = navigationController, navigation.stack.firstIndex(of: self) != nil else { return nil }
         return navigation.trailingContentHost(for: self, reservedWidth: reservedWidth)
     }

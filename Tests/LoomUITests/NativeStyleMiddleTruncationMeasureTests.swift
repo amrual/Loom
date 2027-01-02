@@ -20,8 +20,7 @@ final class NativeStyleMiddleTruncationMeasureTests: XCTestCase {
 
     private func measured(_ theme: LoomTheme, width: Int, limit: Int) throws -> [[Double]] {
         let document = try Document(data: LoomCompiler.compile(source(width: width, limit: limit), trust: .app).encoded())
-        let view = LoomView(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app, rendersInitially: false)
-        view.shapesOffMain = false
+        let view = openPage(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app, rendersInitially: false)
         view.updateNow()
         return try XCTUnwrap(view.element(id: "sizes")?.style.text).components(separatedBy: ";").map { try $0.split(separator: " ").map { try XCTUnwrap(Double($0)) } }
     }

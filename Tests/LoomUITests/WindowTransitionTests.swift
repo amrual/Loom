@@ -48,8 +48,8 @@ final class WindowTransitionTests: LoomUITestCase {
 
     func testAnOverlayTakesKeyOnlyWhenAsked() throws {
         let frame = CGRect(x: 0, y: 0, width: 200, height: 200)
-        let quiet = LoomOverlayWindow(document: try Self.fixture(), screenFrame: frame)
-        let opening = LoomOverlayWindow(document: try Self.fixture(), screenFrame: frame)
+        let quiet = try XCTUnwrap(LoomOverlayWindow(document: try Self.fixture(), screenFrame: frame))
+        let opening = try XCTUnwrap(LoomOverlayWindow(document: try Self.fixture(), screenFrame: frame))
         windows += [quiet.window, opening.window]
         quiet.show(above: nil)
         opening.show(above: nil, takesKey: true)
@@ -80,7 +80,7 @@ final class WindowTransitionTests: LoomUITestCase {
             for titlebar: CGFloat in [0, 28] {
                 let setup = Self.setup(opening: opening, titlebar: titlebar)
                 let oracle = setup.oracle
-                let view = LoomView(document: try Self.fixture(), initialState: setup.state, frame: CGRect(origin: .zero, size: setup.overlay.size), trust: .user)
+                let view = openPage(document: try Self.fixture(), initialState: setup.state, frame: CGRect(origin: .zero, size: setup.overlay.size), trust: .user)
                 view.updateNow()
                 func element(_ id: String) throws -> (CGRect, LoomKeyframes) {
                     let e = try XCTUnwrap(view.element(id: id), id)
@@ -149,9 +149,10 @@ final class WindowTransitionTests: LoomUITestCase {
     @MainActor func sampleLiveContent(opening: Bool) throws {
         let setup = Self.setup(opening: opening, titlebar: 28)
         let oracle = setup.oracle
-        let view = LoomView(document: try Self.fixture(), initialState: setup.state, frame: CGRect(origin: .zero, size: setup.overlay.size), trust: .user, rendersInitially: false)
+        let view = openPage(document: try Self.fixture(), initialState: setup.state, frame: CGRect(origin: .zero, size: setup.overlay.size), trust: .user, rendersInitially: false)
         let window = keepWindow(view, frame: CGRect(origin: .zero, size: setup.overlay.size))
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 240))
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 240)
         let contentRect = try XCTUnwrap(view.element(id: "content").map { view.rect(of: $0) })
         let live = NSView(frame: contentRect)
         live.wantsLayer = true
@@ -160,12 +161,12 @@ final class WindowTransitionTests: LoomUITestCase {
         window.displayIfNeeded()
         CATransaction.flush()
         var finished = false
-        XCTAssertTrue(view.mirrorKeyframes(of: "content", onto: live, holdsLastFrame: true) { finished = true })
+        XCTAssertTrue(view.playKeyframes(of: "content", onto: live, holdsLastFrame: true) { finished = true })
         CATransaction.flush()
         let liveLayer = try XCTUnwrap(live.layer)
         let upward = liveLayer.convert(CGPoint(x: 0, y: 1), to: liveLayer.superlayer).y < liveLayer.convert(CGPoint.zero, to: liveLayer.superlayer).y
-        let bubbleLayer = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? CALayer)
-        let shadowLayer = try XCTUnwrap(view.element(id: "shadow")?.renderObject as? CALayer)
+        let bubbleLayer = try XCTUnwrap(view.attachmentLayer(id: "bubble"))
+        let shadowLayer = try XCTUnwrap(view.attachmentLayer(id: "shadow"))
         let root = try XCTUnwrap(view.layer)
         let count = oracle.frames.count
         func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
@@ -176,8 +177,8 @@ final class WindowTransitionTests: LoomUITestCase {
             return CGRect(x: lerp(a.minX, b.minX, t), y: lerp(a.minY, b.minY, t), width: lerp(a.width, b.width, t), height: lerp(a.height, b.height, t))
         }
         var checked = 0
-        while clock.time < oracle.duration - 1e-9 {
-            let time = clock.time
+        while (clock.frameTarget - 1) < oracle.duration - 1e-9 {
+            let time = (clock.frameTarget - 1)
             let rootPresentation = root.presentation() ?? root
             let bubble = try XCTUnwrap(bubbleLayer.presentation())
             let bubbleFrame = bubble.convert(bubble.bounds, to: rootPresentation)
@@ -200,10 +201,10 @@ final class WindowTransitionTests: LoomUITestCase {
             for (a, b) in [(maskVisible.minX, want.minX), (maskVisible.minY, want.minY), (maskVisible.width, want.width), (maskVisible.height, want.height)] { XCTAssertEqual(a, b, accuracy: 0.2, "mask at \(time)") }
             XCTAssertEqual(mask.cornerRadius * scale, bubble.cornerRadius, accuracy: 0.5)
             checked += 1
-            clock.advance()
+            clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         }
         XCTAssertGreaterThanOrEqual(checked, 2 * (count - 2))
-        for _ in 0..<3 { clock.advance() }
+        for _ in 0..<3 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         let held = try XCTUnwrap(live.layer?.presentation())
         let end = setup.flip(try XCTUnwrap(oracle.frames.last).content)
         for (a, b) in [(held.frame.minX, end.minX), (held.frame.minY, end.minY), (held.frame.width, end.width), (held.frame.height, end.height)] { XCTAssertEqual(a, b, accuracy: 0.2, "held content") }
@@ -213,7 +214,7 @@ final class WindowTransitionTests: LoomUITestCase {
         XCTAssertEqual(shadowLayer.backgroundColor?.alpha ?? 0, 0)
         XCTAssertEqual(shadowLayer.shadowOffset, CGSize(width: 0, height: 18))
         if #available(macOS 10.15, *) { XCTAssertEqual(live.layer?.mask?.cornerCurve, .continuous) }
-        view.stopMirroringKeyframes(onto: live)
+        live.removeKeyframes()
         XCTAssertNil(live.layer?.mask)
         XCTAssertNil(live.layer?.animation(forKey: "loom.mirror.transform"))
     }
@@ -221,7 +222,7 @@ final class WindowTransitionTests: LoomUITestCase {
 
     func testTheSourceControlInAnotherWindowIsDrivenAndRestored() throws {
         let setup = Self.setup(opening: true)
-        let overlay = LoomOverlayWindow(document: try Self.fixture(), screenFrame: setup.overlay, initialState: setup.state)
+        let overlay = try XCTUnwrap(LoomOverlayWindow(document: try Self.fixture(), screenFrame: setup.overlay, initialState: setup.state))
         windows.append(overlay.window)
         let other = keepWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
@@ -260,7 +261,7 @@ final class WindowTransitionTests: LoomUITestCase {
 
     func testTheBorrowedContentFollowsTheDocumentAndReturnsToItsWindow() throws {
         let setup = Self.setup(opening: true)
-        let overlay = LoomOverlayWindow(document: try Self.fixture(), screenFrame: setup.overlay, initialState: setup.state)
+        let overlay = try XCTUnwrap(LoomOverlayWindow(document: try Self.fixture(), screenFrame: setup.overlay, initialState: setup.state))
         windows.append(overlay.window)
         let callWindow = keepWindow(frame: setup.frame)
         let content = NSView(frame: NSRect(origin: .zero, size: setup.frame.size))
@@ -279,7 +280,7 @@ final class WindowTransitionTests: LoomUITestCase {
         overlay.close()
         XCTAssertTrue(callWindow.contentView === content)
 
-        let closing = LoomOverlayWindow(document: try Self.fixture(), screenFrame: setup.overlay, initialState: Self.setup(opening: false).state)
+        let closing = try XCTUnwrap(LoomOverlayWindow(document: try Self.fixture(), screenFrame: setup.overlay, initialState: Self.setup(opening: false).state))
         windows.append(closing.window)
         closing.borrow(content, into: "content")
         XCTAssertTrue(content.superview === closing.view)
@@ -291,7 +292,7 @@ final class WindowTransitionTests: LoomUITestCase {
     }
 
     func testTheMirrorReportsTheEndOfItsRun() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         Rect().frame(width: 20, height: 20).keyframes(opacity: [0, 1], duration: 0.05).id("a")
         """, width: 40, height: 40)
         let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
@@ -300,13 +301,13 @@ final class WindowTransitionTests: LoomUITestCase {
         let target = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
         view.addSubview(target)
         let done = expectation(description: "end")
-        view.mirrorKeyframes(of: "a", onto: target) { done.fulfill() }
+        view.playKeyframes(of: "a", onto: target) { done.fulfill() }
         wait(for: [done], timeout: 2)
-        XCTAssertFalse(view.mirrorKeyframes(of: "missing", onto: target))
+        XCTAssertFalse(view.playKeyframes(of: "missing", onto: target))
     }
 
     func testTheMirrorCopiesCornerRadiusAndStopsIt() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         Rect().frame(width: 20, height: 20).keyframes(cornerRadius: [12, 0], duration: 0.05, curve: "easeOut").id("a")
         """, width: 40, height: 40)
         let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
@@ -315,16 +316,16 @@ final class WindowTransitionTests: LoomUITestCase {
         let layer = CALayer()
         layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
         try XCTUnwrap(view.layer).addSublayer(layer)
-        XCTAssertTrue(view.mirrorKeyframes(of: "a", onto: layer))
+        XCTAssertTrue(view.playKeyframes(of: "a", onto: layer))
         let radius = try XCTUnwrap(layer.animation(forKey: "loom.mirror.cornerRadius") as? CAKeyframeAnimation)
         XCTAssertEqual(radius.values?.compactMap { ($0 as? NSNumber)?.doubleValue }, [12, 0])
         XCTAssertNil(layer.animation(forKey: "loom.mirror.transform"))
-        view.stopMirroringKeyframes(onto: layer)
+        layer.removeKeyframes()
         XCTAssertNil(layer.animation(forKey: "loom.mirror.cornerRadius"))
     }
 
     func testTheMirrorPlaysOnALayerAndKeepsItWhenAViewStops() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         Rect().frame(width: 20, height: 20).keyframes(x: [10, 0], y: [5, 0], scaleX: [2, 1], scaleY: [0.5, 1], duration: 0.05).id("a")
         """, width: 40, height: 40)
         let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
@@ -337,9 +338,9 @@ final class WindowTransitionTests: LoomUITestCase {
             root.addSublayer(target)
         }
         view.addSubview(other)
-        XCTAssertTrue(view.mirrorKeyframes(of: "a", onto: layer))
-        XCTAssertTrue(view.mirrorKeyframes(of: "a", onto: upward, flipped: false))
-        XCTAssertTrue(view.mirrorKeyframes(of: "a", onto: other))
+        XCTAssertTrue(view.playKeyframes(of: "a", onto: layer))
+        XCTAssertTrue(view.playKeyframes(of: "a", onto: upward, flipped: false))
+        XCTAssertTrue(view.playKeyframes(of: "a", onto: other))
         let first = try XCTUnwrap((layer.animation(forKey: "loom.mirror.transform") as? CAKeyframeAnimation)?.values?.first as? NSValue).caTransform3DValue
         XCTAssertEqual(first.m11, 2, accuracy: 1e-9)
         XCTAssertEqual(first.m22, 0.5, accuracy: 1e-9)
@@ -347,12 +348,12 @@ final class WindowTransitionTests: LoomUITestCase {
         XCTAssertEqual(first.m42, 5, accuracy: 1e-9)
         let mirrored = try XCTUnwrap((upward.animation(forKey: "loom.mirror.transform") as? CAKeyframeAnimation)?.values?.first as? NSValue).caTransform3DValue
         XCTAssertEqual(mirrored.m42, -5, accuracy: 1e-9)
-        view.stopMirroringKeyframes(onto: other)
-        XCTAssertEqual(view.keyframeMirrors.count, 2)
-        view.stopMirroringKeyframes(onto: upward)
+        other.removeKeyframes()
+        XCTAssertEqual([layer, upward].filter { $0.animation(forKey: "loom.mirror.transform") != nil }.count, 2)
+        upward.removeKeyframes()
         XCTAssertNil(upward.animation(forKey: "loom.mirror.transform"))
         XCTAssertNotNil(layer.animation(forKey: "loom.mirror.transform"))
-        XCTAssertFalse(view.mirrorKeyframes(of: "missing", onto: layer))
+        XCTAssertFalse(view.playKeyframes(of: "missing", onto: layer))
         XCTAssertNil(layer.animation(forKey: "loom.mirror.transform"))
     }
 

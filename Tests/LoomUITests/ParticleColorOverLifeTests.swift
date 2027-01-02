@@ -99,14 +99,14 @@ final class ParticleColorOverLifeTests: XCTestCase {
 
     func testAPausedOneShotEmitterBurstsWhenItPlays() throws {
         let (host, fx) = try emitter("birthRate: 4, lifetime: 2, duration: 0.5, playing: on", state: "state on = false")
-        XCTAssertNil(fx.animation(forKey: LoomPipelineHost.burstKey))
+        XCTAssertNil(fx.animation(forKey: LoomPageLayers.burstKey))
         XCTAssertEqual(fx.birthRate, 0)
         host.set("on", .bool(true))
         host.updateNow()
-        XCTAssertNotNil(fx.animation(forKey: LoomPipelineHost.burstKey))
+        XCTAssertNotNil(fx.animation(forKey: LoomPageLayers.burstKey))
         host.set("on", .bool(false))
         host.updateNow()
-        XCTAssertNil(fx.animation(forKey: LoomPipelineHost.burstKey))
+        XCTAssertNil(fx.animation(forKey: LoomPageLayers.burstKey))
         XCTAssertEqual(fx.birthRate, 0)
     }
 

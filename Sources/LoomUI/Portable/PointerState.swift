@@ -19,6 +19,7 @@ public struct LoomPointerState: Equatable, Sendable {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     public func observePointer(_ handler: @escaping () -> Void) -> () -> Void {
         let key = nextPointerObserver
@@ -33,3 +34,4 @@ extension LoomView {
         for handler in Array(pointerObservers.values) { handler() }
     }
 }
+#endif

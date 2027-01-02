@@ -474,6 +474,25 @@ fn scroll_notice_starts_and_rests_once() {
     }
 }
 
+#[test]
+fn rows_arriving_without_movement_do_not_start_a_scroll_notice() {
+    let source = fixture!("source-list").replace("__rows__", "40");
+    let mut pair = Pair::over(&source, fixture!("motion-notices"), false);
+    pair.at(0.);
+    assert_eq!(pair.log(), list(&[]));
+    let rows = list(&(0..60).map(int).collect::<Vec<_>>());
+    let source = pair.source.as_ref().unwrap().0;
+    ask(source, &[text("send"), num(pair.now), list(&[int(0), int(0), rows.clone()])]).unwrap();
+    pair.at(0.);
+    assert_eq!(ask(source, &[text("read"), int(0)]).unwrap(), rows);
+    assert_eq!(pair.log(), list(&[]));
+    pair.at(10.);
+    assert_eq!(pair.log(), list(&[vec![2]]));
+    pair.now += 0.4;
+    pair.follow(false, 0.);
+    assert_eq!(pair.log(), list(&[vec![2], vec![1]]));
+}
+
 fn edited_list() -> Pair {
     Pair::new(r#"
         state log = []

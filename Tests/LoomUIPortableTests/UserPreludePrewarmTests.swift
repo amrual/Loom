@@ -208,7 +208,7 @@ extension UserPreludeTests {
         activateSkin(skinned)
         let before = counter.counts.background
         let (store, resolver) = try installed(components: nil)
-        XCTAssertGreaterThan(counter.counts.background, before, "the screen that names the changed component compiles once")
+        XCTAssertEqual(counter.counts.background, before + 1, "the screen that names the changed component compiles once")
         XCTAssertEqual(store.status(id: "settings.rows"), .applied)
         let rows = try bundled("settings.rows")
         let counts = try counted(store) {

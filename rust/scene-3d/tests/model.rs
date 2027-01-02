@@ -304,3 +304,20 @@ fn demo_character_summary_reports_clips_and_triangles() {
     assert!(summary.meshes > 0);
     assert!(summary.vertices > 0);
 }
+
+#[test]
+fn non_finite_or_overflowing_supplied_normals_fall_back_to_up() {
+    for bad in [
+        [f32::INFINITY, 0., 0.],
+        [f32::NEG_INFINITY, 0., 0.],
+        [1e20, 0., 0.],
+        [f32::MAX, 0., 0.],
+        [f32::NAN, 0., 0.],
+        [0., 0., 0.],
+    ] {
+        let mesh = Submesh::new(vec![[0.; 3]], vec![bad], vec![], Trust::App).unwrap();
+        assert_eq!(mesh.normals, [[0., 1., 0.]], "{bad:?}");
+    }
+    let valid = Submesh::new(vec![[0.; 3]], vec![[0., 3., 4.]], vec![], Trust::App).unwrap();
+    assert_eq!(valid.normals, [[0., 0.6, 0.8]]);
+}

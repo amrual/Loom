@@ -20,8 +20,8 @@ final class TabGroupTests: LoomUITestCase {
         super.tearDown()
     }
 
-    func makeView(reorder: Bool = true, hidden: Bool = false, locked: Bool = false, meta: Bool = true) throws -> LoomView {
-        let view = shown(try loomView("""
+    func makeView(reorder: Bool = true, hidden: Bool = false, locked: Bool = false, meta: Bool = true) throws -> LoomMacPageView {
+        let view = shown(try openPage("""
         \(meta ? "meta tabGroup = \"tabs\"" : "")
         meta tabGroupState = "group"
         state locked = \(locked)
@@ -48,34 +48,35 @@ final class TabGroupTests: LoomUITestCase {
                 .accessibility("Tabs", role: "tabGroup").disabled(locked).busy(waiting)
         }
         """, width: 400, height: 200, encoded: true))
-        XCTAssertEqual(view.rustPage?.isLive, true)
-        view.rustPage?.clock = { [unowned self] in self.clock }
+        XCTAssertEqual(view.isLive, true)
         show(view)
         return view
     }
 
-    private func show(_ view: LoomView, after time: TimeInterval = 0) {
+    private func show(_ view: LoomMacPageView, after time: TimeInterval = 0) {
         clock += time
-        view.rustPage?.sync(.motion)
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
+        var surface = view.surface
+        surface[2] = .double(clock)
+        XCTAssertTrue(view.session.render(surface, []))
     }
 
-    private func tabs(_ view: LoomView) -> MountedTabs { MountedTabs(view: view, ids: ["a", "b", "c", "d"].map { "tabs.item." + $0 }) }
+    private func tabs(_ view: LoomMacPageView) -> MountedTabs { MountedTabs(view: view, ids: ["a", "b", "c", "d"].map { "tabs.item." + $0 }) }
 
-    private func selected(_ view: LoomView) -> Int? {
+    private func selected(_ view: LoomMacPageView) -> Int? {
         show(view, after: 2)
         return tabs(view).selected
     }
 
     private func item(_ index: Int) -> CGPoint { CGPoint(x: 4 + CGFloat(index) * 98 + 49, y: 124) }
 
-    private func log(_ view: LoomView) -> String { view.runtime.value(of: "log")?.asString ?? "" }
+    private func log(_ view: LoomMacPageView) -> String { view.runtime.value(of: "log")?.asString ?? "" }
 
     func testCancellingASelectionDragRestoresTheSelectedTab() throws {
         let view = try makeView()
         view.mouseDown(with: event(view, .leftMouseDown, item(0), at: 0))
         view.mouseDragged(with: event(view, .leftMouseDragged, item(2), at: 0))
-        view.cancelPressForReorder()
+        view.dropPress()
         view.mouseUp(with: event(view, .leftMouseUp, item(2), at: 0))
         XCTAssertFalse(log(view).contains("s"))
         XCTAssertTrue(log(view).hasSuffix("p-1;"))
@@ -91,7 +92,7 @@ final class TabGroupTests: LoomUITestCase {
         XCTAssertEqual(tabs.first?.accessibilityValue() as? NSNumber, 1)
     }
 
-    private func assertCancelled(_ view: LoomView, by cause: String, _ cancel: () throws -> Void) throws {
+    private func assertCancelled(_ view: LoomMacPageView, by cause: String, _ cancel: () throws -> Void) throws {
         view.mouseDown(with: event(view, .leftMouseDown, item(0), at: 0))
         view.mouseDragged(with: event(view, .leftMouseDragged, item(2), at: 0))
         XCTAssertTrue(tabs(view).isHeld, cause)
@@ -114,12 +115,12 @@ final class TabGroupTests: LoomUITestCase {
 }
 
 struct MountedTabs {
-    let view: LoomView
+    let view: LoomMacPageView
     let ids: [String]
 
     private func ask(_ command: [Value]) -> LoomRustReader? {
-        view.rustPage?.flushPendingSync()
-        return view.rustPage?.observe(command)
+        view.updateNow()
+        return view.session.handle?.observe(command)
     }
 
     var isHeld: Bool {
@@ -161,7 +162,7 @@ struct MountedTabs {
     }
 
     var layers: [CALayer] {
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
         func walk(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(walk) }
         return view.layer.map(walk) ?? []
     }

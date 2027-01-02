@@ -53,6 +53,8 @@ mod field;
 mod fonts;
 mod frame;
 mod frame_log;
+#[cfg(feature = "redraw_log")]
+pub(crate) mod redraw_log;
 #[cfg(any(target_os = "windows", test))]
 mod file_name;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -142,7 +144,7 @@ mod portal;
 mod power;
 #[cfg(target_os = "linux")]
 mod previewer;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod proxy;
 #[cfg(target_os = "windows")]
 mod preview;

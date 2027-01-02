@@ -11,14 +11,15 @@ final class SectionPagesTests: XCTestCase {
         return view
     }
 
-    func testTransparentPagesKeepTheBackdropAcrossSelectionAndThemeChanges() {
+    func testTransparentPagesKeepTheBackdropAcrossSelectionAndThemeChanges() throws {
         let sections = LoomSections(frame: frame, count: 2)
         sections.setContent(content(), at: 0)
         sections.setContent(content(), at: 1)
-        XCTAssertEqual(sections.view.content.backgroundColor?.alpha ?? 0, 0)
-        sections.view.theme = .dark
+        let view = try XCTUnwrap(sections.view as? LoomMacPageView)
+        XCTAssertEqual(view.renderer.root.backgroundColor?.alpha ?? 0, 0)
+        view.replaceTheme(.dark)
         sections.select(1, animated: false)
-        XCTAssertEqual(sections.view.content.backgroundColor?.alpha ?? 0, 0)
+        XCTAssertEqual(view.renderer.root.backgroundColor?.alpha ?? 0, 0)
     }
 
     func testHostedPagesPlaceTheirContentAndOnlyTheSelectedOneTakesInput() throws {

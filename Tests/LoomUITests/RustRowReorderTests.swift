@@ -30,7 +30,7 @@ final class RustRowReorderTests: RustPageTestCase {
             try hand.send(.leftMouseDragged, 150, 104)
             try hand.look("lifted")
             XCTAssertEqual(hand.seen.last?.colors, [original[1], original[2], original[0]])
-            XCTAssertNotNil(hand.view.rustPage?.liftHost)
+            XCTAssertNotNil(hand.view.display.liftRoot)
             XCTAssertTrue(moves.isEmpty)
             try hand.send(.leftMouseUp, 150, 104)
             try hand.look("landed")
@@ -54,24 +54,24 @@ final class RustRowReorderTests: RustPageTestCase {
             let window = try XCTUnwrap(view.window)
             var moved = false
             view.onEmit = { name, _ in if name == "move" { moved = true } }
-            let scroll = try XCTUnwrap(view.scrollElement(id: "rows"))
+            _ = try XCTUnwrap(view.scrollView("rows"))
             try hand.send(.leftMouseDown, 100, 20)
             try hand.send(.leftMouseDragged, 100, 60)
             try hand.send(.leftMouseDragged, 100, 170)
-            view.rustPage?.flushPendingSync()
-            let atEdge = scroll.scrollOffset.y
+            view.updateNow()
+            let atEdge = try XCTUnwrap(view.scrollView("rows")).scrollOffset.y
             try hand.look("scrolled")
-            XCTAssertGreaterThan(scroll.scrollOffset.y, atEdge)
-            XCTAssertNotNil(view.rustPage?.liftHost)
+            XCTAssertGreaterThan(try XCTUnwrap(view.scrollView("rows")).scrollOffset.y, atEdge)
+            XCTAssertNotNil(view.display.liftRoot)
             let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                 characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
             NSApplication.shared.sendEvent(escape)
-            XCTAssertFalse(view.isReordering)
-            view.rustPage?.flushPendingSync()
-            let stopped = scroll.scrollOffset.y
+            XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
+            view.updateNow()
+            let stopped = try XCTUnwrap(view.scrollView("rows")).scrollOffset.y
             try hand.look("cancelled")
-            XCTAssertEqual(scroll.scrollOffset.y, stopped, accuracy: 1)
+            XCTAssertEqual(try XCTUnwrap(view.scrollView("rows")).scrollOffset.y, stopped, accuracy: 1)
             try hand.send(.leftMouseUp, 100, 170)
             XCTAssertFalse(moved)
         }
@@ -90,7 +90,7 @@ final class RustRowReorderTests: RustPageTestCase {
                 view.media = { _, _ in EmptyControl(followsMotion: true) }
                 view.updateNow()
                 try hand.look("mounted", after: 0.2)
-                let native = try XCTUnwrap(view.nativeView(for: XCTUnwrap(view.element(id: "clip"))))
+                let native = try XCTUnwrap(view.nativeView(id: "clip"))
                 let start = native.convert(native.bounds, to: view).minY
                 try hand.send(.leftMouseDown, 150, 20)
                 try hand.send(.leftMouseDragged, 150, 104)
@@ -102,10 +102,10 @@ final class RustRowReorderTests: RustPageTestCase {
                     XCTAssertEqual(native.convert(native.bounds, to: view).minY - start, 80, accuracy: 1)
                     return
                 }
-                let host = try XCTUnwrap(view.rustPage?.liftHost)
-                XCTAssertEqual(view.rustPress, phase == .lifting)
-                view.replaceDocument(replacement, context: LoomUIContext(theme: .light, localize: { $0 }), bindLazyRowResources: nil)
-                XCTAssertNil(host.superview)
+                let host = try XCTUnwrap(view.display.liftRoot)
+                XCTAssertEqual(view.windowPress != nil, phase == .lifting)
+                view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: replacement)
+                XCTAssertNil(host.superlayer)
             }
         }
     }

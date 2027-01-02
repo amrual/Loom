@@ -33,26 +33,6 @@ final class DeveloperToolsPortableTests: XCTestCase {
         XCTAssertThrowsError(try session.advance(.infinity, settle: {}))
     }
 
-    func testCancellingInsideARepeatKeepsNestedTimersInOrder() throws {
-        let session = LoomMockSession()
-        var log: [String] = []
-        var cancel: (() -> Void)?
-        cancel = session.scheduleTimer(.every, seconds: 0.001) {
-            log.append("repeat")
-            if session.time == 1 {
-                _ = session.scheduleTimer(.after, seconds: 0.001) { log.append("nested") }
-            } else {
-                cancel?()
-            }
-        }
-        _ = session.scheduleTimer(.after, seconds: 0.002) { log.append("once") }
-        try session.advance(2, settle: { log.append("settled") })
-        XCTAssertEqual(log, ["repeat", "settled", "once", "settled", "repeat", "settled", "nested", "settled"])
-        try session.advance(10, settle: { XCTFail("cancelled timer fired") })
-        XCTAssertEqual(session.time, 12)
-        cancel?()
-    }
-
     func testAFixtureDrivesTheScreen() throws {
         let screen = """
         state message = ""

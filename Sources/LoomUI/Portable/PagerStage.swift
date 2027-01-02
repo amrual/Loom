@@ -10,7 +10,6 @@ final class LoomViewPaging {
 }
 
 protocol PagerStage: AnyObject {
-    var inputPage: LoomInputPage? { get }
     var runtime: LoomRustSession { get }
     var paging: LoomViewPaging { get }
     var openRowHasEdge: Bool { get }
@@ -37,35 +36,29 @@ extension LoomPageView {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView: PagerStage {
     public var pagerBlocksSwipeBack: Bool {
         guard runtime.hasPagers else { return false }
-        #if LOOM_PORTABLE
         if runtime.hasPendingChanges { updateNow() }
         var reply = presentedPage?.observe([.string("pagerBlocksSwipeBack")])
         if let blocked = reply?.byte() { return blocked != 0 }
-        #else
-        if let blocked = rustPage?.pagerBlocksSwipeBack() { return blocked }
-        #endif
         return runtime.root.holdsTurnedPager(isRendered: isRendered)
     }
     public func pagerWheel(_ event: LoomInputEvent) -> Bool {
-        #if LOOM_PORTABLE
         if runtime.hasPagers { updateIfPending() }
-        #endif
         return pagerScrollWheel(event, at: convert(event.locationInWindow, from: nil))
     }
 
     func holdsLayout(in page: Element) -> Bool { page.awaitsLayout }
 }
+#endif
 
 extension PagerStage {
-    var inputPage: LoomInputPage? { nil }
     func pagerScrollWheel(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
         guard runtime.hasPagers else { return false }
         if event.eventPhase.contains(.began) || event.eventPhase.contains(.mayBegin) {
-            if let inputPage { paging.pager = inputPage.pager(at: p) }
-            else { paging.pager = hit(runtime.root, p) { $0.isPager && $0.pageCount > 1 }?.0 }
+            paging.pager = hit(runtime.root, p) { $0.isPager && $0.pageCount > 1 }?.0
         }
         let target = paging.pager
         let sign: CGFloat = target?.rightToLeft == true ? -1 : 1
@@ -91,7 +84,7 @@ extension PagerStage {
         let neighbor = delta > 0 ? e.selectedPage - 1 : e.selectedPage + 1
         guard neighbor >= 0, neighbor < e.pageCount, drawnContains(e, p) else { return false }
         if openRowHasEdge { return false }
-        if inputPage == nil, runtime.document.uses(.blocksPaging),
+        if runtime.document.uses(.blocksPaging),
            runtime.request([.string("hitPager"), .double(p.x), .double(p.y)], observing: true) == nil { return false }
         let blocker = hit(runtime.root, p) { x in
             (x.kind == .hscroll && !x.style.pager && x.contentSize.width > x.frame.width) || (!x.style.disabled && revealEdgeBlocksPaging(x, at: p)) || x.style.onSwipe != nil
@@ -126,8 +119,8 @@ extension PagerStage {
         if neighbor >= 0 {
             let page = pages[neighbor]
             if e.pagerKeep != neighbor {
-                e.keepPage(neighbor, in: inputPage)
-                if inputPage == nil, page.awaitsLayout || holdsLayout(in: page) {
+                e.pagerKeep = neighbor
+                if page.awaitsLayout || holdsLayout(in: page) {
                     layOutHeldChanges()
                     if e.selectedPage == selected, e.pageCount == pages.count { e.pagerOffset = offset }
                     if !isRendered(page) { applyScroll(e) }
@@ -179,7 +172,7 @@ extension PagerStage {
 
     func releasePages(of e: Element) {
         guard e.pagerKeep >= 0 else { return }
-        e.keepPage(-1, in: inputPage)
+        e.pagerKeep = -1
         applyScroll(e)
     }
 
@@ -195,7 +188,7 @@ extension PagerStage {
         e.revealAnimationFrom = .nan
         e.pagerOffset = 0
         e.scrollOffset.x = e.pagerRest
-        e.keepPage(-1, in: inputPage)
+        e.pagerKeep = -1
         applyScroll(e)
         firePage(e, position: CGFloat(e.selectedPage), animated: false)
     }
@@ -213,10 +206,5 @@ extension Element {
     func holdsTurnedPager(isRendered: (Element) -> Bool) -> Bool {
         guard !style.hidden else { return false }
         return isPager && !style.disabled && selectedPage > 0 && isRendered(self) || children.contains { $0.holdsTurnedPager(isRendered: isRendered) }
-    }
-
-    fileprivate func keepPage(_ page: Int, in host: LoomInputPage?) {
-        host?.keepPage(page, in: self)
-        pagerKeep = page
     }
 }

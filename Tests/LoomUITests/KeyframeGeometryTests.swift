@@ -5,19 +5,19 @@ import XCTest
 @testable import LoomUI
 
 final class KeyframeGeometryTests: LoomUITestCase {
-    private func makeView(_ source: String, native: Bool = false) throws -> LoomView {
-        let view = try loomView(source, width: 400, height: 400, trust: .app)
+    private func makeView(_ source: String, native: Bool = false) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 400, height: 400, trust: .app)
         if native { view.media = { _, _ in EmptyControl(followsMotion: true) } }
         return shown(view)
     }
 
-    private func chain(_ id: String, in view: LoomView) -> [CALayer] {
-        view.rustPage?.layers(id: id).first.map { Array(sequence(first: $0, next: \.superlayer)) } ?? []
+    private func chain(_ id: String, in view: LoomMacPageView) -> [CALayer] {
+        view.attachmentLayers(id: id).first.map { Array(sequence(first: $0, next: \.superlayer)) } ?? []
     }
 
     private func inside(_ layer: CALayer) -> [CALayer] { (layer.sublayers ?? []).flatMap { [$0] + inside($0) } }
 
-    private func corners(of layer: CALayer, _ rect: CGRect? = nil, in view: LoomView) -> [CGPoint] {
+    private func corners(of layer: CALayer, _ rect: CGRect? = nil, in view: LoomMacPageView) -> [CGPoint] {
         let b = rect ?? layer.bounds
         return [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY), CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)].map { view.layer!.convert($0, from: layer) }
     }
@@ -81,9 +81,9 @@ final class KeyframeGeometryTests: LoomUITestCase {
         """)
         view.runtime.set("go", .bool(true))
         view.updateNow()
-        let layers = chain("card", in: view) + inside(try XCTUnwrap(view.rustPage?.layers(id: "card").first))
+        let layers = chain("card", in: view) + inside(try XCTUnwrap(view.attachmentLayers(id: "card").first))
         let window = try XCTUnwrap(layers.first { $0.animation(forKey: "loom.clip.bounds") != nil })
-        let card = view.unposedFrameInRoot(try XCTUnwrap(view.element(id: "card")))
+        let card = try XCTUnwrap(view.pageRect("card", skipHidden: false, layoutOnly: true))
         let shown = { try self.moment($0, of: layers) { self.corners(of: window, window.bounds.intersection(card.insetBy(dx: -100, dy: -100)), in: view) }.map { $0.y - card.minY } }
         let first = try shown(0)
         XCTAssertTrue(first.allSatisfy { $0 >= 30 - 1e-6 }, "\(first)")
@@ -107,12 +107,12 @@ final class KeyframeGeometryTests: LoomUITestCase {
         view.runtime.set("go", .bool(true))
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "card"))
-        let native = try XCTUnwrap(view.nativeView(for: element)), layer = try XCTUnwrap(native.layer), mask = try XCTUnwrap(layer.mask)
+        let native = try XCTUnwrap(view.nativeView(id: element.style.id)), layer = try XCTUnwrap(native.layer), mask = try XCTUnwrap(layer.mask)
         let drawn = chain("card", in: view), source = try XCTUnwrap(drawn.first)
         let mirror = try XCTUnwrap(layer.animation(forKey: "loom.slot.transform") as? CAKeyframeAnimation)
         let matrix = try XCTUnwrap(drawn.compactMap { $0.animation(forKey: "loom.kf.matrix") }.first)
         XCTAssertEqual([mirror.beginTime, mirror.duration], [matrix.beginTime, matrix.duration])
-        let root = try XCTUnwrap(view.layer), card = view.unposedFrameInRoot(element)
+        let root = try XCTUnwrap(view.layer), card = try XCTUnwrap(view.pageRect(element.style.id, skipHidden: false, layoutOnly: true))
         for progress in [0, 0.1, 0.35, 0.8, 1] {
             let (fromNative, fromSource) = try moment(progress, of: drawn + [layer]) { (corners(of: layer, in: view), corners(of: source, card, in: view)) }
             for (a, b) in zip(fromNative.sorted { ($0.y, $0.x) < ($1.y, $1.x) }, fromSource.sorted { ($0.y, $0.x) < ($1.y, $1.x) }) {

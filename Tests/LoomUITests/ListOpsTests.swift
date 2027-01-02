@@ -59,9 +59,9 @@ final class ListOpsTests: XCTestCase {
         return nil
     }
 
-    private func makeView(_ source: String, initial: [String: Value], width: CGFloat = 400, height: CGFloat = 600, trust: LoomTrust = .untrusted) throws -> LoomView {
+    private func makeView(_ source: String, initial: [String: Value], width: CGFloat = 400, height: CGFloat = 600, trust: LoomTrust = .untrusted) throws -> LoomMacPageView {
         let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, initialState: initial, trust: trust)
+        let view = openPage(document: doc, initialState: initial, trust: trust)
         view.frame = NSRect(x: 0, y: 0, width: width, height: height)
         view.updateNow()
         return view
@@ -314,8 +314,8 @@ final class ListOpsTests: XCTestCase {
             opsCtx.libraries = opsLibs
             var fullCtx = LoomUIContext(theme: .light, localize: { $0 })
             fullCtx.libraries = fullLibs
-            let opsView = LoomView(document: doc, context: opsCtx, frame: NSRect(x: 0, y: 0, width: 400, height: 600), startsSources: true)
-            let fullView = LoomView(document: doc, context: fullCtx, frame: NSRect(x: 0, y: 0, width: 400, height: 600), startsSources: true)
+            let opsView = openPage(document: doc, context: opsCtx, frame: NSRect(x: 0, y: 0, width: 400, height: 600), startsSources: true)
+            let fullView = openPage(document: doc, context: fullCtx, frame: NSRect(x: 0, y: 0, width: 400, height: 600), startsSources: true)
             opsView.updateNow()
             fullView.updateNow()
 
@@ -609,7 +609,7 @@ final class ListOpsTests: XCTestCase {
             }
         }.fillHeight()
         """
-        let view = try loomView(src, width: 400, height: 600)
+        let view = try openPage(src, width: 400, height: 600)
         view.updateNow()
 
         var rows: [Value] = (0..<5000).map { i in

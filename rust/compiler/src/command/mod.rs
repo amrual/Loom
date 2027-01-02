@@ -92,15 +92,6 @@ fn warn_ignored(args: &[String]) {
     }
 }
 
-pub fn host_profile(
-    libraries: crate::libraries::Libraries,
-    prelude: Option<crate::Prelude>,
-    modules: impl Iterator<Item = (String, String)>,
-) -> driver::Profile {
-    let host = modules.map(|(id, text)| (id.clone(), crate::ModuleSource { id, text })).collect();
-    driver::Profile { libraries, prelude, host, performance_checks: false }
-}
-
 pub fn compile_document<'a>(
     profile: &driver::Profile,
     directory: &Path,

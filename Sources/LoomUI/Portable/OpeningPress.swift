@@ -118,10 +118,12 @@ final class LoomOpeningPress {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView: LoomOpeningPressSource {
     var openingPressWindow: LoomHostWindow? { window }
     var openingPressInput: LoomInputHost { LoomPlatformView.input }
 }
+#endif
 
 public extension LoomPageView {
     var pressTapEvent: LoomInputEvent? { (self as? any LoomOpeningPressSource).flatMap(LoomOpeningPress.event(for:)) }

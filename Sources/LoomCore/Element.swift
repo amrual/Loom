@@ -44,7 +44,6 @@ final class ScrollState {
     var pageInstance: UInt64?
     var hostedPage: UInt64?
     var rowMoves: [RowMoves]?
-    var pinsHeaders = false
     var pageHeader: (index: Int, dy: CGFloat)?
     weak var headerPage: LoomRustSession?
     weak var headerScroll: Element?
@@ -52,7 +51,6 @@ final class ScrollState {
     var renderedRange: Range<Int> = 0..<0
     var scrollOffset: CGPoint = CGPoint.zero
     var lazyRows: [Element?]? = nil
-    var realizedLo: Int = .max, realizedHi: Int = -1, realizedKnown = false
     var rowOffsets: [CGFloat] = []
     var rowHeights: [CGFloat] = []
     var offsetsValid: Bool = false
@@ -62,7 +60,7 @@ final class ScrollState {
     var pagerOffset: CGFloat = 0, pagerShown: Int = -1, pagerKeep: Int = -1
     var stickyNodes: [Int32] = []
     var sectionRows: [Int]? = nil
-    var grid: GridGeometry?
+    var gridColumns = 0
     var sticksToBottom = true
     var contentLead: CGFloat = 0
     var elastic = false
@@ -75,7 +73,6 @@ struct UnownedElement {
 public final class ElementLink {
     fileprivate var target: UnownedElement?
     var actionID: Int?
-    fileprivate var unplaced: [Element] = []
 
     fileprivate init(_ element: Element) {
         target = UnownedElement(element: element)
@@ -113,7 +110,6 @@ public final class Element {
     public var sticksToBottom: Bool { get { anchorsBottom && (scroll?.sticksToBottom ?? true) } set { if anchorsBottom { scrollState.sticksToBottom = newValue } } }
     public var maxScrollOffset: CGFloat { max(0, contentSize.height - frame.height) }
     public var scrollsContent: Bool { kind == .scroll ? contentSize.height > frame.height : kind == .hscroll && !(style.pager && style.disabled) && contentSize.width > frame.width }
-    public var pageDistance: CGFloat { max(1, frame.height - contentInsetTop - contentInsetBottom - 24) }
     public var elasticOffsets: Bool { get { scroll?.elastic ?? false } set { if newValue || scroll != nil { scrollState.elastic = newValue } } }
     public var contentLead: CGFloat { get { scroll?.contentLead ?? 0 } set { if newValue != 0 || scroll != nil { scrollState.contentLead = newValue } } }
 
@@ -143,39 +139,12 @@ public final class Element {
     public var scrollOffset: CGPoint { get { scroll?.scrollOffset ?? CGPoint.zero } set { scrollState.scrollOffset = newValue } }
 
     public var lazyRows: [Element?]? {
-        get { scroll?.lazyRows ?? nil }
-        _modify {
-            let s = scrollState
-            var rows: [Element?]? = nil
-            swap(&rows, &s.lazyRows)
-            defer {
-                swap(&rows, &s.lazyRows)
-                s.realizedKnown = false
-            }
-            yield &rows
-        }
-        set {
-            scrollState.lazyRows = newValue
-            scrollState.realizedKnown = false
-        }
+        get { scroll?.lazyRows }
+        _modify { yield &scrollState.lazyRows }
+        set { scrollState.lazyRows = newValue }
     }
 
     package func isLazyRowRealized(_ index: Int) -> Bool { scroll?.lazyRows?[index] != nil }
-
-    public var realizedSpan: ClosedRange<Int>? {
-        guard let s = scroll, s.lazyRows != nil else { return nil }
-        if !s.realizedKnown { spanRealizedRows() }
-        return s.realizedLo <= s.realizedHi ? s.realizedLo...s.realizedHi : nil
-    }
-
-    package func spanRealizedRows() {
-        let s = scrollState
-        var lo = Int.max, hi = -1
-        for row in children {
-            if let i = row.locals.last?.asInt { (lo, hi) = (min(lo, i), max(hi, i)) }
-        }
-        (s.realizedLo, s.realizedHi, s.realizedKnown) = (lo, hi, true)
-    }
 
     public var rowOffsets: [CGFloat] {
         get { scroll?.rowOffsets ?? [] }
@@ -195,7 +164,10 @@ public final class Element {
     }
     var stickyNodes: [Int32] { get { scroll?.stickyNodes ?? [] } set { scrollState.stickyNodes = newValue } }
     public internal(set) var sectionRows: [Int]? { get { scroll?.readFacts(); return scroll?.sectionRows } set { if newValue != nil || scroll != nil { scrollState.sectionRows = newValue } } }
-    public internal(set) var gridGeometry: GridGeometry? { get { scroll?.grid } set { if newValue != nil || scroll != nil { scrollState.grid = newValue } } }
+    var gridColumns: Int {
+        get { scroll?.gridColumns ?? 0 }
+        set { if newValue != 0 || scroll != nil { scrollState.gridColumns = newValue } }
+    }
     package var totalHeight: CGFloat { get { scroll?.totalHeight ?? 0 } set { scrollState.totalHeight = newValue } }
     var revealed: String? { get { scroll?.revealed } set { scrollState.revealed = newValue } }
     public func takeRevealAnimation() -> CGFloat? {
@@ -208,14 +180,14 @@ public final class Element {
     public var isPager: Bool { kind == .hscroll && style.pager }
     public var pageCount: Int { layoutChildren.count }
     public var selectedPage: Int {
-        let value = styleValue.value, last = value > 0 ? pageCount - 1 : 0
+        let value = storedStyle.value, last = value > 0 ? pageCount - 1 : 0
         return last > 0 ? (value >= Double(last) ? last : Int(value)) : 0
     }
     public var pagerOffset: CGFloat { get { scroll?.pagerOffset ?? 0 } set { scrollState.pagerOffset = newValue } }
     public var pagerKeep: Int { get { scroll?.pagerKeep ?? -1 } set { scrollState.pagerKeep = newValue } }
     var pagerShown: Int { get { scroll?.pagerShown ?? -1 } set { scrollState.pagerShown = newValue } }
     package func adoptPager(selected: Int, keeping: Int) {
-        (styleValue.value, pagerShown, pagerKeep) = (Double(selected), selected, keeping)
+        (storedStyle.value, pagerShown, pagerKeep) = (Double(selected), selected, keeping)
     }
     public func pageAttached(_ page: Element) -> Bool {
         let pages = layoutChildren
@@ -225,19 +197,18 @@ public final class Element {
 
     public let node: Int32
     public let kind: NodeKind
-    private var storedHitFlags: UInt8 = 0
+    public var hitFlags: UInt8 = 0
     private var cachedLayoutParentKind: NodeKind??
-    private var styleValue = Style()
-    var storedStyle: Style { get { styleValue } set { styleValue = newValue } }
+    var storedStyle = Style()
     @inlinable public var style: ElementStyle { ElementStyle(self) }
-    @inline(__always) package func withStyle<R>(_ body: (borrowing Style) -> R) -> R { body(styleValue) }
+    @inline(__always) package func withStyle<R>(_ body: (borrowing Style) -> R) -> R { body(storedStyle) }
 
     @inline(__always)
     func updateStyle(_ body: (inout Style) -> Void) {
         var s = Style()
-        swap(&s, &styleValue)
+        swap(&s, &storedStyle)
         body(&s)
-        swap(&s, &styleValue)
+        swap(&s, &storedStyle)
     }
 
     package func attach(to parent: Element) { self.parent = parent; parent.childStorage.append(self) }
@@ -265,7 +236,7 @@ public final class Element {
     }
     public internal(set) var parent: Element? { get { storedParent?.element } set { storedParent = newValue.map(UnownedElement.init); cachedLayoutParentKind = nil } }
     var storedKey: Value = .null
-    var storedDirty: Dirty = [.created]
+    public var dirty: Dirty = [.created]
     private var storedBits = Element.layoutBit | Element.subtreeBit
     public internal(set) var key: Value {
         get { storedKey }
@@ -289,24 +260,18 @@ public final class Element {
     static let directionRTL: UInt8 = 0x10
     static let directionMirrored: UInt8 = 0x20
     static let directionMask: UInt8 = 0x30
-    var storedDirection: UInt8 { get { storedHitFlags & Element.directionMask } set { storedHitFlags = (storedHitFlags & ~Element.directionMask) | newValue } }
+    var storedDirection: UInt8 { get { hitFlags & Element.directionMask } set { hitFlags = (hitFlags & ~Element.directionMask) | newValue } }
     public var rightToLeft: Bool { storedDirection & Element.directionRTL != 0 }
     public var mirroredInParent: Bool { storedDirection & Element.directionMirrored != 0 }
     public internal(set) var styleStamp: UInt32 = 0
 
-    public var hitFlags: UInt8 { get { storedHitFlags } set { storedHitFlags = newValue } }
-
     public internal(set) var frame = CGRect.zero
     public internal(set) var awaitsMeasure: Bool { get { !bit(Element.measuredBit) } set { setBit(Element.measuredBit, !newValue) } }
     public var awaitsLayout: Bool { awaitsMeasure || needsLayout || subtreeNeedsLayout }
-    public var textStamp: UInt32 { get { storedTextStamp } set { storedTextStamp = newValue } }
-    var storedRenderObject: AnyObject?
-    var storedTextLayout: AnyObject?
-    public var dirty: Dirty { get { storedDirty } set { storedDirty = newValue } }
+    public var renderObject: AnyObject?
+    public var textLayout: AnyObject?
     var subtreeInvalidated = false
     public var rendered: Bool { get { bit(Element.renderedBit) } set { setBit(Element.renderedBit, newValue) } }
-    public var renderObject: AnyObject? { get { storedRenderObject } set { storedRenderObject = newValue } }
-    public var textLayout: AnyObject? { get { storedTextLayout } set { storedTextLayout = newValue } }
 
     init(node: Int32, kind: NodeKind, locals: [Value] = []) {
         self.node = node
@@ -330,22 +295,21 @@ public final class Element {
             child.parent = nil
             if isKnownUniquelyReferenced(&child) { child.releaseStorage(into: &spare) }
         }
-        storedTextLayout = nil
-        storedTextStamp = .max
+        textLayout = nil
+        textStamp = .max
         frame = .zero
         storedBits = Element.layoutBit | Element.subtreeBit
-        storedHitFlags = 0
+        hitFlags = 0
         subtreeInvalidated = false
-        storedDirty = [.created]
+        dirty = [.created]
         storedKey = .null
         locals.removeAll()
-        styleValue = Style()
+        storedStyle = Style()
         spare[node, default: []].append(self)
     }
 
     deinit {
         storedLink?.target = nil
-        storedLink?.unplaced = []
         var i = 0
         while i < children.count {
             children[i].parent = nil
@@ -364,7 +328,6 @@ public final class Element {
     fileprivate(set) var cachedLayoutChildren: [Element]?
     func dropLayoutChildren() {
         cachedLayoutChildren = nil
-        storedLink?.unplaced = []
     }
 
     func forgetLayoutChildren() {
@@ -377,7 +340,7 @@ public final class Element {
         }
     }
     public var isLazy: Bool { lazyRows != nil }
-    package var hasExtendedStyle: Bool { styleValue.rare != nil }
+    package var hasExtendedStyle: Bool { storedStyle.rare != nil }
     public var rowCount: Int { lazyRows?.count ?? 0 }
 
     public func invalidateSubtreeLayout() {
@@ -405,22 +368,20 @@ public final class Element {
 
     public var layoutChildren: [Element] {
         if let c = cachedLayoutChildren { return c.isEmpty ? [] : c }
-        if !childStorage.contains(where: { $0.isTransparent || $0.styleValue.hidden }) {
+        if !childStorage.contains(where: { $0.isTransparent || $0.storedStyle.hidden }) {
             cachedLayoutChildren = childStorage
             return childStorage
         }
-        var r: [Element] = [], unplaced: [Element] = []
+        var r: [Element] = []
         r.reserveCapacity(children.count)
-        appendLayoutChildren(into: &r, unplaced: &unplaced)
+        appendLayoutChildren(into: &r)
         cachedLayoutChildren = r
-        if !unplaced.isEmpty { link.unplaced = unplaced }
         return r
     }
 
-    private func appendLayoutChildren(into r: inout [Element], unplaced: inout [Element]) {
-        for c in childStorage {
-            if c.styleValue.hidden { unplaced.append(c) }
-            else if c.isTransparent { unplaced.append(c); c.appendLayoutChildren(into: &r, unplaced: &unplaced) }
+    private func appendLayoutChildren(into r: inout [Element]) {
+        for c in childStorage where !c.storedStyle.hidden {
+            if c.isTransparent { c.appendLayoutChildren(into: &r) }
             else { r.append(c) }
         }
     }
@@ -450,7 +411,7 @@ public final class Element {
 
     @inline(__always) private func visible(in root: Element?) -> Bool {
         var child = self
-        while root == nil || !child.styleValue.hidden {
+        while root == nil || !child.storedStyle.hidden {
             guard let next = child.parent else { return root == nil || child === root }
             guard next.hostsChosenAlternative(child) else { break }
             child = next
@@ -477,7 +438,7 @@ public final class Element {
         return nil
     }
 
-    var storedTextStamp: UInt32 = .max
+    public var textStamp: UInt32 = .max
     @usableFromInline let traits: UInt16
     var needsLayout: Bool { get { bit(Element.layoutBit) } set { setBit(Element.layoutBit, newValue) } }
     var subtreeNeedsLayout: Bool { get { bit(Element.subtreeBit) } set { setBit(Element.subtreeBit, newValue) } }
@@ -494,7 +455,7 @@ public final class Element {
     @usableFromInline var selectsChild: Bool { traits & 1024 != 0 }
 
     public var insetsLayer: Bool {
-        traits & 32 != 0 || traits & 2048 != 0 && !styleValue.vertical && (styleValue.lineWidth == nil || styleValue.linear.isNull)
+        traits & 32 != 0 || traits & 2048 != 0 && !storedStyle.vertical && (storedStyle.lineWidth == nil || storedStyle.linear.isNull)
     }
 
 
@@ -505,7 +466,7 @@ public final class Element {
     }
 
     public var needsLayer: Bool {
-        traits & 8 != 0 || traits & 16 != 0 && styleValue.needsLayer
+        traits & 8 != 0 || traits & 16 != 0 && storedStyle.needsLayer
     }
 
     public var isInBusySubtree: Bool {

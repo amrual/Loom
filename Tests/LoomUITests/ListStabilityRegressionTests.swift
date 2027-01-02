@@ -134,7 +134,7 @@ final class ListStabilityRegressionTests: XCTestCase {
     """
 
     func testUnpinnedHeaderReturnsToItsRow() throws {
-        let view = try loomView(ListStabilityRegressionTests.stickySource, width: 400, height: 600, encoded: true)
+        let view = try openPage(ListStabilityRegressionTests.stickySource, width: 400, height: 600, encoded: true)
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         let items: [Value] = (0..<200).map { .record(["id": .int($0), "s": .bool($0 % 10 == 0)]) }

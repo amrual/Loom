@@ -2790,14 +2790,15 @@ impl Painter<'_> {
                         && layout.layout.tree.nodes.get(command.element as usize)
                             .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll))
                     {
+                        let offset = layout.layout.tree.offset(command.element);
+                        let max_offset = layout.layout.tree.max_offset(command.element);
                         if let Some(covered) = self.scene.scroll_coverage(&body)
                             && bend.is_none() && even(canvas.t) && canvas.alpha == 1. && !canvas.mixing
                             && batch.depth == 0 && batch.blend.is_none() && layout.layout.tree.n(command.element).kind == Kind::Scroll
                         {
                             let covered = canvas.t.bounds(covered);
-                            strip = stage(|s| s.begin_strip(covered.y, covered.y + covered.height));
+                            strip = stage(|s| s.begin_strip_edge(covered.y, covered.y + covered.height, offset.y < 0., offset.y > max_offset));
                         }
-                        let offset = layout.layout.tree.offset(command.element);
                         let scale = stage(|s| f64::from(s.scale));
                         let [x, y] = loom_render::clip::scroll_shift(canvas.t, [offset.x, offset.y], scale);
                         batch.scroll_snap = [outer[0] + x, outer[1] + y];

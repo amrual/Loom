@@ -32,12 +32,12 @@ extension XCTestCase {
 class RustPageTestCase: VisibleWindowTestCase {
     private var sample = 0
     final class Hand {
-        let view: LoomView
+        let view: LoomMacPageView
         fileprivate let points: [CGPoint]
         fileprivate(set) var seen: [(step: String, colors: [[Int]])] = []
         fileprivate var isDown = false
 
-        fileprivate init(_ view: LoomView, _ points: [CGPoint]) { (self.view, self.points) = (view, points) }
+        fileprivate init(_ view: LoomMacPageView, _ points: [CGPoint]) { (self.view, self.points) = (view, points) }
 
         func frame(_ id: String) throws -> CGRect { view.absoluteFrame(try XCTUnwrap(view.element(id: id))) }
 
@@ -67,20 +67,20 @@ class RustPageTestCase: VisibleWindowTestCase {
     }
 
     func playPage(_ source: String, size: CGSize, state: [String: Value] = [:], images: LoomImageSource? = nil, at points: [CGPoint] = [], rasterScale: CGFloat? = nil, _ play: (Hand) throws -> Void) throws -> Hand {
-        let button = LoomView.primaryButtonDown
-        defer { LoomView.primaryButtonDown = button }
-        let view = try loomView(source, width: size.width, height: size.height, state: state, images: images, trust: .app, encoded: true)
+        let button = LoomMacPageView.primaryButtonDown
+        defer { LoomMacPageView.primaryButtonDown = button }
+        let view = try openPage(source, width: size.width, height: size.height, state: state, images: images, trust: .app, encoded: true)
         let window = makeWindow(view)
         window.orderFrontRegardless()
         defer { window.contentView = nil; window.close() }
-        if let rasterScale { view.setDeveloperRasterScale(rasterScale) }
+        if let rasterScale { _ = view.prepareScale(.init(percent: 100, backing: rasterScale)) }
         view.updateNow()
         let hand = Hand(view, points)
-        LoomView.primaryButtonDown = { hand.isDown }
+        LoomMacPageView.primaryButtonDown = { hand.isDown }
         try hand.look("open", after: 0.2)
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertTrue(view.isLive && view.isCommitted)
         try play(hand)
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertTrue(view.isLive && view.isCommitted)
         return hand
     }
 

@@ -827,3 +827,48 @@ fn a_document_reorder_during_a_click_does_not_select_a_different_tab() {
         assert_eq!(screen.selected(), 1);
     }
 }
+
+#[test]
+fn a_press_survives_a_render_that_still_names_a_missing_tab() {
+    let source = r#"meta tabGroup = "tabs"
+meta tabGroupState = "group"
+meta structuralAnimation = 0
+meta tabGroupElasticSelection = true
+state group = ["selected": 9, "reorder": false, "hidden": false]
+state tabs = range(4)
+state width = 333.0
+state log = ""
+on tabPreview(index, animated) { log = log + "p" + str(index) + ";" }
+on tabSelect(index, dragged) {
+    log = log + "s" + str(index) + (dragged ? "d" : "") + ";"
+    group = ["selected": index, "reorder": group.reorder, "hidden": group.hidden]
+}
+on tabRepeat(index) { log = log + "r" + str(index) + ";" }
+on tabReorder(from, to) { log = log + "m" + str(from) + str(to) + ";" }
+func left(i) = floor((4 + (width - 8) * i / max(1, count(tabs))) * 2) / 2
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            for i in range(count(tabs)) key tabs[i] {
+                Rect().background(.text).frame(width: left(i + 1) - left(i), height: 40)
+                    .margin(leading: left(i), top: 4).id("tabs.item." + str(tabs[i]))
+                    .accessibility(str(tabs[i]), role: "radioButton", value: i == group.selected)
+            }
+        }.id("tabs.items").frame(width: width, height: 48).background(.surface)
+    }.id("tabs").frame(width: width, height: 48).background(.surface)
+        .margin(leading: 20, top: 100).accessibility("Tabs", role: "tabGroup")
+}.frame(width: 560, height: 200)"#;
+    let mut device = surface(560., 200.);
+    device.grid.backing = 2.;
+    let mut screen = flat(source, device);
+    assert_eq!(screen.marker(1.), Frame { x: 247.5, y: 4., width: 81.5, height: 40. });
+    let x = 20. + (85. + 166.5) / 2.;
+    let y = 100. + 24.;
+    screen.down(x, y);
+    screen.set_at(1., "group", Input::Record(&[("selected", Input::Int(9)), ("badge", Input::Int(1))]));
+    screen.frame_at(1.);
+    assert!(screen.page.snapshot().unwrap().layout.tab_pressed());
+    screen.up(x, y);
+    screen.frame_at(1.);
+    assert_eq!(screen.told_log(), "p1;s1;p-1;");
+}

@@ -1,3 +1,4 @@
+import CLoomMacDisplay
 import XCTest
 import AppKit
 import LoomCore
@@ -5,13 +6,13 @@ import LoomCompiler
 @testable import LoomUI
 
 final class PaintOnlyTextTests: XCTestCase {
-    private func view(_ source: String) throws -> LoomView { try rendered(source, width: 320, height: 200, encoded: true) }
+    private func view(_ source: String) throws -> LoomMacPageView { try rendered(source, width: 320, height: 200, encoded: true) }
 
-    private func box(_ view: LoomView, _ id: String) throws -> TextBox { try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: id)))) }
+    private func box(_ view: LoomMacPageView, _ id: String) throws -> TextBox { try XCTUnwrap(view.element(id: id).map { view.text.box($0, maxWidth: $0.frame.width) }) }
 
-    private func checkPaint(_ view: LoomView, _ box: TextBox, line: UInt = #line) throws {
+    private func checkPaint(_ view: LoomMacPageView, _ box: TextBox, line: UInt = #line) throws {
         let e = try XCTUnwrap(view.element(id: "t"))
-        if let drawn = view.rustPage?.drawnText("t") { XCTAssertTrue(drawn === box, line: line); return }
+        if let drawn = view.attachmentLayers(id: "t").lazy.compactMap(LoomMacKeptPaint).compactMap { ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 }.first { XCTAssertTrue(drawn === box, line: line); return }
         let layer = try XCTUnwrap(view.attachmentLayers(id: "t").first)
         let color = view.theme.color(e.effectiveForeground, default: "text")
         let image = TextRasterizer.shared.hit(TextRasterizer.key(box, color, layer.bounds.size, layer.contentsScale, Insets(), e.style.textAlign, view.renderer.space), box: box)
@@ -47,7 +48,7 @@ final class PaintOnlyTextTests: XCTestCase {
         """)
         let before = try box(view, "t")
         XCTAssertFalse(before.key.strike)
-        let measures = view.layoutEngine.measureCount
+        let measures = view.text.layouts
         view.runtime.set("done", .bool(true))
         view.updateNow()
         let after = try box(view, "t")
@@ -55,7 +56,7 @@ final class PaintOnlyTextTests: XCTestCase {
         XCTAssertNotNil(attribute(after, .strikethroughStyle))
         XCTAssertEqual(after.size, before.size)
         try checkPaint(view, after)
-        XCTAssertEqual(view.layoutEngine.measureCount, measures)
+        XCTAssertEqual(view.text.layouts, measures)
         view.runtime.set("done", .bool(false))
         view.updateNow()
         XCTAssertFalse(try box(view, "t").key.strike)

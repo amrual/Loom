@@ -5,8 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class ScrollObserverFlushTests: XCTestCase {
-    private func make() throws -> LoomView {
-        let view = try loomView(#"""
+    private func make() throws -> LoomMacPageView {
+        let view = try openPage(#"""
         state ids = range(0, 200)
         state pinned = false
         ZStack(alignment: .topLeading) {
@@ -32,7 +32,7 @@ final class ScrollObserverFlushTests: XCTestCase {
         let scroll = try XCTUnwrap(view.firstScroll())
         XCTAssertNil(view.element(id: "pinned"))
         var fired = 0
-        _ = view.addScrollObserver { element in
+        view.followPageScroll { element in
             fired += 1
             view.runtime.set("pinned", .bool(element.scrollOffset.y > 100))
             view.updateNow()
@@ -41,7 +41,7 @@ final class ScrollObserverFlushTests: XCTestCase {
         XCTAssertNil(view.element(id: "pinned"))
         view.scroll(scroll, toOffset: 400, animated: false)
         XCTAssertGreaterThan(fired, 0)
-        XCTAssertNotNil(view.element(id: "pinned")?.renderObject)
+        XCTAssertNotNil(view.attachmentLayer(id: "pinned"))
         view.scroll(scroll, toOffset: 60, animated: false)
         XCTAssertNil(view.element(id: "pinned"))
     }

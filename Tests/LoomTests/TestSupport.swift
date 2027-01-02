@@ -48,14 +48,6 @@ func texts(_ e: Element) -> [String] {
 
 func texts(_ runtime: LoomRustSession) -> [String] { texts(runtime.root) }
 
-func same(_ a: Value?, _ b: Value?) -> Bool {
-    switch (a, b) {
-    case (nil, nil): return true
-    case let (a?, b?): return KConstant.identical(a, b)
-    default: return false
-    }
-}
-
 func open(_ row: String, state: String = "") throws -> (runtime: LoomRustSession, list: Element) {
     let source = """
     state items = []
@@ -74,15 +66,6 @@ func open(_ row: String, state: String = "") throws -> (runtime: LoomRustSession
 func settle(_ e: Element) {
     e.dirty = []
     for c in e.children { settle(c) }
-}
-
-func same(_ a: Value, _ b: Value) -> Bool {
-    switch (a, b) {
-    case let (.double(x), .double(y)): return x.bitPattern == y.bitPattern || (x.isNaN && y.isNaN)
-    case let (.list(x), .list(y)): return x.count == y.count && zip(x, y).allSatisfy { same($0, $1) }
-    case let (.record(x), .record(y)): return x.keys == y.keys && zip(x.values, y.values).allSatisfy { same($0, $1) }
-    default: return a == b
-    }
 }
 
 class Fonts: LoomEnvironment, LoomTextFontProvider {
@@ -124,8 +107,6 @@ func root(_ source: String, _ state: [String: Value] = [:], trust: LoomTrust = .
 func list(_ rt: LoomRustSession) throws -> Element {
     try XCTUnwrap(rt.lazyForEaches.first)
 }
-
-func recordValue(_ fields: [String: Value]) -> Value { .record(LoomRecord(fields)) }
 
 extension XCTestCase {
     func awaitMain(after seconds: Double? = nil) {

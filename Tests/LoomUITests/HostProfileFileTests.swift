@@ -55,6 +55,20 @@ final class HostProfileFileTests: XCTestCase {
         XCTAssertEqual(try LoomCompiler.compile(source, prelude: loaded.prelude, libraries: loaded.libraries(), trust: .app).encoded(), expected)
     }
 
+    func testWrittenProfileLoadsBackTheSameContractsAndReferencePrelude() throws {
+        let contract = LoomComponentContract(name: "Price", family: "shop", version: 2, summary: "A price.", parameters: ["item"],
+                                             events: ["tap": [1]], ids: ["label"], roles: ["text"], sample: "\"tea\"")
+        var profile = LoomHostProfile(name: "Shop", prelude: { nil }, libraries: { .standard })
+        profile.previewContracts = ["Price": contract]
+        profile.referencePrelude = { "component Price(item) { Text(item) }" }
+        let folder = try directory()
+        try LoomHostProfileFile.write(profile, to: folder)
+        let loaded = try LoomHostProfileFile.load(folder)
+        XCTAssertEqual(loaded.previewContracts, ["Price": contract])
+        XCTAssertEqual(loaded.contractNames, ["Price"])
+        XCTAssertEqual(loaded.referencePrelude?(), "component Price(item) { Text(item) }")
+    }
+
     func testHostDocTopicsAreServedSearchedAndExported() throws {
         let guide = "# Shop guidelines\n\n## Colours\n\nPrices use the accent colour.\n\n## Spacing\n\nRows are 40 high."
         let profile = LoomHostProfile(name: "Shop", prelude: { nil }, docs: ["shopdesign": { guide }, "start": { "shadowed" }], libraries: { LoomLibraries.standard })

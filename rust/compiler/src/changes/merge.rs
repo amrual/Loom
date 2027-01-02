@@ -314,8 +314,8 @@ pub(crate) fn hunks(diff: &str) -> Option<Vec<Hunk>> {
             }
             let old = range(&parts[1])?;
             let new = range(&parts[2])?;
-            let old_start = if old.1 == 0 { old.0 } else { old.0 - 1 };
-            let new_start = if new.1 == 0 { new.0 } else { new.0 - 1 };
+            let old_start = if old.1 == 0 { old.0 } else { old.0.checked_sub(1)? };
+            let new_start = if new.1 == 0 { new.0 } else { new.0.checked_sub(1)? };
             if old_start < 0 || new_start < 0 {
                 return None;
             }

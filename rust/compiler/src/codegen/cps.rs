@@ -1,5 +1,5 @@
 use crate::{
-    Action, ActionOp, AwaitBranch, AwaitSite, BinaryOp, Builtin, EachOp, Overlap, TimerTarget, UnaryOp, Value,
+    Action, ActionOp, AwaitBranch, AwaitSite, BinaryOp, Builtin, EachOp, Instr, Overlap, TimerTarget, UnaryOp, Value,
 };
 
 use super::exprs::location_of;
@@ -574,6 +574,10 @@ impl Codegen<'_> {
                         if ctx.return_local >= 0 {
                             ops.push(ActionOp::SetLocal { index: ctx.return_local, expr: self.expr_ref(e, &scope)? });
                         }
+                    } else if ctx.in_function
+                        && let Some(result) = scope.lookup_type("return")
+                    {
+                        self.require_type(&Ast::Literal(Value::Null), &result, &scope, Some(*loc), 0)?;
                     }
                     if ctx.return_target >= 0 {
                         ops.push(ActionOp::Jump { action: ctx.return_target });
@@ -937,8 +941,12 @@ impl Codegen<'_> {
         let mut body_ctx = ctx;
         body_ctx.next_action = step;
         let body_ops = self.compile_cps_raw(body, &loop_scope.child(), body_ctx)?;
-        let count = Ast::Call("count".into(), vec![Ast::Ident(list_name.clone(), loc)], loc);
-        let condition = self.expr_ref(&Ast::Binary(BinaryOp::Lt, ident(&idx_name), Box::new(count)), &loop_scope)?;
+        let condition = self.intern(vec![
+            Instr::Local(idx_slot),
+            Instr::Local(list_slot),
+            Instr::Call(Builtin::Count, 1),
+            Instr::Binary(BinaryOp::Lt),
+        ]);
         let element = self.expr_ref(&Ast::Index(ident(&list_name), ident(&idx_name)), &loop_scope)?;
         let mut enter = vec![ActionOp::SetLocal { index: item_slot, expr: element }];
         if index_slot >= 0 {

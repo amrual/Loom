@@ -5,12 +5,12 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class CaretColorTests: LoomUITestCase {
-    private func field(_ view: LoomView, _ placeholder: String) throws -> NSTextField {
+    private func field(_ view: LoomMacPageView, _ placeholder: String) throws -> NSTextField {
         try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first { $0.placeholderAttributedString?.string == placeholder })
     }
 
     func testCaretColorPaintsTheEditedFieldCursorAndFollowsTheTheme() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state name = ""
         state code = ""
         VStack(spacing: 0) {
@@ -35,7 +35,7 @@ final class CaretColorTests: LoomUITestCase {
     }
 
     func testThemeChangeRecoloursTheCursorOfTheFieldBeingEdited() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state code = ""
         TextField("Code", text: $code).caretColor(.text).fillWidth()
         """, width: 320, height: 200, encoded: true)
@@ -47,7 +47,7 @@ final class CaretColorTests: LoomUITestCase {
         let editor = try XCTUnwrap(code.currentEditor() as? NSTextView)
         XCTAssertEqual(editor.insertionPointColor.cgColor, LoomTheme.light.colorOrNil(.token("text")))
 
-        view.theme = .dark
+        view.replaceTheme(.dark)
         XCTAssertEqual(editor.insertionPointColor.cgColor, LoomTheme.dark.colorOrNil(.token("text")))
     }
 }

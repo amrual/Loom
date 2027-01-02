@@ -415,9 +415,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 return Some(w.0);
             }
             [Input::Text("selectionMenu")] => return live.selection_menu(),
-            [Input::Text("textMenuAt"), x, y, look @ ..] => return live.text_menu(Point { x: number(*x)?, y: number(*y)? }, !look.is_empty()),
             _ => {}
         }
+    }
+    if let [Input::Text("textMenuAt"), x, y, look @ ..] = request {
+        return live.text_menu(Point { x: number(*x)?, y: number(*y)? }, !look.is_empty());
     }
     if let [Input::Text("markText"), way, Input::List(ask)] = request {
         return live.select_at(*way, ask);
@@ -1152,18 +1154,20 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("mediaSlots")] => super::media_slots::write(page, live.surface.now, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
         [Input::Text(mode @ ("mediaSlots" | "mediaUpdates" | "movingMedia")), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
-            let (presented, shields, still) = match rest {
-                [] => (&[][..], false, &[][..]),
-                [Input::List(presented)] => (*presented, false, &[][..]),
-                [Input::List(presented), Input::Bool(shields)] => (*presented, *shields, &[][..]),
-                [Input::List(presented), Input::Bool(shields), Input::List(still)] => (*presented, *shields, *still),
+            let (presented, shields, still, native_cube) = match rest {
+                [] => (&[][..], false, &[][..], false),
+                [Input::List(presented)] => (*presented, false, &[][..], false),
+                [Input::List(presented), Input::Bool(shields)] => (*presented, *shields, &[][..], false),
+                [Input::List(presented), Input::Bool(shields), Input::List(still)] => (*presented, *shields, *still, false),
+                [Input::List(presented), Input::Bool(shields), Input::List(still), Input::Bool(native)] if controls && mode != "movingMedia" =>
+                    (*presented, *shields, *still, *native),
                 _ => return None,
             };
             let (changes, hosted_views) = if mode == "movingMedia" { (&mut live.moving_media, None) } else { (&mut live.media, Some((&mut live.hosted_views, id))) };
             if live.display_link && mode == "mediaSlots" && !controls {
                 changes.playback.begin(live.surface.now, &page.snapshot().ok()?, false);
             }
-            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, still, mode, hosted_views, &mut w)?
+            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, still, native_cube, mode, hosted_views, &mut w)?
         }
         [Input::Text("hostedExit"), Input::Int(key), Input::Bool(entered)] => {
             let tracks = live.hosted_views.leave(key as u64, entered, live.surface.now, &page.snapshot().ok()?);

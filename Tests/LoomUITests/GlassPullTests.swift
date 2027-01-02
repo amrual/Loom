@@ -7,11 +7,11 @@ import XCTest
 final class GlassPullTests: LoomUITestCase {
     override func setUp() {
         super.setUp()
-        hold(LoomControlTimeline.reducesMotion, { false }) { LoomControlTimeline.reducesMotion = $0 }
+        hold(LoomAccessibilityDisplay.reduceMotion, { false }) { LoomAccessibilityDisplay.reduceMotion = $0 }
     }
 
-    private func open(_ content: String) throws -> LoomView {
-        let view = try loomView("ZStack(alignment: .topLeading) {\n\(content)\n}.frame(width: 400, height: 300)", width: 400, height: 300)
+    private func open(_ content: String) throws -> LoomMacPageView {
+        let view = try openPage("ZStack(alignment: .topLeading) {\n\(content)\n}.frame(width: 400, height: 300)", width: 400, height: 300)
         keepWindow(view, style: [.titled])
         view.updateNow()
         return view
@@ -24,14 +24,14 @@ final class GlassPullTests: LoomUITestCase {
         """
     }
 
-    private func sendPress(_ type: NSEvent.EventType, _ point: CGPoint, to view: LoomView) {
+    private func sendPress(_ type: NSEvent.EventType, _ point: CGPoint, to view: LoomMacPageView) {
         send(type, to: view, CGPoint(x: point.x, y: view.isFlipped ? point.y : view.bounds.height - point.y), at: ProcessInfo.processInfo.systemUptime)
     }
 
     func testAPulledGlassAndItsIconMoveInOneLayer() throws {
         for size in [CGSize(width: 36, height: 36), CGSize(width: 40, height: 40), CGSize(width: 200, height: 40)] {
             let view = try open(button("glass", size, at: CGPoint(x: 100, y: 120)))
-            let start = CGPoint(x: 106, y: 140), glass = try layer(view, "glass"), icon = try XCTUnwrap(view.element(id: "glassIcon")?.appKitLayer)
+            let start = CGPoint(x: 106, y: 140), glass = try layer(view, "glass"), icon = try XCTUnwrap(view.attachmentLayer(id: "glassIcon"))
             XCTAssertTrue(sequence(first: icon, next: \.superlayer).contains { $0 === glass })
             sendPress(.leftMouseDown, start, to: view)
             let lift = try XCTUnwrap(glass.animation(forKey: LoomGlassTouch.key) as? CASpringAnimation)
@@ -66,7 +66,7 @@ final class GlassPullTests: LoomUITestCase {
     }
 
     func testReducedMotionKeepsTheGlassStill() throws {
-        LoomControlTimeline.reducesMotion = { true }
+        LoomAccessibilityDisplay.reduceMotion = { true }
         let view = try open(button("glass", CGSize(width: 40, height: 40), at: CGPoint(x: 100, y: 120)))
         let glass = try layer(view, "glass"), resting = glass.transform
         sendPress(.leftMouseDown, CGPoint(x: 120, y: 140), to: view)
@@ -74,7 +74,7 @@ final class GlassPullTests: LoomUITestCase {
         XCTAssertTrue(CATransform3DEqualToTransform(glass.transform, resting))
         XCTAssertNil(glass.pressTransform)
         sendPress(.leftMouseUp, CGPoint(x: 150, y: 140), to: view)
-        XCTAssertTrue(view.pressGlass(id: "glass", transform: CATransform3DMakeScale(1.1, 1.1, 1), motion: .immediate))
+        XCTAssertTrue(view.reducedMotion)
         XCTAssertTrue(CATransform3DEqualToTransform(glass.transform, resting))
     }
 

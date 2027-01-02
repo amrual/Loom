@@ -1,3 +1,4 @@
+#if LOOM_PORTABLE
 import LoomCompiler
 import LoomCore
 @testable import LoomUI
@@ -262,3 +263,4 @@ final class HeldRowTests: XCTestCase {
         XCTAssertEqual(held.settledOffset(in: other, of: page.runtime), 120)
     }
 }
+#endif

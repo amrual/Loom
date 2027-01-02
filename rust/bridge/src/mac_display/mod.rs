@@ -30,9 +30,9 @@ mod slide;
 mod tree;
 mod vectors;
 use loom_render::recovery::Scope;
-pub(crate) use slide::{SlideMove, SlideTurn, inside, turn};
+pub(crate) use slide::inside;
 #[cfg(test)]
-pub(crate) use slide::slide;
+pub(crate) use slide::{SlideMove, SlideTurn, slide, turn};
 use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
@@ -3704,6 +3704,9 @@ impl Presenter {
                     let mut style = Style { kind: 5, flags: LIST_CONTENT, ..Style::default() };
                     style.args[0] = 1.;
                     let layer = Node { identity: node.identity, instance: node.instance, style, ..Node::default() };
+                    if node.children.capacity() == 0 {
+                        node.children = tree.take_children();
+                    }
                     node.children.push(content);
                     tree.add(id, node, place);
                     groups.push((end, tree.nodes.len(), plane));
@@ -3805,21 +3808,16 @@ fn picker_paint(scene: &Scene, at: usize) -> Option<(Step, Option<Shell>)> {
     }
 }
 
+#[cfg(test)]
 fn named(page: u64, node: u32, ordinal: u32) -> Option<u64> {
-    with_named(page, node, ordinal, |s, at| s.session.instances()[at].identity.0)
-}
-
-fn with_named<T>(
-    page: u64, node: u32, ordinal: u32,
-    read: impl FnOnce(&loom_runtime::page::Snapshot<'_, '_>, usize) -> T,
-) -> Option<T> {
     with_page_snapshot(page, |s| {
         let list = s.session.instances();
         let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
-        same.find(|&at| name(list, at) == ordinal).map(|at| read(&s, at))
+        same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
     })?
 }
 
+#[cfg(test)]
 pub(crate) fn anchor(handle: u64, page: u64, node: u32, ordinal: u32) -> Option<u64> {
     if node == u32::MAX {
         return last_layer(handle, page, ordinal);
@@ -3843,6 +3841,7 @@ pub(crate) fn frame_on_page(tree: &loom_runtime::layout::tree::Tree, element: u3
     frame
 }
 
+#[cfg(test)]
 fn last_layer(handle: u64, page: u64, scroll: u32) -> Option<u64> {
     let state = find::<Mutex<Presenter>>(handle)?;
     let state = state.try_lock().ok()?;
@@ -3870,31 +3869,31 @@ fn last_layer(handle: u64, page: u64, scroll: u32) -> Option<u64> {
     })?
 }
 
+impl Presenter {
+    fn set_routes(&mut self, s: &Snapshot<'_, '_>, routes: &[u64]) {
+        if self.routes == routes { return }
+        self.flight_origins.retain(|(id, _)| routes.contains(id));
+        for &id in routes {
+            if !self.routes.contains(&id)
+                && let Some(at) = s.layout.mounted_instance(loom_runtime::identity::InstanceId(id))
+                && let Some(y) = crate::page::flights::origin(s, at as usize)
+            {
+                self.flight_origins.push((id, y));
+            }
+        }
+        self.routes.clear();
+        self.routes.extend_from_slice(routes);
+        self.stamp = None;
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, u32)>) -> Option<()> {
+    if index >= MOST_ROUTES { return None }
+    let target = element.map(|(node, ordinal)| named(page, node, ordinal).unwrap_or(u64::MAX));
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
-    let mut routes = state.routes.clone();
-    routes.truncate(index.max(routes.len() * usize::from(element.is_some())));
-    if let Some((node, ordinal)) = element {
-        if index >= MOST_ROUTES {
-            return None;
-        }
-        let identity = with_named(page, node, ordinal, |s, at| {
-            let id = s.session.instances()[at].identity.0;
-            if !state.routes.contains(&id) && let Some(y) = crate::page::flights::origin(s, at) {
-                state.flight_origins.push((id, y));
-            }
-            id
-        }).unwrap_or(u64::MAX);
-        routes.resize(routes.len().max(index + 1), u64::MAX);
-        routes[index] = identity;
-    }
-    if state.routes != routes {
-        state.flight_origins.retain(|(id, _)| routes.contains(id));
-        state.routes = routes;
-        state.stamp = None;
-    }
-    Some(())
+    with_page_snapshot(page, |s| state.set_routes(&s, target.as_slice()))
 }
 
 #[cfg(test)]
@@ -3912,10 +3911,10 @@ fn hold(handle: u64, identity: u64, holds: bool) -> Option<u64> {
 
 #[cfg(test)]
 pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option<u32> {
-    present_raised(handle, page, scale, false, ctx, sink)
+    present_raised(handle, page, scale, false, ctx, sink, None)
 }
 
-pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, ctx: usize, sink: Sink) -> Option<u32> {
+pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, ctx: usize, sink: Sink, routes: Option<&[u64]>) -> Option<u32> {
     if !scale.is_finite() || scale <= 0. {
         return None;
     }
@@ -3932,6 +3931,7 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
     let tick = crate::page::host::DISPLAY_TICK.get();
     const PENDING_IMAGE: u32 = 1 << 31;
     let snapshot = crate::page::with_display(page, |s, labels| {
+        if let Some(routes) = routes { state.set_routes(&s, routes) }
         next_frame = u32::from(labels.next_frame) << 2;
         let stamp = (s.session_id, s.revision, s.resources, scale.to_bits(), labels.reduces_motion);
         if Some(stamp) == state.stamp
@@ -4402,8 +4402,8 @@ fn direct_path_text_uses_measured_paint_tracks_motion_and_asks_for_no_frames() {
         if answer.id != 0 { assert!(crate::free(answer.id)); }
     };
     render(1 << 25);
-    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
-    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 0);
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0., std::ptr::null(), 0), 1);
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0., std::ptr::null(), 0), 0);
     let look = {
         let state = find::<Mutex<Presenter>>(display.get()).unwrap();
         let state = state.lock().unwrap();
@@ -4413,7 +4413,7 @@ fn direct_path_text_uses_measured_paint_tracks_motion_and_asks_for_no_frames() {
     };
     assert_eq!(crate::page::motion_tests::schedule(page), (false, f64::INFINITY));
     render((1 << 25) | 4);
-    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0., std::ptr::null(), 0), 1);
     let calm_look = {
         let state = find::<Mutex<Presenter>>(display.get()).unwrap();
         let state = state.lock().unwrap();
@@ -4531,7 +4531,7 @@ fn scroll_overlays_follow_the_display_policy_without_moving_outer_overlays() {
     }"##);
     let handle = open();
     for (enabled, count) in [(false, 1), (true, 2), (false, 1)] {
-        assert_eq!(present_raised(handle.id, page, 2., enabled, 0, accept), Some(1));
+        assert_eq!(present_raised(handle.id, page, 2., enabled, 0, accept, None), Some(1));
         let state = find::<Mutex<Presenter>>(handle.id).unwrap();
         let shown = state.lock().unwrap();
         let upper = shown.previous.nodes.iter().find(|(id, _)| *id == UPPER_ROOT).unwrap();

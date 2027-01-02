@@ -5,8 +5,8 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class NativeParagraphTapTests: OneWindowTestCase {
-    private func makeView(selectable: Bool = false) throws -> LoomView {
-        let view = try loomView("""
+    private func makeView(selectable: Bool = false) throws -> LoomMacPageView {
+        let view = try openPage("""
         state taps = 0
         state links = 0
         VStack(spacing: 0, alignment: .leading) {
@@ -21,7 +21,6 @@ final class NativeParagraphTapTests: OneWindowTestCase {
         """, width: 320, height: 100, encoded: true)
         let window = makeWindow(view)
         self.window = window
-        view.nativeParagraphText = LoomCoreTextBackend.Label(input: NSAttributedString(string: "Plain words then a link"))
         view.updateNow()
         return view
     }
@@ -37,7 +36,7 @@ final class NativeParagraphTapTests: OneWindowTestCase {
         let font = NSFont.systemFont(ofSize: 13)
         let plain = NSAttributedString(string: "Plain words then ", attributes: [.font: font]).size().width
         let linkPoint = CGPoint(x: frame.minX + plain + 12, y: frame.midY)
-        XCTAssertNotNil(view.nativeParagraphLink(at: linkPoint))
+        XCTAssertNotNil(view.link(at: linkPoint))
         click(view, linkPoint)
         XCTAssertEqual(view.runtime.value(of: "links"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
@@ -49,13 +48,13 @@ final class NativeParagraphTapTests: OneWindowTestCase {
         let frame = view.rect(of: element)
         let plain = NSAttributedString(string: "Plain words then ", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size().width
         let start = CGPoint(x: frame.minX + plain + 12, y: frame.midY)
-        XCTAssertNotNil(view.nativeParagraphLink(at: start))
+        XCTAssertNotNil(view.link(at: start))
         view.mouseDown(with: event(view, .leftMouseDown, start))
         view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: frame.minX + 6, y: start.y)))
-        XCTAssertNotNil(view.selectedText)
+        XCTAssertNotNil(view.selectedPageText?.text)
         view.mouseDragged(with: event(view, .leftMouseDragged, start))
         view.mouseUp(with: event(view, .leftMouseUp, start))
-        XCTAssertNil(view.selectedText)
+        XCTAssertNil(view.selectedPageText?.text)
         XCTAssertEqual(view.runtime.value(of: "links"), .int(0))
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))
         click(view, start)

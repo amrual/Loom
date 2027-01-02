@@ -88,12 +88,12 @@ final class HostFramedMediaTests: LoomUITestCase {
 
     func testAHostFramedViewKeepsThePaintOrder() throws {
         var made: [String: NSView] = [:]
-        let view = try hostedView("""
+        let view = try hostedPage("""
         state order = ["a", "b"]
         ZStack(alignment: .topLeading) {
             for m in order key m { Media(m).frame(width: 40, height: 40) }
         }.frame(width: 300, height: 300)
-        """, configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
+        """, media: { e, _ in
             let m = HostFramed()
             made[e.style.image] = m.view
             return m

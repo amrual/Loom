@@ -62,7 +62,7 @@ package final class TextBox {
     var hostInlineMediaTint: LoomColor?
     #if !LOOM_PORTABLE
     var nativeParagraph: LoomTextKitParagraph?
-    weak var liveLayer: TextLayer?, pageInk: LiveTextLayer?
+    weak var pageInk: LiveTextLayer?
     var pickerRun: PickerEmojiRaster.Run?
     #endif
     var hostDecoration: LoomHostTextDecoration?

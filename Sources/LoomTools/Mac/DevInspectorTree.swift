@@ -11,17 +11,8 @@ extension DevInspectorTree {
     }
 
     public static func loom(_ view: any LoomPageView, screen: String?, depth: Int, limit: Int, element: String? = nil, question: String? = nil, tokens: Int = 8000) -> [String: Any] {
-        var flags: [String: Element] = [:]
-        let old = view as? LoomView
-        for element in old?.elements(where: { !$0.style.id.isEmpty }, limit: max(limit, 1) * 4) ?? [] where flags[element.style.id] == nil {
-            flags[element.style.id] = element
-        }
-        let active = old?.activeElement
         let items = view.agentTree(limit: limit, details: true, element: element, question: question, tokens: tokens)
-        return tree(title: view.pageDocument?.title ?? "", bounds: view.bounds, screen: screen, depth: depth, items: items, convert: { windowRect($0, in: view) }) { id in
-            guard let old, let element = flags[id] else { return nil }
-            return (element.style.disabled, element === active, !old.automationVisible(element))
-        }
+        return tree(title: view.pageDocument?.title ?? "", bounds: view.bounds, screen: screen, depth: depth, items: items, convert: { windowRect($0, in: view) }) { _ in nil }
     }
 
     public static func element(_ id: String, in view: any LoomPageView) -> CGRect? {

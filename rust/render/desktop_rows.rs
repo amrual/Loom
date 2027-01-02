@@ -633,13 +633,18 @@ pub(super) fn rows(
                 (end, ink) = (cs.len(), measured);
             }
         }
-        let rest = if is_last { held(&cs[start..visible], rtl) } else { 0. };
+        let keeps_tail = matches!(cut, Cut::Middle | Cut::Start);
+        let rest = if is_last && (!drawn || quoted || keeps_tail) {
+            held(&cs[start..visible], rtl)
+        } else {
+            0.
+        };
         let is_wide = if drawn { quoted && matches!(flow, Flow::Page(None)) && ink.unwrap_or(rest) > width } else { rest > width };
         let is_cut = is_last && (end < cs.len() || is_wide);
         let shows_rest = is_cut
             && match flow {
                 Flow::Measured => rest <= width,
-                _ => matches!(cut, Cut::Middle | Cut::Start) && rest < width,
+                _ => keeps_tail && rest < width,
             };
         let shown = if shows_rest { cs.len() } else { end };
         let last = loom_render::text::line_end(text, byte(start) as usize, byte(shown) as usize);

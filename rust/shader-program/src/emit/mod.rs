@@ -295,7 +295,11 @@ impl<'a> Emitter<'a> {
                     let i = self.suffix();
                     let ty = self.ty(f.locals[*slot]);
                     writeln!(self, "for ({decl}; {var} < {count}{i}; {var}++) {{")?;
-                    writeln!(self, "{pad}    v{slot} = {ty}({start}{i} + {var} * {step}{i});")?;
+                    write!(self, "{pad}    v{slot} = {ty}(")?;
+                    self.expr(&Expr::Int(*start))?;
+                    write!(self, " + {var} * ")?;
+                    self.expr(&Expr::Int(*step))?;
+                    writeln!(self, ");")?;
                     self.loops += 1;
                     self.block(body, indent + 1)?;
                     self.loops -= 1;

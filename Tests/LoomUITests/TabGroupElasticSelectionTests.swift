@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomUI
 
 final class TabGroupElasticSelectionTests: XCTestCase {
-    private var views: [LoomView] = []
+    private var views: [LoomMacPageView] = []
     private var application: NSApplication?
     private var savedReduceMotion = LoomTabGroup.reduceMotion
     private var savedLensEnabled = LoomTabGroup.lensEnabled
@@ -76,26 +76,27 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         """).encoded())
     }
 
-    private func makeView(elastic: Bool? = true, reorder: Bool = false, width: CGFloat = 333, count: Int = 4, selected: Int = 1) throws -> LoomView {
-        let view = LoomView(document: try document(elastic: elastic, reorder: reorder, width: width, count: count, selected: selected), frame: CGRect(x: 0, y: 0, width: 560, height: 200))
+    private func makeView(elastic: Bool? = true, reorder: Bool = false, width: CGFloat = 333, count: Int = 4, selected: Int = 1) throws -> LoomMacPageView {
+        let view = openPage(document: try document(elastic: elastic, reorder: reorder, width: width, count: count, selected: selected), frame: CGRect(x: 0, y: 0, width: 560, height: 200))
         views.append(view)
         view.updateNow()
         XCTAssertNil(view.window)
         XCTAssertTrue(NSApp === application)
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertEqual(view.isLive, true)
         clock = 1
-        view.rustPage?.clock = { [unowned self] in self.clock }
         show(view)
         return view
     }
 
-    private func show(_ view: LoomView, at time: TimeInterval? = nil) {
+    private func show(_ view: LoomMacPageView, at time: TimeInterval? = nil) {
         if let time { clock = time }
-        view.rustPage?.sync(.motion)
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
+        var surface = view.surface
+        surface[2] = .double(clock)
+        XCTAssertTrue(view.session.render(surface, []))
     }
 
-    private func tabs(_ view: LoomView, _ ids: [Int] = [0, 1, 2, 3]) -> MountedTabs { MountedTabs(view: view, ids: ids.map { "tabs.item.\($0)" }) }
+    private func tabs(_ view: LoomMacPageView, _ ids: [Int] = [0, 1, 2, 3]) -> MountedTabs { MountedTabs(view: view, ids: ids.map { "tabs.item.\($0)" }) }
 
     private func slots(width: CGFloat = 333, count: Int = 4) -> [CGRect] {
         let edges: [CGFloat]
@@ -123,7 +124,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         return CGPoint(x: frame.midX, y: frame.midY)
     }
 
-    private func send(_ view: LoomView, _ type: NSEvent.EventType, _ point: CGPoint, at time: TimeInterval) {
+    private func send(_ view: LoomMacPageView, _ type: NSEvent.EventType, _ point: CGPoint, at time: TimeInterval) {
         clock = time
         let sent = event(view, type, CGPoint(x: origin.x + point.x, y: origin.y + point.y), at: 0)
         switch type {
@@ -134,7 +135,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         show(view)
     }
 
-    private func cancelAtOnce(_ view: LoomView) {
+    private func cancelAtOnce(_ view: LoomMacPageView) {
         for reduced in [true, false] {
             LoomTabGroup.reduceMotion = { reduced }
             view.updateNow()
@@ -142,12 +143,12 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         }
     }
 
-    private func chosen(_ view: LoomView) -> Int? {
+    private func chosen(_ view: LoomMacPageView) -> Int? {
         guard case let .record(group)? = view.runtime.value(of: "group"), case let .int(index)? = group["selected"] else { return nil }
         return index
     }
 
-    private func log(_ view: LoomView) -> String { view.runtime.value(of: "log")?.text ?? "" }
+    private func log(_ view: LoomMacPageView) -> String { view.runtime.value(of: "log")?.text ?? "" }
 
     private func values(_ transform: CATransform3D) -> [Double] { [transform.m11, transform.m22, transform.m41, transform.m42].map { Double($0) } }
 
@@ -160,7 +161,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         XCTAssertEqual(shown.spring, [spring.mass, spring.stiffness, spring.damping].map { Double($0) }, message, file: file, line: line)
     }
 
-    private func assertResting(_ view: LoomView, selected: Int, animated: Bool = false, spring: LoomGlassPressSpringParameters = .liftOff, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+    private func assertResting(_ view: LoomMacPageView, selected: Int, animated: Bool = false, spring: LoomGlassPressSpringParameters = .liftOff, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
         let shown = tabs(view)
         XCTAssertFalse(shown.isHeld, message, file: file, line: line)
         XCTAssertFalse(shown.isPicked, message, file: file, line: line)
@@ -174,7 +175,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         }
     }
 
-    private func assertSettled(_ view: LoomView, at index: Int, width: CGFloat = 333, count: Int = 4, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+    private func assertSettled(_ view: LoomMacPageView, at index: Int, width: CGFloat = 333, count: Int = 4, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
         show(view, at: clock + 3)
         let shown = tabs(view)
         XCTAssertNil(shown.spring, message, file: file, line: line)
@@ -316,7 +317,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
             send(view, .leftMouseDown, center(0), at: 1)
             send(view, .leftMouseDragged, CGPoint(x: 200, y: -100), at: 10)
             XCTAssertNotEqual(shown.stretch, rest)
-            if animated { view.cancelPressForReorder() } else { cancelAtOnce(view) }
+            if animated { view.dropPress() } else { cancelAtOnce(view) }
             show(view)
             assertResting(view, selected: 2, animated: animated)
             cancelAtOnce(view)
@@ -445,7 +446,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         oldLayer.transform = unrelated
         defer { oldLayer.transform = CATransform3DIdentity }
         let position = oldLayer.position, bounds = oldLayer.bounds, opacity = oldLayer.opacity, color = oldLayer.backgroundColor, parent = oldLayer.superlayer
-        view.cancelPressForReorder()
+        view.dropPress()
         show(view)
         cancelAtOnce(view)
         assertStretch(values(oldLayer.transform), values(unrelated))
@@ -487,7 +488,6 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         XCTAssertTrue(shown.isHeld)
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try document(elastic: false, selected: 3))
         view.updateNow()
-        view.rustPage?.clock = { [unowned self] in self.clock }
         show(view)
         XCTAssertFalse(shown.isHeld)
         XCTAssertNil(shown.spring)

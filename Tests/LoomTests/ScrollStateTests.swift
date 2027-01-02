@@ -2,14 +2,6 @@ import LoomApp; import LoomCore
 import XCTest
 
 final class ScrollStateTests: XCTestCase {
-    func testAViewMovesOnlyWhenItIsNotDirectlyBelowItsCeiling() {
-        XCTAssertEqual(LoomScrollPlane.move(from: 0, below: 2, count: 3), .below(2))
-        XCTAssertNil(LoomScrollPlane.move(from: 1, below: 2, count: 3))
-        XCTAssertEqual(LoomScrollPlane.move(from: 2, below: 1, count: 3), .below(1))
-        XCTAssertEqual(LoomScrollPlane.move(from: 1, below: nil, count: 3), .top)
-        XCTAssertNil(LoomScrollPlane.move(from: 2, below: nil, count: 3))
-    }
-
     func testSwapKeepsTheSideMotionAndInsetAndReplacesTheRow() {
         let focus = TableScrollFocus(focus: false, string: "old")
         let states: [(TableScrollState, TableScrollState)] = [

@@ -23,11 +23,6 @@ public enum LoomPressFeedback {
         elapsed < springDuration ? springCurve.remaining(at: max(0, elapsed)) : 0
     }
 
-    public static func rippleColor(of e: Element, defaultFeedback: Bool = false) -> ColorRef? {
-        guard !e.style.disabled, e.kind != .toggle else { return nil }
-        return e.style.ripple ?? (defaultFeedback ? .token("track") : nil)
-    }
-
     private static let shareInsideUndrawnView: Float = 0.6
 
     public static func applies(to e: Element) -> Bool {

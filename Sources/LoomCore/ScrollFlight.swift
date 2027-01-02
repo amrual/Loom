@@ -29,10 +29,6 @@ package extension LoomRustSession {
         return (offset, displacement, end, delay, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)
     }
 
-    func scrollLanded(_ ticket: LoomScrollTicket, current: Double, limit: Double) -> Bool {
-        handle?.id == ticket.page && handle?.observe([.string("scrollJump"), .int(Int(truncatingIfNeeded: ticket.owner)), .int(Int(truncatingIfNeeded: ticket.number)), .double(current), .double(limit)])?.firstFlag == true
-    }
-
     var pageTime: Double { windowClock?.now() ?? LoomHostClock.now }
 
     func scrollFlight(_ scroll: Element) -> (shown: CGFloat, goal: CGFloat, remaining: Double)? {

@@ -7,6 +7,7 @@ const FIXED: usize = 24;
 pub(super) struct Plan {
     scroll: u32,
     planes: Vec<Plane>,
+    #[cfg(test)]
     range: [f64; 2],
     shown: f64,
     pub(super) slid: Option<f64>,
@@ -163,7 +164,7 @@ impl Presenter {
     }
 }
 
-fn plan(tree: &Tree, s: &Snapshot<'_, '_>, scroll: u32, (pinned, range): &Free, inside: &mut Map<u64, bool>) -> Option<Plan> {
+fn plan(tree: &Tree, s: &Snapshot<'_, '_>, scroll: u32, (pinned, _range): &Free, inside: &mut Map<u64, bool>) -> Option<Plan> {
     if tree.viewport_effects {
         return None;
     }
@@ -211,9 +212,17 @@ fn plan(tree: &Tree, s: &Snapshot<'_, '_>, scroll: u32, (pinned, range): &Free, 
         }
         planes.push(Plane { parent: *parent, parent_at, fixed });
     }
-    (!planes.is_empty()).then_some(Plan { scroll, planes, range: *range, shown: 0., slid: None })
+    (!planes.is_empty()).then_some(Plan {
+        scroll,
+        planes,
+        #[cfg(test)]
+        range: *_range,
+        shown: 0.,
+        slid: None,
+    })
 }
 
+#[cfg(test)]
 pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f64, ctx: usize, sink: Sink) -> Option<bool> {
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
@@ -245,7 +254,7 @@ pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f
     Some(true)
 }
 
-#[repr(C)]
+#[cfg(test)]
 #[derive(Clone, Copy, Default)]
 pub struct SlideMove {
     pub(crate) distance: f64,
@@ -255,7 +264,7 @@ pub struct SlideMove {
     pub(crate) vertical: bool,
 }
 
-#[repr(C)]
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SlideTurn {
     pub(crate) distance: f64,
@@ -266,10 +275,12 @@ pub struct SlideTurn {
     pub(crate) due: bool,
 }
 
+#[cfg(test)]
 impl SlideTurn {
     pub(crate) const RENDER: Self = Self { distance: 0., revision: 0, scroll: u32::MAX, slid: false, render: true, due: false };
 }
 
+#[cfg(test)]
 pub(crate) fn turn(handle: u64, page: u64, moves: &[SlideMove], (slid, shown): (u32, f64), scale: f64, now: f64, ctx: usize, sink: Sink) -> SlideTurn {
     let mut moved = None;
     for one in moves.iter() {

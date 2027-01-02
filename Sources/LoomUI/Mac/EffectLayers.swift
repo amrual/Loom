@@ -42,12 +42,6 @@ extension CAGradientLayer: LoomGradientSpaceLayer {
     }
 }
 
-extension LoomView {
-    var gradientSpaceStore: LoomGradientSpaceStore { renderer.gradientSpaces }
-
-    func gradientSpaceDidChange(_ name: String) { renderer.sampleGradients(only: name) }
-}
-
 extension LoomPageLayers {
     func sampleGradients(only name: String? = nil) {
         if gradientSpaces.hasBindings { LoomLayerTransaction.still { gradientSpaces.resample(in: root, only: name) } }

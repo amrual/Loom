@@ -163,10 +163,13 @@ impl Field {
     pub fn new(kind: &str, at: V, axis: V, strength: f32, size: Option<V>) -> Option<Self> {
         let axis = match kind {
             "radial" => None,
-            "vortex" => Some(if length(axis) > 1e-4 {
-                normalized(axis)
-            } else {
-                [0., 1., 0.]
+            "vortex" => Some({
+                let len = length(axis);
+                if len.is_finite() && len > 1e-4 {
+                    normalized(axis)
+                } else {
+                    [0., 1., 0.]
+                }
             }),
             _ => return None,
         };
@@ -613,7 +616,13 @@ impl EmitterSpec {
             }
         }
         s.stretch = bounded(s.stretch, 0., 0., 10.);
-        s.facing = s.facing.filter(|v| length(*v) > 1e-4).map(normalized);
+        s.facing = s
+            .facing
+            .filter(|v| {
+                let len = length(*v);
+                len > 1e-4 && len.is_finite()
+            })
+            .map(normalized);
         s.warm_up = bounded(s.warm_up, 0., 0., 30.);
         s.speed = bounded(s.speed, 1., 0., 20.);
         s

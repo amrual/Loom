@@ -47,10 +47,9 @@ final class ThemeRefreshTests: LoomUITestCase {
         return c
     }
 
-    private func makeView(_ probe: Probe, theme: LoomTheme = .light) throws -> LoomView {
+    private func makeView(_ probe: Probe, theme: LoomTheme = .light) throws -> LoomMacPageView {
         let doc = try Document(data: LoomCompiler.compile(source, libraries: libraries(probe), trust: .app).encoded())
-        let view = LoomView(document: doc, context: context(theme, libraries(probe)), frame: NSRect(x: 0, y: 0, width: 300, height: 320))
-        view.trust = .app
+        let view = openPage(document: doc, context: context(theme, libraries(probe)), frame: NSRect(x: 0, y: 0, width: 300, height: 320), trust: .app)
         return shown(view)
     }
 
@@ -102,8 +101,7 @@ final class ThemeRefreshTests: LoomUITestCase {
     func testNewCapabilitiesAreAdoptedWithoutAThemeChange() throws {
         let probe = Probe()
         let doc = try Document(data: LoomCompiler.compile(source, libraries: libraries(probe), trust: .app).encoded())
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 320))
-        view.trust = .app
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 320), trust: .app)
         view.updateNow()
         XCTAssertEqual(probe.subscriptions, 0)
         view.update(context: context(.light, libraries(probe)))
@@ -112,7 +110,7 @@ final class ThemeRefreshTests: LoomUITestCase {
         XCTAssertEqual(probe.subscriptions, 1, "equivalent libraries keep the running sources")
     }
 
-    private func snapshot(_ view: LoomView) -> Data {
+    private func snapshot(_ view: LoomMacPageView) -> Data {
         view.updateNow()
         CATransaction.flush()
         return try! picture(of: view.layer!, view.bounds)
@@ -131,7 +129,7 @@ final class ThemeRefreshTests: LoomUITestCase {
     }
 
     func testViewAndProbeAreFreedAfterSwitches() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakRuntime: LoomRustSession?
         let probe = Probe()
         try autoreleasepool {
@@ -148,7 +146,7 @@ final class ThemeRefreshTests: LoomUITestCase {
         while (weakView != nil || weakRuntime != nil) && Date() < deadline {
             autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
         }
-        XCTAssertNil(weakView, "LoomView leaked after a theme switch")
+        XCTAssertNil(weakView, "LoomMacPageView leaked after a theme switch")
         XCTAssertNil(weakRuntime, "runtime leaked after a theme switch")
         XCTAssertEqual(probe.cancels, 1, "the source ends with the view")
     }
@@ -156,7 +154,7 @@ final class ThemeRefreshTests: LoomUITestCase {
         let first = Probe(), second = Probe()
         let view = try makeView(first)
         XCTAssertEqual(first.subscriptions, 1)
-        view.install(libraries: libraries(second))
+        view.session.libraries = libraries(second)
         XCTAssertEqual(first.cancels, 1, "an explicit install replaces the running implementation")
         XCTAssertEqual(second.subscriptions, 1)
         view.handle("ask")
@@ -174,7 +172,7 @@ final class ThemeRefreshTests: LoomUITestCase {
             return c
         }
         let doc = try Document(data: LoomCompiler.compile("state on = true\nVStack { Toggle(isOn: $on) }").encoded())
-        let view = LoomView(document: doc, context: ctx(.light), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = openPage(document: doc, context: ctx(.light), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         shown(view)
         XCTAssertEqual(made.count, 1)
         view.update(context: ctx(.dark))

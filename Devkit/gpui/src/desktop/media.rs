@@ -41,7 +41,6 @@ pub mod frame_pictures;
 pub use hosted::{MAX_SIDE, loom_image_push, show_snapshot};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
-#[cfg(any(test, target_os = "linux"))]
 pub use hosted::loom_image_close;
 #[cfg(test)]
 pub use hosted::push_rows;

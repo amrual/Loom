@@ -1,7 +1,15 @@
 import LoomGeometry
 
 extension Element {
-    package func row(before y: CGFloat) -> Int { gridRowStart(max(0, rowOffsets.prefixEnd { $0 < y } - 1)) }
+    package func row(before y: CGFloat) -> Int {
+        let index = max(0, rowOffsets.prefixEnd { $0 < y } - 1)
+        let columns = gridColumns
+        guard columns > 1 else { return index }
+        let headers = sectionRows ?? []
+        let end = headers.prefixEnd { $0 <= index }
+        let start = end == 0 ? 0 : headers[end - 1] + 1
+        return index < start ? index : index - (index - start) % columns
+    }
 }
 
 extension LoomRustSession {

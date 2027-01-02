@@ -25,7 +25,7 @@ final class BindingFormsTests: XCTestCase {
             made[element.style.id] = control
             return control
         }
-        let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = openPage(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
@@ -59,14 +59,15 @@ final class BindingFormsTests: XCTestCase {
                     return control
                 }
             }
-            let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+            let view = openPage(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
             let window = makeWindow(view)
             addTeardownBlock { window.close() }
             view.updateNow()
             if isNative {
                 try XCTUnwrap(made?.changed)(.int(1))
             } else {
-                view.pickSegment(try XCTUnwrap(view.element(id: "s")), 1, changed: true)
+                let frame = try XCTUnwrap(view.pageRect(id: "s", skipHidden: true))
+                click(view, CGPoint(x: frame.midX + frame.width / 4, y: frame.midY))
             }
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "own"), .int(1), "native: \(isNative)")

@@ -379,7 +379,7 @@ impl Codegen<'_> {
                     code.push(Instr::Slot(slot));
                 } else if name == "focusedField" {
                     self.uses_focus = true;
-                    code.push(Instr::Slot(self.file.state.len() as i32));
+                    code.push(Instr::Slot(super::FOCUS_SLOT));
                 } else if !self.emit_module_constant(name, scope, code)? {
                     let near = foreign_value(name).unwrap_or_else(|| self.similar_value(name, scope));
                     return Err(error(format!("unknown name {name}{near}"), Some(*l)));

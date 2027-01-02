@@ -27,12 +27,12 @@ final class PickerEmojiRasterTests: XCTestCase {
 
     func testPickerCellCentersTheRaster() throws {
         let source = #"ZStack { Text("😀").id("glyph").font(size: 26) }.frame(width: 41, height: 34).pixelCenter()"#
-        let view = try loomView(source, width: 41, height: 34, encoded: true)
+        let view = try openPage(source, width: 41, height: 34, encoded: true)
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "glyph"))
-        let box = try XCTUnwrap(view.textBox(element))
+        let box = try XCTUnwrap(view.text.box(element, maxWidth: element.frame.width))
         let layer = try XCTUnwrap(view.attachmentLayers(id: "glyph").first { $0.contents != nil })
         let image = try XCTUnwrap(layer.contents.map { $0 as! CGImage })
         let full = try XCTUnwrap(TextRasterizer.draw(box, color: CGColor(gray: 0, alpha: 1), size: element.frame.size, scale: layer.contentsScale, inset: element.style.padding, align: element.style.textAlign, space: LoomRasterSpace.of(window)))

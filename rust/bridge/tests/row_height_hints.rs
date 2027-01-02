@@ -591,3 +591,25 @@ fn moving_a_row_to_an_unknown_hint_restores_the_estimate() {
         assert_eq!(rows(&page).heights[1 - unknown], 42.);
     }
 }
+
+#[test]
+fn replacing_a_record_keeps_measured_row_heights_and_positions() {
+    let bytes = document(r#"state rows = []
+        ScrollView { List(spacing: 0) {
+            for row in rows key row.id { Rect().frame(height: 30).id(row.id) }.rowHeight(20)
+        } }"#);
+    let mut page = open(&bytes);
+    let names = ["row0", "row1", "row2", "row3", "row4", "row5"];
+    for read in [false, true] {
+        let records = names.map(|id| [("id", Input::Text(id)), ("read", Input::Bool(read && id == "row1"))]);
+        let items = records.each_ref().map(|record| Input::Record(record));
+        page.with_session(|s| s.step(&[Event::Set(SlotId(0), Input::List(&items))])).unwrap();
+        place(&mut page, 6);
+        let tree = &page.snapshot().unwrap().layout.layout.tree;
+        assert_eq!(rows(&page).heights, [30.; 6]);
+        for (i, &row) in rows(&page).elements.iter().enumerate() {
+            assert_ne!(row, NIL);
+            assert_eq!(tree.n(tree.children(row)[0]).frame.y, i as f64 * 30.);
+        }
+    }
+}

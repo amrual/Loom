@@ -1,5 +1,6 @@
 use crate::blocks::{Colors, LANES, Levels, colors, in_blocks, over as over_block, padded, put_over, rounded, same};
 use crate::grid::{Color, Level, color, levels, mix, times};
+use crate::number::{least, most};
 use crate::runs::{Edge, RowSink, Run, Runs, fill_edges_into};
 use crate::strips::{AREA_PER_WORKER, share, workers};
 use std::ops::Range;
@@ -1176,6 +1177,136 @@ pub(crate) fn over_table_axial(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn conic_step_exact(y: f64, x: f64, turn: f64, last: usize) -> usize {
+    let angle = (y.atan2(x) - turn) / (2.0 * std::f64::consts::PI);
+    let part = most(0.0, least(1.0, angle - angle.floor()));
+    let at = part * last as f64;
+    let whole = at as usize;
+    whole + usize::from(at - whole as f64 >= 0.5)
+}
+
+#[inline(always)]
+fn conic_ids(
+    xs: &[f32; LANES],
+    xs64: &[f64; LANES],
+    y: f64,
+    turn: f64,
+    turn_turns: f32,
+    last: usize,
+) -> [usize; LANES] {
+    const INV_TAU: f32 = (1.0 / (2.0 * std::f64::consts::PI)) as f32;
+    const C0: f32 = 0.999_977_26 * INV_TAU;
+    const C1: f32 = -0.332_623_47 * INV_TAU;
+    const C2: f32 = 0.193_543_46 * INV_TAU;
+    const C3: f32 = -0.116_432_87 * INV_TAU;
+    const C4: f32 = 0.052_653_32 * INV_TAU;
+    const C5: f32 = -0.011_721_20 * INV_TAU;
+    let yf = y as f32;
+    let ay = yf.abs();
+    let y_neg = yf.is_sign_negative();
+    let y_ok = yf.is_finite();
+    let last_f = last as f32;
+    let half_guard = 0.004_f32.max(last_f * 2.0e-6);
+    let frac_guard = 1e-5_f32.max(half_guard / last_f);
+    let mut fracs = [0.0f32; LANES];
+    let mut dens = [0.0f32; LANES];
+    for i in 0..LANES {
+        let x = xs[i];
+        let ax = x.abs();
+        let num = ax.min(ay);
+        let den = ax.max(ay);
+        dens[i] = den;
+        let z = num / den;
+        let z2 = z * z;
+        let a = z * (C0 + z2 * (C1 + z2 * (C2 + z2 * (C3 + z2 * (C4 + z2 * C5)))));
+        let oct = if ay > ax { 0.25 - a } else { a };
+        let angle = if x >= 0.0 { oct } else { 0.5 - oct };
+        let signed = if y_neg { 1.0 - angle } else { angle };
+        let mut frac = signed - turn_turns;
+        frac += if frac < 0.0 { 1.0 } else { 0.0 };
+        fracs[i] = frac;
+    }
+    let mut ids = [0usize; LANES];
+    let mut bad_mask = 0u16;
+    for i in 0..LANES {
+        let frac = fracs[i];
+        let den = dens[i];
+        let at = frac * last_f;
+        let whole = at as u32;
+        let f = at - whole as f32;
+        ids[i] = (whole + u32::from(f >= 0.5)) as usize;
+        let ok = y_ok
+            && xs[i].is_finite()
+            && den.is_normal()
+            && frac > frac_guard
+            && frac < 1.0 - frac_guard
+            && (f - 0.5).abs() > half_guard;
+        bad_mask |= u16::from(!ok) << i;
+    }
+    while bad_mask != 0 {
+        let i = bad_mask.trailing_zeros() as usize;
+        bad_mask &= bad_mask - 1;
+        ids[i] = conic_step_exact(y, xs64[i], turn, last);
+    }
+    ids
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn over_table_conic(
+    out: &mut [Level],
+    value: f32,
+    table: &[Color],
+    precomputed: Option<&[Level]>,
+    all_opaque: bool,
+    mut lut: Option<&mut Table>,
+    across_f32: &[f32],
+    across: &[f64],
+    down: f64,
+    turn: f64,
+    turn_turns: f32,
+) {
+    if table.is_empty() {
+        return;
+    }
+    let last = table.len() - 1;
+    let (blocks, rest) = out.as_chunks_mut::<LANES>();
+    let (xs_blocks, _) = across_f32.as_chunks::<LANES>();
+    let (xs64_blocks, xs64_rest) = across.as_chunks::<LANES>();
+    if all_opaque && value == 1.0 && let Some(solid) = precomputed {
+        for ((block, xs), xs64) in blocks.iter_mut().zip(xs_blocks).zip(xs64_blocks) {
+            let ids = conic_ids(xs, xs64, down, turn, turn_turns, last);
+            for (level, id) in block.iter_mut().zip(ids) {
+                *level = solid[id];
+            }
+        }
+        for (out, &x) in rest.iter_mut().zip(xs64_rest) {
+            *out = solid[conic_step_exact(down, x, turn, last)];
+        }
+        return;
+    }
+    for ((block, xs), xs64) in blocks.iter_mut().zip(xs_blocks).zip(xs64_blocks) {
+        let ids = conic_ids(xs, xs64, down, turn, turn_turns, last);
+        blend_table_block(block, ids, value, table, precomputed, all_opaque, lut.as_deref_mut());
+    }
+    for (out, &x) in rest.iter_mut().zip(xs64_rest) {
+        let id = conic_step_exact(down, x, turn, last);
+        let source = if value == 1.0 { table[id] } else { times(table[id], value) };
+        if source[3] > 0.0 {
+            *out = if source[3] == 1.0 || *out == [0; 4] {
+                if value == 1.0 && let Some(solid) = precomputed {
+                    solid[id]
+                } else {
+                    levels(times(source, 255.0))
+                }
+            } else {
+                over(source, *out)
+            };
+        }
+    }
+}
+
 pub(crate) fn over_table(
     out: &mut [Level],
     value: f32,
@@ -1526,6 +1657,143 @@ mod tests {
                 assert_eq!(got_general, expected);
             }
         }
+    }
+
+    #[test]
+    fn over_table_conic_matches_exact_atan2_across_edge_cases() {
+        use super::{conic_ids, conic_step_exact, over_table_conic, LANES};
+        use std::f64::consts::PI;
+
+        let special_xs = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            1e-200,
+            -1e-200,
+            1e-40,
+            1e200,
+            -1e200,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            0.5,
+            -0.5,
+            0.7071067811865476,
+            -0.7071067811865476,
+        ];
+        let special_ys = [0.0, -0.0, 1.0, -1.0, 1e-200, 1e200, f64::INFINITY, f64::NAN, 0.3, -0.7];
+        let turns = [0.0, -PI, PI, 2.0 * PI, 0.7, -2.3, 12345.6789, f64::NAN, f64::INFINITY];
+        let xs_f32: [f32; LANES] = special_xs.map(|x| x as f32);
+        for &turn in &turns {
+            let turn_turns = (turn * (1.0 / (2.0 * PI))).rem_euclid(1.0) as f32;
+            for &y in &special_ys {
+                let got = conic_ids(&xs_f32, &special_xs, y, turn, turn_turns, 1023);
+                for (i, &x) in special_xs.iter().enumerate() {
+                    let want = conic_step_exact(y, x, turn, 1023);
+                    assert_eq!(got[i], want, "edge x={x} y={y} turn={turn}");
+                }
+            }
+        }
+        assert_eq!(conic_step_exact(f64::NAN, 1.0, 0.0, 1023), 1023);
+        assert_eq!(conic_step_exact(1.0, f64::NAN, 0.0, 1023), 1023);
+        assert_eq!(conic_step_exact(1.0, 1.0, f64::NAN, 1023), 1023);
+        for &(x, y) in &[(1e-45_f64, 2e-45_f64), (3.4e-42, 1.3e-42), (2e-45, 6e-46)] {
+            let xs64 = [x; LANES];
+            let xs32 = xs64.map(|v| v as f32);
+            let got = conic_ids(&xs32, &xs64, y, 0.0, 0.0, 1023);
+            let want = conic_step_exact(y, x, 0.0, 1023);
+            assert!(got.iter().all(|&id| id == want), "subnormal x={x} y={y}: {got:?} vs {want}");
+        }
+        {
+            let xs64 = [1.0_f64; LANES];
+            let xs32 = xs64.map(|v| v as f32);
+            let turn = 0.336_251_179_8;
+            let turn_turns = (turn * (1.0 / (2.0 * PI))).rem_euclid(1.0) as f32;
+            let got = conic_ids(&xs32, &xs64, 0.877, turn, turn_turns, 16383);
+            let want = conic_step_exact(0.877, 1.0, turn, 16383);
+            assert!(got.iter().all(|&id| id == want), "large last: {got:?} vs {want}");
+        }
+        let mut empty_out = [[7, 8, 9, 255]; 4];
+        over_table_conic(&mut empty_out, 1.0, &[], None, true, None, &[1.0; 4], &[1.0; 4], 0.5, 0.0, 0.0);
+        assert_eq!(empty_out, [[7, 8, 9, 255]; 4]);
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed
+        };
+        for &turn in &[0.0, 0.7, -1.2345, 3.141592653589793, 2.1] {
+            let turn_turns = (turn * (1.0 / (2.0 * PI))).rem_euclid(1.0) as f32;
+            for _ in 0..2000 {
+                let y = ((next() >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0;
+                let xs64: [f64; LANES] = std::array::from_fn(|_| {
+                    ((next() >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
+                });
+                let xs32 = xs64.map(|x| x as f32);
+                let got = conic_ids(&xs32, &xs64, y, turn, turn_turns, 1023);
+                for i in 0..LANES {
+                    assert_eq!(got[i], conic_step_exact(y, xs64[i], turn, 1023));
+                }
+            }
+        }
+        let table: Vec<Color> = (0..1024)
+            .map(|i| {
+                let t = i as f32 / 1023.0;
+                [t * 0.8, (1.0 - t) * 0.7, 0.5 * (t + 0.2), if i % 3 == 0 { 1.0 } else { 0.65 }]
+            })
+            .collect();
+        let precomputed: Vec<Level> = table.iter().map(|&c| levels(times(c, 255.0))).collect();
+        let across: Vec<f64> = (0..99).map(|i| (i as f64 + 0.5) / 99.0 - 0.5).collect();
+        let across_f32: Vec<f32> = across.iter().map(|&x| x as f32).collect();
+        let mut lut = Table::default();
+        for value in [1.0f32, 0.6] {
+            for down in [-0.35, 0.0, 0.27] {
+                let turn = 0.7;
+                let turn_turns = (turn * (1.0 / (2.0 * PI))).rem_euclid(1.0) as f32;
+                let initial: Vec<Level> =
+                    (0..99).map(|i| [(i * 11) as u8, (i * 23) as u8, (i * 37) as u8, 220]).collect();
+                let mut expected = initial.clone();
+                scalar_over_table(&mut expected, value, &table, |at| {
+                    conic_step_exact(down, across[at], turn, 1023)
+                });
+                let mut got = initial;
+                over_table_conic(
+                    &mut got,
+                    value,
+                    &table,
+                    Some(&precomputed),
+                    false,
+                    Some(&mut lut),
+                    &across_f32,
+                    &across,
+                    down,
+                    turn,
+                    turn_turns,
+                );
+                assert_eq!(got, expected);
+            }
+        }
+        let mut opaque_got = vec![[0u8; 4]; 99];
+        let mut opaque_want = vec![[0u8; 4]; 99];
+        let turn = 1.4;
+        let turn_turns = (turn * (1.0 / (2.0 * PI))).rem_euclid(1.0) as f32;
+        over_table_conic(
+            &mut opaque_got,
+            1.0,
+            &table,
+            Some(&precomputed),
+            true,
+            Some(&mut lut),
+            &across_f32,
+            &across,
+            0.13,
+            turn,
+            turn_turns,
+        );
+        for (i, pixel) in opaque_want.iter_mut().enumerate() {
+            *pixel = precomputed[conic_step_exact(0.13, across[i], turn, 1023)];
+        }
+        assert_eq!(opaque_got, opaque_want);
     }
 
     #[test]

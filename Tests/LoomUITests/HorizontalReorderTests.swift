@@ -20,9 +20,9 @@ final class HorizontalReorderTests: LoomUITestCase {
     }.background(.background)
     """
 
-    private func makeView(_ source: String = HorizontalReorderTests.source, width: CGFloat = 400, rtl: Bool = false) throws -> LoomView {
+    private func makeView(_ source: String = HorizontalReorderTests.source, width: CGFloat = 400, rtl: Bool = false) throws -> LoomMacPageView {
         let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: 100))
+        let view = openPage(document: try Document(data: doc.encoded()), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: 100))
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 100), deferred: true)
         view.onEmit = { [weak self] name, args in self?.events.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
@@ -32,18 +32,18 @@ final class HorizontalReorderTests: LoomUITestCase {
         return view
     }
 
-    private func event(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomView) -> NSEvent { LoomUITests.event(view, type, p, at: 0) }
+    private func event(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomMacPageView) -> NSEvent { LoomUITests.event(view, type, p, at: 0) }
 
-    private func chip(_ view: LoomView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
+    private func chip(_ view: LoomMacPageView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
 
-    private func center(_ view: LoomView, _ id: String) throws -> NSPoint {
+    private func center(_ view: LoomMacPageView, _ id: String) throws -> NSPoint {
         let r = view.rect(of: try chip(view, id))
         return NSPoint(x: r.midX, y: r.midY)
     }
 
-    private func keys(_ view: LoomView) throws -> [String] {
+    private func keys(_ view: LoomMacPageView) throws -> [String] {
         var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.kind == .forEach { found = $0 } }
+        view.tree.forEachDescendant { if found == nil, $0.kind == .forEach { found = $0 } }
         return try XCTUnwrap(found).children.map { $0.key.text }
     }
 
@@ -54,7 +54,7 @@ final class HorizontalReorderTests: LoomUITestCase {
         }
     }
 
-    private func editingRows(held: Bool) throws -> LoomView {
+    private func editingRows(held: Bool) throws -> LoomMacPageView {
         let direct = #".disabled(row == "b").onTap { emit("tap") }.onMenu { emit("menu") }"#
         return try makeView("""
         state draft = "\(held ? "Ada" : "")"
@@ -73,35 +73,37 @@ final class HorizontalReorderTests: LoomUITestCase {
         let window = try XCTUnwrap(view.window)
         window.orderFrontRegardless()
         XCTAssertTrue(view.focusField(id: "name", selectAll: true))
-        XCTAssertNil(view.focused)
-        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertEqual(view.focusedFieldId, "name")
+        let editor = try XCTUnwrap(window.firstResponder as? LoomMacPageView)
         let selected = NSRange(location: 1, length: 2)
-        editor.setSelectedRange(selected)
+        editor.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        for _ in 0..<2 { editor.doCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:))) }
         let point = try center(view, "a")
         view.onKeyboardFocus = { _ in }
-        let schedule = LoomView.scheduleLongPressWork
+        let schedule = LoomMacPageView.scheduleLongPressWork
         var hold: DispatchWorkItem?
-        LoomView.scheduleLongPressWork = { _, work in hold = work }
-        defer { LoomView.scheduleLongPressWork = schedule }
+        LoomMacPageView.scheduleLongPressWork = { _, work in hold = work }
+        defer { LoomMacPageView.scheduleLongPressWork = schedule }
         for cancel in [false, true] {
             hold = nil
             NSApplication.shared.sendEvent(event(.leftMouseDown, point, in: view))
-            XCTAssertTrue(view.isReordering)
+            XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
             XCTAssertTrue(window.firstResponder === editor)
             XCTAssertEqual(editor.selectedRange(), selected)
             if cancel {
                 let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                     windowNumber: window.windowNumber, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
                 NSApplication.shared.sendEvent(escape)
-                XCTAssertFalse(view.isReordering)
+                XCTAssertFalse(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
                 XCTAssertTrue(try XCTUnwrap(hold).isCancelled)
             }
             NSApplication.shared.sendEvent(event(.leftMouseUp, point, in: view))
-            XCTAssertFalse(view.isReordering)
+            XCTAssertFalse(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
             XCTAssertTrue(window.firstResponder === editor)
             XCTAssertEqual(editor.selectedRange(), selected)
         }
-        XCTAssertEqual(editor.string, "Ada")
+        var entry = editor.editing?.body
+        XCTAssertEqual(entry?.text(), "Ada")
         XCTAssertEqual(events, [])
     }
 
@@ -115,17 +117,17 @@ final class HorizontalReorderTests: LoomUITestCase {
             }.onMove { emit("move", from, to) }
         }
         """)
-        view.textMenu = { _, _ in }
-        view.selectionOnlyTextMenu = { _ in true }
+        view.preservesPointerFocus = { _ in true }
         view.window?.makeFirstResponder(view)
         XCTAssertTrue(view.automationKey("tab"))
-        let editor = try XCTUnwrap(view.window?.firstResponder as? NSTextView)
+        let editor = try XCTUnwrap(view.window?.firstResponder as? LoomMacPageView)
         let selected = NSRange(location: 1, length: 2)
-        editor.setSelectedRange(selected)
+        editor.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        for _ in 0..<2 { editor.doCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:))) }
         let start = try center(view, "a"), end = try center(view, "b")
-        XCTAssertTrue(view.preservesResponderForSelectionOnlyMenu(at: start, passiveOnly: true))
+        XCTAssertTrue(view.preservesPointerFocus?(start) == true)
         send(.leftMouseDown, to: view, start, at: 0)
-        XCTAssertFalse(view.isReordering)
+        XCTAssertFalse(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
         send(.leftMouseDragged, to: view, end, at: 0)
         send(.leftMouseUp, to: view, end, at: 0)
         XCTAssertTrue(view.window?.firstResponder === editor)
@@ -134,15 +136,6 @@ final class HorizontalReorderTests: LoomUITestCase {
     }
 
     func testADecliningPagePluginSeesOnePressWithAProgrammaticallyFocusedField() throws {
-        final class Plugin: LoomPagePressPlugin {
-            var presses = 0
-            func didRender(_ view: LoomView) {}
-            func detach(_ view: LoomView) {}
-            func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool {
-                presses += 1
-                return false
-            }
-        }
         for look in [false, true] {
             let view = try makeView("""
             state draft = "Ada"
@@ -152,15 +145,18 @@ final class HorizontalReorderTests: LoomUITestCase {
                 \(look ? #"Rect().frame(height: 20).onLook { emit("look") }"# : "")
             }
             """)
-            let plugin = Plugin()
-            view.plugins.append(plugin)
+            var presses = 0
+            view.onHostPrimaryPointer = { event, _ in
+                if event.type == .leftMouseDown { presses += 1 }
+                return false
+            }
             XCTAssertTrue(view.focusField(id: "name", selectAll: true))
-            XCTAssertNil(view.focused)
-            XCTAssertNotNil(view.focusedInputElement)
+            XCTAssertEqual(view.focusedFieldId, "name")
+            XCTAssertNotNil(view.editing)
             let point = try center(view, "button")
             send(.leftMouseDown, to: view, point, at: 0)
-            XCTAssertEqual(plugin.presses, 1)
-            XCTAssertEqual(view.rustPress, !look)
+            XCTAssertEqual(presses, 1)
+            XCTAssertEqual(view.windowPress != nil, !look)
             send(.leftMouseUp, to: view, point, at: 0)
         }
     }
@@ -174,7 +170,7 @@ final class HorizontalReorderTests: LoomUITestCase {
         }
         """)
         let text = try chip(view, "a")
-        let box = try XCTUnwrap(view.textBox(text))
+        let box = try XCTUnwrap(view.text.box(text, maxWidth: text.frame.width))
         let frame = view.rect(of: text)
         func point(_ index: Int) -> CGPoint {
             let x = frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], index, nil) + 1
@@ -183,22 +179,10 @@ final class HorizontalReorderTests: LoomUITestCase {
         send(.leftMouseDown, to: view, point(1), clicks: 2, at: 0)
         send(.leftMouseDragged, to: view, point(14), clicks: 2, at: 0.1)
         send(.leftMouseUp, to: view, point(14), clicks: 2, at: 0.2)
-        XCTAssertEqual(view.selectedText, "alpha bravo gamma")
+        XCTAssertEqual(view.selectedPageText?.text, "alpha bravo gamma")
     }
 
     func testAListeningPluginOnlyTakesTheRowPressItWants() throws {
-        final class Plugin: LoomViewPlugin {
-            var blocksScrollFastPath: Bool { false }
-            var wants = false
-            var presses = 0
-            func didRender(_ view: LoomView) {}
-            func detach(_ view: LoomView) {}
-            func wantsPress(_ view: LoomView, at point: CGPoint) -> Bool { wants }
-            func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool {
-                presses += 1
-                return true
-            }
-        }
         let view = try makeView("""
         state value = 0.5
         VStack(spacing: 0) {
@@ -210,8 +194,11 @@ final class HorizontalReorderTests: LoomUITestCase {
             }.onMove { }
         }
         """)
-        let plugin = Plugin()
-        view.plugins.append(plugin)
+        var wants = false, presses = 0
+        view.onHostPrimaryPointer = { event, _ in
+            if wants && event.type == .leftMouseDown { presses += 1 }
+            return wants
+        }
         let slider = try center(view, "a")
         let grip = CGPoint(x: slider.x - 130, y: slider.y)
         let end = CGPoint(x: slider.x + 65, y: slider.y)
@@ -220,13 +207,13 @@ final class HorizontalReorderTests: LoomUITestCase {
         send(.leftMouseUp, to: view, end, at: 0.2)
         XCTAssertGreaterThan(view.runtime.value(of: "value")?.asDouble ?? 0, 0.5)
         send(.leftMouseDown, to: view, grip, at: 0.3)
-        XCTAssertTrue(view.isReordering)
-        XCTAssertEqual(plugin.presses, 0)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
+        XCTAssertEqual(presses, 0)
         send(.leftMouseUp, to: view, grip, at: 0.4)
-        plugin.wants = true
+        wants = true
         send(.leftMouseDown, to: view, grip, at: 0.5)
-        XCTAssertFalse(view.isReordering)
-        XCTAssertEqual(plugin.presses, 1)
+        XCTAssertFalse(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
+        XCTAssertEqual(presses, 1)
         send(.leftMouseUp, to: view, grip, at: 0.6)
     }
 
@@ -237,19 +224,14 @@ final class HorizontalReorderTests: LoomUITestCase {
             Rect().frame(width: 100, height: 40).id("button").onTap { emit("tap") }
         }
         """)
-        var windowChecks = 0, topmostChecks = 0
-        view.usesWindowPointerForPressTarget = { _ in
-            windowChecks += 1
-            return false
-        }
-        view.requiresTopmostPressTarget = { _ in
-            topmostChecks += 1
+        var checks = 0
+        view.onHostPrimaryPointer = { _, _ in
+            checks += 1
             return false
         }
         let point = try center(view, "button")
         send(.leftMouseDown, to: view, point, at: 0)
-        XCTAssertEqual(windowChecks, 1)
-        XCTAssertEqual(topmostChecks, 1)
+        XCTAssertEqual(checks, 1)
         send(.leftMouseUp, to: view, point, at: 0.1)
         XCTAssertEqual(events, ["tap:"])
     }
@@ -263,7 +245,7 @@ final class HorizontalReorderTests: LoomUITestCase {
             if callback { view.onKeyboardFocus = { focused = $0 } }
             let point = try center(view, "a")
             send(.leftMouseDown, to: view, point, at: 0)
-            XCTAssertTrue(view.isReordering)
+            XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
             XCTAssertTrue(window.firstResponder === view)
             XCTAssertEqual(focused, callback)
             send(.leftMouseUp, to: view, point, at: 0)
@@ -274,36 +256,37 @@ final class HorizontalReorderTests: LoomUITestCase {
         let view = try editingRows(held: false)
         view.window?.makeFirstResponder(view)
         XCTAssertTrue(view.automationKey("tab"))
-        XCTAssertEqual(view.focused?.style.id, "name")
-        let editor = try XCTUnwrap(view.window?.firstResponder as? NSTextView)
+        XCTAssertEqual(view.focusedFieldId, "name")
+        let editor = try XCTUnwrap(view.window?.firstResponder as? LoomMacPageView)
         editor.insertText("Ada", replacementRange: NSRange(location: NSNotFound, length: 0))
         let start = try center(view, "a"), end = try center(view, "c")
         let selected = NSRange(location: 1, length: 2)
-        editor.setSelectedRange(selected)
+        editor.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        for _ in 0..<2 { editor.doCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:))) }
         view.onKeyboardFocus = { _ in }
         let disabled = try center(view, "b")
         send(.leftMouseDown, to: view, disabled, at: 0)
-        XCTAssertFalse(view.isReordering)
+        XCTAssertFalse(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
         send(.leftMouseUp, to: view, disabled, at: 0)
         XCTAssertTrue(view.window?.firstResponder === editor)
         XCTAssertEqual(editor.selectedRange(), selected)
-        XCTAssertEqual(editor.string, "Ada")
-        view.nativeParagraphText = LoomCoreTextBackend.Label(input: NSAttributedString(string: "Plain"))
+        var entry = editor.editing?.body
+        XCTAssertEqual(entry?.text(), "Ada")
         editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: selected)
         send(.leftMouseDown, to: view, start, at: 0)
-        XCTAssertTrue(view.rustPress)
-        XCTAssertTrue(view.isReordering)
+        XCTAssertTrue(view.windowPress != nil)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
         XCTAssertTrue(view.window?.firstResponder === editor)
         XCTAssertTrue(editor.hasMarkedText())
-        XCTAssertEqual(view.focused?.style.id, "name")
+        XCTAssertEqual(view.focusedFieldId, "name")
         send(.leftMouseDragged, to: view, end, at: 0)
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
         XCTAssertEqual(rowHole(view), 2)
-        XCTAssertNil(view.focused)
+        XCTAssertNil(view.focusedFieldId)
         XCTAssertTrue(view.window?.firstResponder === view)
         XCTAssertFalse(editor.hasMarkedText())
         send(.leftMouseUp, to: view, end, at: 0)
-        waitUntil { !view.isReordering }
+        waitUntil { view.session.handle?.motion.map { $0.flags & 32 != 0 } != true }
         XCTAssertEqual(events, ["move:0,2,Aに"])
     }
 
@@ -320,11 +303,11 @@ final class HorizontalReorderTests: LoomUITestCase {
             """)
             view.window?.orderFrontRegardless()
             XCTAssertTrue(view.focusField(id: "name", selectAll: true))
-            XCTAssertNil(view.focused)
+            XCTAssertEqual(view.focusedFieldId, "name")
             let start = try center(view, "slider")
             let end = NSPoint(x: start.x + 65, y: start.y)
             NSApplication.shared.sendEvent(event(.leftMouseDown, start, in: view))
-            XCTAssertTrue(view.rustPress)
+            XCTAssertTrue(view.windowPress != nil)
             NSApplication.shared.sendEvent(event(.leftMouseDragged, end, in: view))
             XCTAssertGreaterThan(view.runtime.value(of: "value")?.asDouble ?? 0, 0.5)
             NSApplication.shared.sendEvent(event(.leftMouseUp, end, in: view))
@@ -332,23 +315,6 @@ final class HorizontalReorderTests: LoomUITestCase {
     }
 
     func testNextPressFinishesTheDropBeforeCallingAPluginOrTapping() throws {
-        final class Plugin: LoomPagePressPlugin {
-            let point: CGPoint
-            let onPress: () -> Void
-            init(point: CGPoint, onPress: @escaping () -> Void) {
-                self.point = point
-                self.onPress = onPress
-            }
-            func didRender(_ view: LoomView) {}
-            func detach(_ view: LoomView) {}
-            func wantsPress(_ view: LoomView, at point: CGPoint) -> Bool { abs(self.point.y - point.y) < 1 }
-            func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool {
-                guard wantsPress(view, at: point) else { return false }
-                onPress()
-                return true
-            }
-        }
-
         for claimed in [false, true] {
             events.removeAll()
             let view = try makeView("""
@@ -361,19 +327,24 @@ final class HorizontalReorderTests: LoomUITestCase {
             }
             """)
             view.window?.orderFrontRegardless()
-            let now = Date().timeIntervalSince1970
-            view.rustPage?.clock = { now }
+            view.frameClock.useManualTime(period: 1.0 / 60)
             let first = try center(view, "a")
             let second = try center(view, "b")
             let third = try center(view, "c")
             let button = try center(view, "button")
-            if claimed { view.plugins.append(Plugin(point: button) { [weak self] in self?.events.append("plugin") }) }
+            if claimed {
+                view.onHostPrimaryPointer = { [weak self] event, point in
+                    guard abs(button.y - point.y) < 1 else { return false }
+                    if event.type == .leftMouseDown { self?.events.append("plugin") }
+                    return true
+                }
+            }
             let end = CGPoint(x: third.x, y: third.y + 5)
             for (type, point) in [(.leftMouseDown, first), (.leftMouseDragged, second), (.leftMouseDragged, end), (.leftMouseUp, end)] as [(NSEvent.EventType, CGPoint)] {
                 NSApplication.shared.sendEvent(event(type, point, in: view))
             }
-            XCTAssertTrue(view.isReordering)
-            XCTAssertFalse(view.rustPress)
+            XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
+            XCTAssertFalse(view.windowPress != nil)
             XCTAssertTrue(events.isEmpty)
             NSApplication.shared.sendEvent(event(.leftMouseDown, button, in: view))
             XCTAssertEqual(events, claimed ? ["move:0,2", "plugin"] : ["move:0,2"])
@@ -407,8 +378,8 @@ final class HorizontalReorderTests: LoomUITestCase {
         let c = try center(view, "c")
         view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: c.x, y: start.y + 12), in: view))
         XCTAssertEqual(rowHole(view), 3)
-        view.rustPage?.flushPendingSync()
-        XCTAssertNotNil(view.rustPage?.liftHost)
+        view.updateNow()
+        XCTAssertNotNil(view.display.liftRoot)
         XCTAssertEqual(view.rect(of: a).minY, initialY)
         XCTAssertEqual(try keys(view), ["all", "b", "c", "a", "add"])
         view.mouseUp(with: event(.leftMouseUp, NSPoint(x: c.x, y: start.y), in: view))
@@ -441,7 +412,7 @@ final class HorizontalReorderTests: LoomUITestCase {
     func testAutoscrollPastTheRightEdge() throws {
         let view = try makeView(width: 200)
         var strip: Element?
-        view.runtime.root.forEachDescendant { if strip == nil, $0.kind == .hscroll { strip = $0 } }
+        view.tree.forEachDescendant { if strip == nil, $0.kind == .hscroll { strip = $0 } }
         let scroll = try XCTUnwrap(strip)
         let p = try center(view, "a")
         view.mouseDown(with: event(.leftMouseDown, p, in: view))

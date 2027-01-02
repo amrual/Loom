@@ -49,28 +49,31 @@ final class CodeEditorChangeTests: XCTestCase {
             window.root.addSubview(editor)
             return editor
         }
-        func selection(_ editor: LoomCodeEditorView) -> Range<Int> { LoomKeyEntry.selection(editor.view.runtime.value(of: "selection") ?? .null) }
+        func selection(_ editor: LoomCodeEditorView) -> Range<Int> {
+            let ends = editor.view.runtime.value(of: "selection")?.asList?.compactMap(\.asInt) ?? []
+            return (ends.min() ?? 0)..<(ends.max() ?? 0)
+        }
         let edited = editors[0], fresh = editors[1], names = ["rows", "numbers", "fills", "boxes", "swatches", "contentHeight", "text", "selection", "caret"]
-        for editor in editors { editor.edit(LoomKeyEntry.focus(true)) }
+        for editor in editors { editor.edit(["kind": "focus", "focused": true]) }
         edited.setText(String(repeating: Self.loom, count: 5), language: .loom)
         var dice = Dice(state: 3)
         for step in 0..<120 {
             let count = edited.text.count, at = Int.random(in: 0...count, using: &dice)
-            edited.edit(LoomKeyEntry.select(at..<min(count, at + (Int.random(in: 0..<3, using: &dice) == 0 ? Int.random(in: 0..<60, using: &dice) : 0))))
+            edited.edit(["kind": "select", "start": .int(at), "end": .int(min(count, at + (Int.random(in: 0..<3, using: &dice) == 0 ? Int.random(in: 0..<60, using: &dice) : 0)))])
             switch Int.random(in: 0..<8, using: &dice) {
             case 0: edited.view.handle("fieldKey", ["return", "code", .bool(false), []])
-            case 1: edited.edit(LoomKeyEntry.command("deleteBackward"))
-            case 2: edited.edit(LoomKeyEntry.text("paste", Self.loomParts.randomElement(using: &dice)! + "\n" + Self.loomParts.randomElement(using: &dice)!))
-            default: for _ in 0..<2 { edited.edit(LoomKeyEntry.text("insert", Self.loomParts.randomElement(using: &dice)!)) }
+            case 1: edited.edit(["kind": "command", "name": "deleteBackward", "shift": false])
+            case 2: edited.edit(["kind": "paste", "text": .string(Self.loomParts.randomElement(using: &dice)! + "\n" + Self.loomParts.randomElement(using: &dice)!)])
+            default: for _ in 0..<2 { edited.edit(["kind": "insert", "text": .string(Self.loomParts.randomElement(using: &dice)!)]) }
             }
             fresh.setText("", language: .plain)
             fresh.setText(edited.text, language: .loom)
             let selected = selection(edited)
-            fresh.edit(LoomKeyEntry.select(selected))
+            fresh.edit(["kind": "select", "start": .int(selected.lowerBound), "end": .int(selected.upperBound)])
             for editor in editors {
                 editor.view.scroll(id: "scroll", toOffset: 0, animated: false)
                 editor.view.updateNow()
-                editor.edit(LoomKeyEntry.focus(true))
+                editor.edit(["kind": "focus", "focused": true])
             }
             XCTAssertEqual(selection(fresh), selected)
             for name in names { XCTAssertEqual(edited.view.runtime.value(of: name), fresh.view.runtime.value(of: name), "\(name), step \(step)") }

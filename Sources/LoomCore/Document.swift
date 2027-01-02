@@ -562,13 +562,6 @@ public enum ActionOp: Hashable {
         }
     }
 
-    package var writtenSlot: Int32? {
-        switch self {
-        case let .set(slot, _), let .append(slot, _), let .remove(slot, _), let .toggle(slot), let .setField(slot, _, _, _), let .setIndex(slot, _, _): return slot
-        default: return nil
-        }
-    }
-
     package func visit(_ body: (ActionOp) -> Void) {
         body(self)
         switch self {

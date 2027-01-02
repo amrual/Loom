@@ -1574,4 +1574,9 @@ fn pager_wheel_respects_blocks_paging_blockers_disabled_and_swallows_scroll() {
     assert!(matches!(controls.take_pager_step().map(|s| s.action), Some(PagerAction::Begin(-30.))));
     controls.batch(&mut scene, &[wheel(0.14, inside, -30., Phase::Changed)]);
     assert!(matches!(controls.take_pager_step().map(|s| s.action), Some(PagerAction::Track(-30.))));
+
+    for (has_edge, turns) in [(false, true), (true, false)] {
+        let (nodes, targets, edges) = make(false, None, false, false, true, has_edge, false);
+        assert_eq!(attempt(nodes, targets, edges, inside, true).is_some(), turns, "{has_edge}");
+    }
 }

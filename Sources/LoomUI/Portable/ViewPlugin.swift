@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
+#if LOOM_PORTABLE
 public protocol LoomPagePressPlugin: LoomViewPlugin {}
 
 public protocol LoomViewPlugin: AnyObject {
@@ -45,8 +46,10 @@ extension LoomViewPlugin {
     public var renderOrder: Int { 100 }
     public var blocksScrollFastPath: Bool { true }
 }
+#endif
 
 public enum LoomPlugins {
+    #if LOOM_PORTABLE
     public typealias Factory = (LoomView, Document) -> LoomViewPlugin?
 
     public private(set) static var factories: [Factory] = []
@@ -54,15 +57,18 @@ public enum LoomPlugins {
     public static func register(_ factory: @escaping Factory) {
         factories.append(factory)
     }
+    #endif
 
     public static func keyName(_ event: LoomInputEvent) -> String {
         LoomPluginHostPlan.keyName(keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers)
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     public func plugin<T: LoomViewPlugin>(_ type: T.Type) -> T? {
         for p in plugins { if let t = p as? T { return t } }
         return nil
     }
 }
+#endif

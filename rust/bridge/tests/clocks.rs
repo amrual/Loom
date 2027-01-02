@@ -146,6 +146,18 @@ fn a_tick_keeps_its_pace_and_skips_what_was_missed() {
 }
 
 #[test]
+fn a_missed_interval_rings_once_and_keeps_its_beat() {
+    let bytes = compiled("state ticks = 0\non start() { every(0.4) { ticks += 1 } }\nText(\"\\(ticks)\")");
+    let mut host = Host::open(&bytes, MIDNIGHT);
+    host.handle("start");
+    host.poll(0.4);
+    assert_eq!(host.value(), Value::Int(1));
+    host.poll(2.1);
+    assert_eq!(host.value(), Value::Int(2));
+    assert!((host.rest().unwrap() - 0.3).abs() < 1e-9, "{:?}", host.rest());
+}
+
+#[test]
 fn a_tick_that_stops_itself_beats_once() {
     let bytes = compiled(
         "state on = true\nstate t = 0 from time.tick(100, 0, 0, on)\non change(name) { if t == 1 { on = false } }\nText(\"\\(t)\")",

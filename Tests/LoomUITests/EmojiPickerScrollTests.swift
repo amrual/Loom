@@ -21,13 +21,13 @@ final class EmojiPickerScrollTests: LoomUITestCase {
 
     override func tearDown() {
         made = [:]
-        LoomPipelineHost.skipsStableHostedPlayback = true
+        LoomPageLayers.skipsStableHostedPlayback = true
         super.tearDown()
     }
 
-    private func host(_ source: String, size: CGSize = CGSize(width: 360, height: 480), items: [Value], players: Bool = false) throws -> (LoomView, [String: GridPlayer]) {
+    private func host(_ source: String, size: CGSize = CGSize(width: 360, height: 480), items: [Value], players: Bool = false) throws -> (LoomMacPageView, [String: GridPlayer]) {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: NSRect(origin: .zero, size: size), rendersInitially: false)
+        let view = openPage(document: document, frame: NSRect(origin: .zero, size: size), rendersInitially: false)
         made = [:]
         if players {
             view.hostedLayers = { [weak self] element in
@@ -84,31 +84,29 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 79)
         view.scroll(scroll, by: 1)
-        let renders = view.renderer.renders
-        let walked = view.renderCounters.walked
+        let renders = view.renderPasses
+        let cells = (1...24).map { view.attachmentLayer(id: "c\($0)") }
         view.scroll(scroll, by: 2)
-        XCTAssertEqual(view.renderer.renders, renders)
-        XCTAssertEqual(view.renderCounters.walked, walked + 1, "only the pinned header is drawn again")
-        XCTAssertEqual((scroll.renderObject as? ScrollLayer)?.content.position.y ?? 0, -82, accuracy: 0.5)
-        let pin = try XCTUnwrap(view.runtime.lazyForEaches.first?.pinnedHeader)
-        XCTAssertGreaterThan(pin.dy, 0)
+        XCTAssertEqual(view.renderPasses, renders)
+        XCTAssertTrue(zip(cells, (1...24)).allSatisfy { $0 === view.attachmentLayer(id: "c\($1)") })
+        XCTAssertEqual(scroll.scrollOffset.y, 82, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "h0")).minY, scroll.frame.minY, accuracy: 0.5)
     }
 
     @MainActor func testCellsEnteringAndLeavingTheViewportGainAndLoseLayers() throws {
         let (view, _) = try host(grid, items: cells(300))
         let scroll = try XCTUnwrap(view.firstScroll())
-        let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        let firstVisible = try XCTUnwrap(view.element(id: "c1")?.renderObject as? CALayer)
+        let firstVisible = try XCTUnwrap(view.attachmentLayer(id: "c1"))
         XCTAssertNotNil(firstVisible.superlayer)
         view.scroll(scroll, by: 2_400)
         view.updateNow()
-        XCTAssertNil(view.element(id: "c1")?.renderObject as? CALayer)
-        let later = rows.children.compactMap { $0.locals.last?.asInt }.max() ?? 0
+        XCTAssertNil(view.attachmentLayer(id: "c1"))
+        let later = view.elements(where: { $0.style.id.hasPrefix("c") }).compactMap { Int($0.style.id.dropFirst()) }.max() ?? 0
         XCTAssertGreaterThan(later, 40)
-        XCTAssertNotNil(view.element(id: "c\(later)")?.renderObject as? CALayer)
+        XCTAssertNotNil(view.attachmentLayer(id: "c\(later)"))
         view.scroll(scroll, by: -2_400)
         view.updateNow()
-        XCTAssertNotNil(view.element(id: "c1")?.renderObject as? CALayer)
+        XCTAssertNotNil(view.attachmentLayer(id: "c1"))
     }
 
     @MainActor func testAnimatedCellsStartAndStopAtTheViewportEdges() throws {
@@ -150,7 +148,7 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         LoomFrameClock.assumeVisible = true
         defer { LoomFrameClock.assumeVisible = assumed }
         func snapshot(skips: Bool) throws -> [String: Bool] {
-            LoomPipelineHost.skipsStableHostedPlayback = skips
+            LoomPageLayers.skipsStableHostedPlayback = skips
             let (view, players) = try host(grid, items: cells(160, animated: true), players: true)
             let scroll = try XCTUnwrap(view.firstScroll())
             for _ in 0..<24 { view.scroll(scroll, by: 7) }
@@ -195,7 +193,7 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         view.updateNow()
         view.scroll(scroll, by: 16)
         view.refreshInlinePlayback()
-        XCTAssertNotNil(view.runtime.lazyForEaches.first?.pinnedHeader)
+        XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "h0")).minY, scroll.frame.minY, accuracy: 0.5)
         let visiblePlayers = players.filter { key, _ in
             guard let element = view.element(id: "c\(key.dropFirst(6))") else { return false }
             return view.rect(of: element).intersects(view.visibleRect)

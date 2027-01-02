@@ -83,9 +83,7 @@ final class ShaderGlyphAtlasTests: XCTestCase {
         state digits = [["glyph": "7", "x": 4, "y": 30], ["glyph": "2", "x": 30, "y": 30]]
         MetalView("atlas", instances: digits, textures: [["glyphs": "0123456789", "size": 28, "weight": "bold", "filter": "nearest"]]).frame(width: 60, height: 40).id("target")
         """#, trust: .app)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 60, height: 40), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        clock.advance()
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 60, height: 40), trust: .app)
         let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         let atlas = try XCTUnwrap(state.inputs?.bindings.first ?? nil)
         XCTAssertEqual(atlas.glyphs.count, 10)
@@ -122,9 +120,7 @@ final class ShaderGlyphAtlasTests: XCTestCase {
         MetalView("atlas", instances: [["glyph": "8", "x": 30, "y": 20, "width": 20, "height": 20]], textures: [["glyphs": "8", "size": 28, "weight": "bold"]])
             .frame(width: 60, height: 40).id("target")
         """#, trust: .app)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 60, height: 40), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        clock.advance()
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 60, height: 40), trust: .app)
         let picture = try XCTUnwrap(view.mountedLayer("target")?.shader).picture(), scale = picture.width / 60, got = bytes(picture)
         let ink = (0 ..< picture.width * picture.height).filter { got[$0 * 4 + 3] > 0 }
         let columns = ink.map { $0 % picture.width / scale }, rows = ink.map { $0 / picture.width / scale }

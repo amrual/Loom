@@ -35,6 +35,7 @@ final class ScrollObserverRegistryTests: XCTestCase {
         XCTAssertTrue(registry.entries.isEmpty)
     }
 
+    #if LOOM_PORTABLE
     func testLiveAndOffsetObserversShareIDsAndDispatchSnapshots() {
         let view = LoomView(document: Document(nodes: [Node(kind: .scroll)]))
         let scroll = view.runtime.root!
@@ -57,4 +58,5 @@ final class ScrollObserverRegistryTests: XCTestCase {
         view.notifyGestureObservers(scroll, started: true, gesture: true)
         XCTAssertEqual(events, [2, 1, 3, 1, -2])
     }
+    #endif
 }

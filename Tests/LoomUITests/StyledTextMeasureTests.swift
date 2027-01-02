@@ -20,21 +20,20 @@ final class StyledTextMeasureTests: XCTestCase {
     }
     """
 
-    private func text(_ view: LoomView, _ id: String) -> String? { view.runtime.root.descendant(id: id)?.style.text }
+    private func text(_ view: LoomMacPageView, _ id: String) -> String? { view.tree.descendant(id: id)?.style.text }
 
-    private func mount(_ theme: LoomTheme) throws -> LoomView {
+    private func mount(_ theme: LoomTheme) throws -> LoomMacPageView {
         let document = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
-        let view = LoomView(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), frame: frame, trust: .app, rendersInitially: false)
-        view.shapesOffMain = false
+        let view = openPage(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), frame: frame, trust: .app, rendersInitially: false)
         view.updateNow()
         return view
     }
 
-    private func numbers(_ view: LoomView, _ id: String) throws -> [Double] {
+    private func numbers(_ view: LoomMacPageView, _ id: String) throws -> [Double] {
         try XCTUnwrap(text(view, id)).split(separator: " ").map { try XCTUnwrap(Double($0)) }
     }
 
-    private func measured(_ view: LoomView) throws -> [Double] { try numbers(view, "probe") }
+    private func measured(_ view: LoomMacPageView) throws -> [Double] { try numbers(view, "probe") }
 
     private func assertClose(_ a: [Double], _ b: [Double], file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(a.count, b.count, file: file, line: line)
@@ -56,7 +55,7 @@ final class StyledTextMeasureTests: XCTestCase {
 
         let georgia = try XCTUnwrap(NSFont(name: "Georgia", size: 11))
         theme.nativeFonts["probe"] = georgia
-        view.theme = theme
+        view.replaceTheme(theme)
         view.updateNow()
         assertClose(try measured(view), size(georgia))
         XCTAssertNotEqual(size(georgia), size(courier))

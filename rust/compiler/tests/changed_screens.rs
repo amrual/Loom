@@ -728,3 +728,15 @@ fn two_texts_too_large_to_compare_line_by_line_differ_as_a_whole() {
     assert!(difference(&cut).starts_with(&start));
     assert!(difference(&cut).ends_with("\n… 103925 more diff lines"));
 }
+
+#[test]
+fn reverse_rejects_overflowing_hunk_starts() {
+    let old_min = "@@ --9223372036854775808,1 +1,1 @@\n-a\n+b\n";
+    let new_min = "@@ -1,1 +-9223372036854775808,1 @@\n-a\n+b\n";
+    assert_eq!(loom_compiler::changes::merge::reverse(old_min, "b"), None);
+    assert_eq!(loom_compiler::changes::merge::reverse(new_min, "b"), None);
+    assert_eq!(
+        loom_compiler::changes::merge::reverse("@@ -1,1 +1,1 @@\n-a\n+b\n", "b").as_deref(),
+        Some("a")
+    );
+}

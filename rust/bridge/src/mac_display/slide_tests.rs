@@ -153,7 +153,7 @@ fn a_grid_and_its_raised_heading_slide_without_repainting() {
     scroll_on(page, scroll, true);
     for (raised, planes) in [(false, 1), (true, 2)] {
         let id = open().id;
-        assert_eq!(super::present_raised(id, page, 2., raised, 0, accept), Some(1));
+        assert_eq!(super::present_raised(id, page, 2., raised, 0, accept, None), Some(1));
         let mut clips = slide::inside_layers(id, page, u32::MAX - 1, 0).unwrap();
         assert_eq!(clips.len(), planes);
         clips.sort_unstable();
@@ -187,7 +187,7 @@ fn a_list_with_something_raised_in_a_row_follows_a_pull_past_either_end() {
     let scroll = crate::with_page_snapshot(page, |s| s.session.instances().iter().position(|one| one.kind == Kind::Scroll as u8)).flatten().unwrap() as u32;
     for (raised, groups) in [(false, 1), (true, 2)] {
         let id = open().id;
-        assert_eq!(super::present_raised(id, page, 2., raised, 3, keep_layers), Some(1));
+        assert_eq!(super::present_raised(id, page, 2., raised, 3, keep_layers, None), Some(1));
         let state = crate::find::<Mutex<Presenter>>(id).unwrap();
         assert_eq!(state.lock().unwrap().previous.nodes.iter().filter(|(_, node)| node.style.flags == super::LIST_CONTENT).count(), groups);
         let before = layers_on_page(id, 3);
@@ -197,6 +197,32 @@ fn a_list_with_something_raised_in_a_row_follows_a_pull_past_either_end() {
             assert!(fills.len() == 3 && fills.iter().all(|&by| by == distance), "raised {raised}, {distance}: {fills:?}");
         }
         assert!(crate::free(id));
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_scroll_and_its_list_content_reuse_their_own_child_lists() {
+    let page = motion_tests::test_page(r##"
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(100) key i {
+                    Rect().fill("#3388cc").frame(width: 116, height: 40)
+                }.rowHeight(40)
+            }
+        }.scrollIndicators(false).fillWidth().fillHeight()
+    "##);
+    let mut presenter = Presenter::default();
+    let mut buffers = None;
+    for _ in 0..3 {
+        let tree = crate::with_page_snapshot(page, |s| presenter.collect(s, 2., &mut None)).flatten().unwrap();
+        let (content, rows) = tree.nodes.iter().find(|(_, n)| n.style.flags == super::LIST_CONTENT).unwrap();
+        let (_, scroll) = tree.nodes.iter().find(|(_, n)| n.children.contains(content)).unwrap();
+        assert_eq!(scroll.children, [*content]);
+        assert!(rows.children.len() > scroll.children.capacity());
+        let current = (scroll.children.as_ptr(), rows.children.as_ptr());
+        assert_eq!(*buffers.get_or_insert(current), current);
+        presenter.spare = tree.emptied();
     }
     assert!(crate::free(page));
 }
@@ -219,7 +245,7 @@ fn a_slide_goes_on_from_where_a_scrolled_frame_left_the_rows() {
     for raised in [false, true] {
         let id = open().id;
         scroll_on(page, scroll, true);
-        assert!(super::present_raised(id, page, 2., raised, 3, keep_layers).is_some());
+        assert!(super::present_raised(id, page, 2., raised, 3, keep_layers, None).is_some());
         let mut kept = 0;
         for by in [7_i64, 9, -12, 15, -4, -10, 6] {
             let mut packet = motion_tests::packet(None, Some(scroll));
@@ -227,11 +253,11 @@ fn a_slide_goes_on_from_where_a_scrolled_frame_left_the_rows() {
             packet[end..].copy_from_slice(&by.to_le_bytes());
             packet[60] = 16;
             assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
-            assert!(super::present_raised(id, page, 2., raised, 3, keep_layers).is_some());
+            assert!(super::present_raised(id, page, 2., raised, 3, keep_layers, None).is_some());
             let state = crate::find::<Mutex<Presenter>>(id).unwrap();
             kept += usize::from(state.lock().unwrap().slide.as_ref().is_some_and(|plan| plan.slid.is_some()));
             let other = open().id;
-            assert!(super::present_raised(other, page, 2., raised, 4, keep_layers).is_some());
+            assert!(super::present_raised(other, page, 2., raised, 4, keep_layers, None).is_some());
             let drawn = layers_on_page(other, 4);
             for distance in [3., -2., 0.] {
                 if slide::slide(id, page, scroll, distance, 2., 3, keep_layers) != Some(true) { continue }
@@ -285,7 +311,7 @@ fn every_layer_keeps_its_place_through_fast_scrolls_in_both_directions() {
         let [page, still] = [0; 2].map(|_| motion_tests::hosted(motion_tests::test_page(&source)));
         let scroll = crate::with_page_snapshot(page, |s| s.session.instances().iter().position(|one| one.kind == Kind::Scroll as u8)).flatten().unwrap() as u32;
         let id = open().id;
-        super::present_raised(id, page, 2., raised, 6, keep_layers).unwrap();
+        super::present_raised(id, page, 2., raised, 6, keep_layers, None).unwrap();
         let end = offset(page, scroll)[1];
         let (mut at, mut by, mut slid) = (0., 37., 0);
         for turn in 0..200 {
@@ -297,12 +323,12 @@ fn every_layer_keeps_its_place_through_fast_scrolls_in_both_directions() {
                 slid += 1;
             } else {
                 scroll_to(page, scroll, rest);
-                super::present_raised(id, page, 2., raised, 6, keep_layers).unwrap();
+                super::present_raised(id, page, 2., raised, 6, keep_layers, None).unwrap();
                 if at != rest && slide::slide(id, page, scroll, at - rest, 2., 6, keep_layers) != Some(true) { at = rest; }
             }
             scroll_to(still, scroll, rest);
             let fresh = open().id;
-            super::present_raised(fresh, still, 2., raised, 7, keep_layers).unwrap();
+            super::present_raised(fresh, still, 2., raised, 7, keep_layers, None).unwrap();
             let (shown, expected) = (layers_on_page(id, 6), layers_on_page(fresh, 7));
             let mut compared = 0;
             for (key, frame) in expected.iter().filter(|(_, frame)| matches!(frame[2], 34. | 40. | 116.)) {
@@ -763,7 +789,7 @@ fn hosted_views_keep_the_order_of_the_document_between_the_planes() {
     };
     assert_eq!(present(display, page, 2., 0, accept), Some(1));
     assert_eq!(raised(display), (1, 2));
-    assert_eq!(super::present_raised(display, page, 2., true, 0, accept), Some(1));
+    assert_eq!(super::present_raised(display, page, 2., true, 0, accept, None), Some(1));
     assert_eq!(raised(display), (1, 3));
     assert!(crate::free(display) && crate::free(page));
 }

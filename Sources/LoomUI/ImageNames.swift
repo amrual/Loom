@@ -2,55 +2,19 @@ import Foundation
 import LoomCore
 
 extension LoomImageNames {
-    final class Entry {
-        weak var layer: ImageLayer?
-        var theme: LoomTheme
-
-        init(_ layer: ImageLayer, theme: LoomTheme) {
-            self.layer = layer
-            self.theme = theme
-        }
-    }
-
-    static var layers: [String: [ObjectIdentifier: Entry]] = [:]
-
     static func drop(_ name: String) {
-        layers[name] = nil
         ImageLayer.forget([name])
-    }
-
-    static func note(_ layer: ImageLayer, name: String, theme: LoomTheme) {
-        if let entry = layers[name]?[ObjectIdentifier(layer)], entry.layer === layer {
-            entry.theme = theme
-            return
-        }
-        layers[name, default: [:]][ObjectIdentifier(layer)] = Entry(layer, theme: theme)
     }
 
     static func letGo(_ names: Set<String>) { ImageLayer.forget(names) }
 
     static func refresh(_ names: Set<String>) {
-        LoomRustPage.refreshSceneImages(names)
+        LoomRustSession.pages.forEach { $0.resourcesChanged() }
         ImageLayer.forget(names)
         let pages = LoomRustSession.owners.compactMap { $0 as? LoomMacPageView }
-        guard !pages.isEmpty || names.contains(where: { layers[$0] != nil }) else { return }
+        guard !pages.isEmpty else { return }
         LoomFrameCommit.deliver {
-            reload(names)
             pages.forEach { $0.repaintPictures(names) }
-        }
-    }
-
-    private static func reload(_ names: Set<String>) {
-        for name in names {
-            guard let list = layers[name] else { continue }
-            for (id, entry) in list {
-                guard let l = entry.layer, l.superlayer != nil, let e = l.owner, e.renderObject === l, (LoomSymbolStyle.fallback(e, name: e.style.image) ?? e.style.image) == name else {
-                    layers[name]?[id] = nil
-                    continue
-                }
-                l.reloadThemed(e, theme: entry.theme)
-            }
-            if layers[name]?.isEmpty == true { layers[name] = nil }
         }
     }
 }

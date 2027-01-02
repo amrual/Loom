@@ -305,10 +305,3 @@ final class LoomMorphingText: LoomInlineEmoji {
         super.removeAll()
     }
 }
-
-extension LoomView {
-    public func textMorph(_ element: Element) -> (moved: Int, removed: Int, inserted: Int, lines: Int, duration: Double)? {
-        guard let morph = rustPage?.textMorph(of: element), !morph.ended else { return nil }
-        return (morph.counts.moved, morph.counts.removed, morph.counts.inserted, morph.counts.lines, morph.total)
-    }
-}

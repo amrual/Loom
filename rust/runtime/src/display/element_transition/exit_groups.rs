@@ -307,6 +307,7 @@ pub struct ExitGroups {
     row_slots: Vec<(u32, u32)>,
     row_values: Vec<Row>,
     leaving_hosts: Vec<u32>,
+    scope_sources: Vec<(usize, u32)>,
     screen: Option<(InstanceId, Size, Grid)>,
     pub time: f64,
     known: [usize; 2],
@@ -887,6 +888,7 @@ impl ExitGroups {
         self.taken.clear();
         self.taken_parts.clear();
         self.leaving_hosts.clear();
+        self.scope_sources.clear();
         self.row_key = None;
         self.screen = None;
         self.memory.reset();
@@ -918,6 +920,15 @@ impl ExitGroups {
         }
         self.leaving_hosts.sort_unstable();
         self.leaving_hosts.dedup();
+        self.scope_sources.clear();
+        self.scope_sources.extend(self.sources.iter().enumerate().map(|(i, s)| (s.scope, i as u32)));
+        self.scope_sources.sort_unstable();
+    }
+
+    pub fn scope_sources(&self, scope: usize) -> impl Iterator<Item = &Source> {
+        let start = self.scope_sources.partition_point(|&(s, _)| s < scope);
+        let end = start + self.scope_sources[start..].partition_point(|&(s, _)| s == scope);
+        self.scope_sources[start..end].iter().map(|&(_, i)| &self.sources[i as usize])
     }
 
     #[inline(always)]
@@ -1033,6 +1044,7 @@ impl ExitGroups {
             self.places.clear();
             self.places_sorted = true;
             self.leaving_hosts.clear();
+            self.scope_sources.clear();
             self.row_key = None;
             self.memory.reset();
             return;

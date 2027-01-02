@@ -12,10 +12,12 @@ final class ModalFrame {
     init(_ page: any LoomPageView) {
         self.page = page
         page.autoresizingMask = [.width, .height]
+        #if LOOM_PORTABLE
         if let view = page as? LoomView {
             view.nativesFollowPaintOrder = true
             view.usesWindowPointerForPressTarget = { $0.kind == .button }
         }
+        #endif
         page.backgroundToken = "clear"
         page.acceptsFocus = false
         (box.followsElementFrame, box.blocksMisses) = (true, true)
@@ -23,9 +25,10 @@ final class ModalFrame {
 
     private var hasPresentedBox: Bool {
         #if os(macOS) && !LOOM_PORTABLE
-        if let direct = page as? LoomMacPageView { return direct.hasPresentedHost }
-        #endif
+        return (page as? LoomMacPageView)?.hasPresentedHost == true
+        #else
         return (page as? LoomView)?.presentationRoutes.isEmpty == false
+        #endif
     }
 
     func open() {
@@ -43,10 +46,10 @@ final class ModalFrame {
     func hides(_ area: CGRect) -> Bool {
         guard !page.isHidden, page.frame.contains(area) else { return false }
         let alpha = { (color: ColorRef) in self.page.theme.color(color, default: "clear").alpha }
-        if let view = page as? LoomView { return LoomWindowCover.hides(page.bounds, by: view.runtime.root, frame: { view.rect(of: $0) }, alpha: alpha) }
         #if os(macOS) && !LOOM_PORTABLE
         return page.automationElements.map { root in withExtendedLifetime(root) { LoomWindowCover.hides(page.bounds, by: root, frame: \.frame, alpha: alpha) } } ?? false
         #else
+        if let view = page as? LoomView { return LoomWindowCover.hides(page.bounds, by: view.runtime.root, frame: { view.rect(of: $0) }, alpha: alpha) }
         return false
         #endif
     }
@@ -98,7 +101,7 @@ final class ModalFrame {
             } else { target.removeKeyframes() }
         }
         for (carrier, ids) in elements {
-            for layer in ids.flatMap({ id in (page as? LoomView)?.element(id: id)?.appKitLayer.map { [$0] } ?? page.attachmentLayers(id: id) }) {
+            for layer in ids.flatMap({ page.attachmentLayers(id: $0) }) {
                 if !page.playKeyframes(of: "modal.motion.\(carrier)", onto: layer) { layer.removeKeyframes() }
             }
         }
@@ -129,7 +132,7 @@ final class ModalFrame {
             }
             return
         }
-        #endif
+        #else
         guard let view = page as? LoomView else { return }
         if let container = view.element(id: "modal.container") {
             guard box.element !== container || view.presentationRoutes.isEmpty else { return }
@@ -139,5 +142,6 @@ final class ModalFrame {
             view.setPresentationHosts([])
             box.removeFromSuperview()
         }
+        #endif
     }
 }

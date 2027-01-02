@@ -10,7 +10,7 @@ final class SegmentsWidthTests: XCTestCase {
         let source = """
         state selected = 0
         VStack(alignment: .leading) {
-            Segments(titles: ["Auto", "Chat Completions", "Responses"], selected: selected, compact: true).id("styled")
+            Segments(titles: ["Auto", "Chat Completions", "Responses"], selected: selected, compact: true).onChange { emit("pick", newValue) }.id("styled")
             Segments(titles: ["A", "B"], selected: 0, compact: true, overlapping: true).id("tabs")
         }
         """
@@ -19,23 +19,23 @@ final class SegmentsWidthTests: XCTestCase {
         }
         var theme = LoomTheme.dark
         theme.compactSegmentStyle = style(rightToLeft: false)
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 150))
-        let page = try XCTUnwrap(view.rustPage), root = try XCTUnwrap(view.layer)
-        page.reducesMotion = false
+        let view = openPage(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 150))
+        let root = try XCTUnwrap(view.layer)
+        view.reducedMotion = false
         view.updateNow()
         let frame = view.rect(of: try XCTUnwrap(view.element(id: "styled"))), tabs = view.rect(of: try XCTUnwrap(view.element(id: "tabs")))
         func all(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(all) }
         func mounted(_ area: CGRect) -> [(layer: CALayer, frame: CGRect)] {
             all(root).map { ($0, $0.convert($0.bounds, to: root)) }.filter { $0.1.width > 0 && area.contains($0.1) }.map { ($0.0, $0.1.offsetBy(dx: -area.minX, dy: -area.minY)) }
         }
-        func fills() -> [(layer: CALayer, frame: CGRect)] { page.flushPendingSync(); return mounted(frame).filter { $0.layer.backgroundColor != nil } }
+        func fills() -> [(layer: CALayer, frame: CGRect)] { view.updateNow(); return mounted(frame).filter { $0.layer.backgroundColor != nil } }
         func bytes(_ color: CGColor?) -> [UInt8] { (color?.components ?? []).map { UInt8(($0 * 255).rounded()) } }
         func inks() -> [[UInt8]] {
             mounted(frame).compactMap(\.layer.contents).map { pixels($0 as! CGImage) }.map { image in stride(from: 0, to: image.count, by: 4).map { Array(image[$0..<$0 + 4]) }.max { $0[3] < $1[3] } ?? [] }
         }
         let text = bytes(theme.colors["text"]), secondary = bytes(theme.colors["secondary"]), labels = mounted(frame).filter { $0.layer.sublayers?.first?.contents != nil }.map(\.frame)
-        var slots = view.segmentFrames(id: "styled"), picks: [Int] = []
-        view.onSegmentPick = { _, index in picks.append(index) }
+        var slots = (try segmentSelection(view, "styled")).slots, picks: [Int] = []
+        view.onEmit = { name, args in if name == "pick", case let .int(index)? = args.first { picks.append(index) } }
         guard slots.count == 3, labels.count == 3, fills().count == 2 else { return XCTFail("\(frame) \(slots) \(labels) \(fills().map(\.frame))") }
         XCTAssertEqual([tabs.height, frame.height], [30, 26])
         XCTAssertEqual(slots[0], CGRect(x: 0, y: 0, width: 62, height: 26))
@@ -57,14 +57,14 @@ final class SegmentsWidthTests: XCTestCase {
         XCTAssertEqual(picks, [1])
         set(view, "selected", .int(1))
         XCTAssertEqual(try XCTUnwrap(fills()[1].layer.animation(forKey: "transform.translation.x")).duration, 0.35, accuracy: 0.0001)
-        page.reducesMotion = true
+        view.reducedMotion = true
         set(view, "selected", .int(0))
         XCTAssertEqual(fills()[1].frame, slots[0].insetBy(dx: 2, dy: 2))
         XCTAssertNil(fills()[1].layer.animationKeys())
         theme.compactSegmentStyle = style(rightToLeft: true)
-        view.update(theme: LoomUIContext(theme: theme, localize: { $0 }))
+        view.update(context: LoomUIContext(theme: theme, localize: { $0 }))
         view.updateNow()
-        slots = view.segmentFrames(id: "styled")
+        slots = (try segmentSelection(view, "styled")).slots
         XCTAssertEqual(slots.map(\.minX), [212, 86, 0])
         view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: frame.minX + slots[0].midX, y: frame.minY + 13)))
         let point = CGPoint(x: frame.minX + slots[2].midX, y: frame.minY + 13)
@@ -76,16 +76,16 @@ final class SegmentsWidthTests: XCTestCase {
     func testRightToLeftViewsStartSegmentsAtTheTrailingEdge() throws {
         let source = """
         VStack(alignment: .leading) {
-            Segments(titles: ["One", "Two", "Three"], selected: 0).frame(width: 300).id("plain")
+            Segments(titles: ["One", "Two", "Three"], selected: 0).frame(width: 300).onChange { emit("pick", newValue) }.id("plain")
             Segments(titles: ["A", "B"], selected: 0, compact: true, overlapping: true).id("tabs")
         }
         """
-        let normal = try rendered(source, width: 400, height: 150), view = try loomView(source, width: 400, height: 150)
+        let normal = try rendered(source, width: 400, height: 150), view = try openPage(source, width: 400, height: 150)
         view.userInterfaceLayoutDirection = .rightToLeft
         view.updateNow()
         let frame = view.rect(of: try XCTUnwrap(view.element(id: "plain"))), tabs = view.rect(of: try XCTUnwrap(view.element(id: "tabs")))
-        let ltr = normal.segmentFrames(id: "plain"), rtl = view.segmentFrames(id: "plain")
-        let ltrTabs = normal.segmentFrames(id: "tabs"), rtlTabs = view.segmentFrames(id: "tabs")
+        let ltr = (try segmentSelection(normal, "plain")).slots, rtl = (try segmentSelection(view, "plain")).slots
+        let ltrTabs = (try segmentSelection(normal, "tabs")).slots, rtlTabs = (try segmentSelection(view, "tabs")).slots
         guard ltr.count == 3, rtl.count == 3, ltrTabs.count == 2, rtlTabs.count == 2 else { return XCTFail("Missing segment slots") }
         let left = try XCTUnwrap(segmentSelection(normal, "plain").frame).midX
         let right = try XCTUnwrap(segmentSelection(view, "plain").frame).midX
@@ -95,7 +95,7 @@ final class SegmentsWidthTests: XCTestCase {
         XCTAssertEqual(right, frame.width - left, accuracy: 0.5)
         XCTAssertEqual(rtlTabs[0].maxX, tabs.width - ltrTabs[0].minX)
         var picks: [Int] = []
-        view.onSegmentPick = { _, index in picks.append(index) }
+        view.onEmit = { name, args in if name == "pick", case let .int(index)? = args.first { picks.append(index) } }
         for slot in rtl { click(view, CGPoint(x: frame.minX + slot.midX, y: frame.minY + slot.midY)) }
         XCTAssertEqual(picks, [0, 1, 2])
     }
@@ -133,7 +133,7 @@ final class SegmentsWidthTests: XCTestCase {
             Segments(titles: ["A", "B"], selected: selected, glassSize: "regular").id("glass")
         }
         """
-        let view = try loomView(source, width: 300, height: 120)
+        let view = try openPage(source, width: 300, height: 120)
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
@@ -144,13 +144,14 @@ final class SegmentsWidthTests: XCTestCase {
     func testANegativeSelectionShowsNoPillAndEverySegmentCanBePicked() throws {
         let source = """
         state tab = -1
-        VStack { Segments(titles: ["All", "Missed", "Out"], selected: tab).onChange { tab = newValue }.id("tabs") }
+        VStack { Segments(titles: ["All", "Missed", "Out"], selected: tab).onChange { tab = newValue
+            emit("pick", newValue) }.id("tabs") }
         """
         let view = try rendered(source, width: 300, height: 120)
         let frame = view.rect(of: try XCTUnwrap(view.element(id: "tabs")))
-        let first = CGPoint(x: frame.minX + (try XCTUnwrap(view.segmentFrames(id: "tabs").first)).midX, y: frame.minY + 20)
+        let first = CGPoint(x: frame.minX + (try XCTUnwrap((try segmentSelection(view, "tabs")).slots.first)).midX, y: frame.minY + 20)
         var picks: [Int] = []
-        view.onSegmentPick = { _, index in picks.append(index) }
+        view.onEmit = { name, args in if name == "pick", case let .int(index)? = args.first { picks.append(index) } }
         XCTAssertNil(try segmentSelection(view).index)
         XCTAssertNil(try segmentSelection(view).frame)
         view.mouseDown(with: event(view, .leftMouseDown, first))

@@ -1,5 +1,4 @@
 #import <QuartzCore/QuartzCore.h>
-#import "LoomRustCalls.h"
 #import "LoomSceneLayer.h"
 #import "loom_text_tools.h"
 
@@ -18,7 +17,6 @@ typedef NS_ENUM(uint32_t, LoomMacResource) {
 
 id LoomMacPaintImage(CGImageRef _Nullable image, CGFloat scale, CALayerContentsGravity gravity, BOOL clips, CGRect center, BOOL antialiased);
 id LoomMacPaintPair(CGImageRef _Nullable image, CGFloat scale, CGImageRef _Nullable overlay, CGFloat overlayScale);
-id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gravity);
 typedef id _Nullable (^LoomMacLayerPaint)(CALayer *layer, id _Nullable kept);
 typedef id _Nonnull (^LoomMacInlineBinding)(CALayer *layer, id _Nullable kept, CGPoint origin);
 typedef NSArray * _Nonnull (^LoomMacRevealPaths)(NSArray<NSNumber *> *counts);
@@ -40,9 +38,6 @@ typedef struct {
 void LoomMacPlayMorph(CALayer *container, const LoomTextMorphLayer *layers, LoomTextMorphPlan plan, CGFloat revealFrom,
                       CGImageRef _Nullable oldLetters, CGImageRef _Nullable newLetters, CGImageRef _Nullable oldText, CGImageRef _Nullable newText,
                       NSArray *fills, LoomMacMorphCurve curve);
-
-typedef struct { double distance, bounce; uint32_t scroll; bool missing, vertical; } LoomMacSlideMove;
-typedef struct { double distance; uint64_t revision; uint32_t scroll; bool slid, render, due; } LoomMacSlideTurn;
 
 @interface LoomMacDisplay : NSObject
 @property (nonatomic, copy, nullable) void (^wantsFrames)(BOOL);
@@ -72,8 +67,6 @@ typedef struct { double distance; uint64_t revision; uint32_t scroll; bool slid,
 - (void)placePin:(nullable CALayer *)layer at:(CGFloat)y fixed:(BOOL)fixed;
 - (void)scrollPins:(CGFloat)offset;
 - (nullable CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(pinnedLayer(node:ordinal:));
-- (nullable CALayer *)anchorOnPage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(anchor(page:node:ordinal:));
-- (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(route(page:index:node:ordinal:));
 @property (nonatomic) BOOL requiresResolvedPictures;
 @property (nonatomic) BOOL providesTextFields;
 @property (nonatomic, copy, nullable) id _Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame, BOOL paint, uint32_t textFlags);
@@ -84,10 +77,8 @@ typedef struct { double distance; uint64_t revision; uint32_t scroll; bool slid,
 @property (nonatomic, copy, nullable) void (^loopChanged)(CALayer *layer, BOOL playing);
 @property (nonatomic, copy, nullable) BOOL (^protectLayer)(CALayer *layer, BOOL active);
 @property (nonatomic, copy, nullable) void (^detachInline)(id slot);
-@property (nonatomic, copy, nullable) void (^bindDeferredPaint)(NSInteger job, CALayer *layer);
 - (NSArray<CALayer *> *)layersInsidePage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(layers(page:node:ordinal:));
-- (LoomMacSlideTurn)slidePage:(uint64_t)page moves:(const LoomMacSlideMove *)moves count:(NSUInteger)count slid:(uint32_t)slid shown:(double)shown scale:(CGFloat)scale now:(double)now NS_SWIFT_NAME(slide(page:moves:count:slid:shown:scale:now:));
-- (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale NS_SWIFT_NAME(present(page:scale:));
+- (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale routes:(const uint64_t *_Nullable)routes count:(NSUInteger)count NS_SWIFT_NAME(present(page:scale:routes:count:));
 @end
 
 NS_ASSUME_NONNULL_END

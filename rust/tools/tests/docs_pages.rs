@@ -660,3 +660,24 @@ fn hover_texts_and_their_places_come_from_the_pages() {
         }
     });
 }
+
+#[test]
+fn lookup_finds_handlers_commands_and_concepts() {
+    for (query, needle) in [
+        ("scroll.to", "lists topic"),
+        ("scroll.to", "`scroll.to("),
+        ("binding", "state topic, Bindings"),
+        ("binding", "$slot"),
+        ("keyboard", "lists topic, Keyboard selection in a list"),
+        ("focus", "input topic, Focus"),
+        ("on key", "input topic, on key"),
+        ("handle", "`handle(\"name\""),
+        ("expect", "testing topic"),
+        ("move", "`move(\"row-id\", to: 2)`"),
+    ] {
+        assert!(found(query).contains(needle), "{query}: {needle}");
+    }
+    assert!(found("on key").starts_with("input topic"));
+    assert!(found("handle").starts_with("testing topic"));
+    assert!(lookup("NoSuchSymbol", false).is_none());
+}

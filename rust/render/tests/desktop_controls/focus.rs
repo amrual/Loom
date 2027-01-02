@@ -445,3 +445,27 @@ fn opposite_turns_leave_the_ring_the_size_of_the_button() {
     let ring = screen.ring("go").unwrap();
     assert!((ring.width - 86.).abs() < 0.01 && (ring.height - 26.).abs() < 0.01, "{ring:?}");
 }
+
+#[test]
+fn resizing_past_the_geometry_breakpoint_clears_the_published_focus() {
+    use loom_runtime::controls::typing::{Found, InputTarget, Typed};
+
+    let mut screen = Screen::open(r#"state bounds = ["width": 0, "height": 0]
+        state text = ""
+        VStack {
+            if bounds.width < 500 { TextField("Compose", text: $text).id("compose") }
+            Text("[" + focusedField + "]").id("size")
+        }.fillWidth().fillHeight().geometry($bounds)"#, surface(300., 400.));
+    let label = |screen: &Screen| {
+        let snapshot = screen.page.snapshot().unwrap();
+        snapshot.layout.content(snapshot.session, screen.named("size")).unwrap().0
+    };
+
+    screen.typed(Typed::Find(InputTarget::Name("compose"), Found::Caret));
+    screen.frame();
+    assert_eq!(label(&screen), "[compose]");
+
+    screen.widen(600.);
+    assert!(screen.page.named_instance("compose").is_none());
+    assert_eq!(label(&screen), "[]");
+}

@@ -46,13 +46,24 @@ pub struct MediaPlayers {
 
 impl Drop for MediaPlayers {
     fn drop(&mut self) {
-        if self.owner != 0 {
+        if self.owner != 0 && !frame_pictures::is_page_owner_kept(self.owner) {
             frame_pictures::close(self.owner);
         }
     }
 }
 
 impl MediaPlayers {
+    pub fn set_page(&mut self, handle: u64) {
+        if handle == 0 { return; }
+        let expected = frame_pictures::page_owner(handle);
+        if self.owner != expected {
+            if self.owner != 0 && !frame_pictures::is_page_owner_kept(self.owner) {
+                frame_pictures::close(self.owner);
+            }
+            self.owner = expected;
+        }
+    }
+
     pub fn prepare(&mut self, session: u64, images: &PageImages) {
         if self.session != session {
             self.playback = Default::default();

@@ -67,29 +67,6 @@ public enum LoomCheckFix {
 }
 
 public enum LoomPortableCheck {
-    public static func repositoryScreens(root: URL) -> [String: URL] {
-        guard let data = try? LoomToolRequest.run("screens", ["root": root.path]),
-              let paths = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
-        return paths.mapValues { URL(fileURLWithPath: $0) }
-    }
-
-    public static func resolveScreen(_ value: String, root: URL?, currentDirectory: URL) throws -> URL {
-        let path = URL(fileURLWithPath: value, relativeTo: currentDirectory).standardizedFile
-        if FileManager.default.fileExists(atPath: path.path) { return path }
-        if let root, let file = repositoryScreens(root: root)[value] { return file }
-        throw LoomToolError("screen or path not found: \(value)")
-    }
-
-    public static func fixtureRegistry(for screen: URL, base: LoomLibraries) throws -> LoomLibraries {
-        let manifest = screen.deletingPathExtension().appendingPathExtension("libraries.json")
-        guard FileManager.default.fileExists(atPath: manifest.path) else { return base }
-        let library = try LoomLibraryManifest.load(manifest)
-        guard base.libraries[library.name] == nil else { return base }
-        let local = LoomLibraries().merged(with: base)
-        local.declare(library)
-        return local
-    }
-
     public static func loadStrings(_ url: URL) -> [String: String] {
         (NSDictionary(contentsOf: url) as? [String: String]) ?? [:]
     }

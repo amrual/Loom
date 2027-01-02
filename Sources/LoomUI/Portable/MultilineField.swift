@@ -16,3 +16,13 @@ enum LoomMultilineField {
         CGRect(x: rect.minX + horizontalInset, y: rect.minY + LoomFieldLine.inset - 1, width: max(0, rect.width - 2 * horizontalInset), height: max(0, rect.height - 2 * LoomFieldLine.inset + 2))
     }
 }
+
+enum LoomFieldLines {
+    static func count(filling height: CGFloat, lineHeight: CGFloat, limit: Int) -> Int {
+        let cap = max(1, limit)
+        guard height.isFinite, lineHeight.isFinite else { return height == .infinity ? cap : 1 }
+        let raw = (height / max(1, lineHeight)).rounded()
+        guard raw.isFinite else { return raw > 0 ? cap : 1 }
+        return Int(min(CGFloat(cap), max(1, raw)))
+    }
+}

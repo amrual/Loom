@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = ["desktop"]
 desktop = []
+redraw_log = ["loom-render/redraw_log"]
 
 [dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }

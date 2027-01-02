@@ -71,19 +71,6 @@ public struct LoomHostTooling {
         ]),
         exampleScreenID: "app.settings"
     )
-
-    public func repositoryRoot(from directory: URL, levels: Int = .max) -> URL? {
-        guard let repositoryMarker else { return nil }
-        var url = directory
-        var remaining = levels
-        while remaining > 0 {
-            if FileManager.default.fileExists(atPath: url.appendingPathComponent(repositoryMarker).path) { return url }
-            guard url.pathComponents.count > 1 else { return nil }
-            url.deleteLastPathComponent()
-            remaining -= 1
-        }
-        return nil
-    }
 }
 
 public struct LoomHostProfile {

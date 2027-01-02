@@ -12,19 +12,10 @@ public extension Loom3D {
             guard let load = Loom3D.modelLoader else { return complete(nil) }
             load(name, complete)
         }
-        for f in LoomStandardLibrary.g3d.functions {
-            let name = f.name
-            switch f.kind {
-            case .action:
-                LoomStandardLibrary.pluginActions[name] = { args, call in
-                    guard let view = call.origin as? LoomSceneHost, view.runtime.document.uses(.scene3d) else { return }
-                    _ = view.sceneCall(name, args, true)
-                }
-            default:
-                LoomStandardLibrary.scopedPluginQueries[name] = { args, origin in
-                    guard let view = origin as? LoomSceneHost, view.runtime.document.uses(.scene3d) else { return .null }
-                    return name == "g3d.time" ? .double(view.pageSceneTime) : view.sceneCall(name, args, false) ?? .null
-                }
+        for function in LoomStandardLibrary.g3d.functions where function.kind == .action {
+            LoomStandardLibrary.pluginActions[function.name] = { _, call in
+                guard let view = call.origin as? LoomMacPageView, view.runtime.document.uses(.scene3d) else { return }
+                view.resourcesChanged()
             }
         }
     }

@@ -55,11 +55,12 @@ final class AssetWireMessageTests: XCTestCase {
             let gen = UInt64(20 + index)
             let reqBytes = try XCTUnwrap(LoomAssetWireMessage.encodeRequest(Data([1, 2, 3]), operation: operation,
                                                                             requestId: reqId, generation: gen))
-            let decodedReq = try XCTUnwrap(LoomAssetWireMessage.decodeRequest(sliced(reqBytes)))
+            let decodedReq = try XCTUnwrap(LoomAssetEnvelope.decode(sliced(reqBytes)))
             XCTAssertEqual(decodedReq.requestId, reqId)
             XCTAssertEqual(decodedReq.generation, gen)
             XCTAssertEqual(decodedReq.operation, operation)
-            XCTAssertEqual(decodedReq.input, Data([1, 2, 3]))
+            XCTAssertEqual(decodedReq.kind, .request)
+            XCTAssertEqual(decodedReq.body, Data([1, 2, 3]))
 
             for status in [Status.malformed, .unavailable, .busy] {
                 let errBytes = try XCTUnwrap(LoomAssetWireMessage.encodeFailureReply(status, operation: operation,
@@ -142,6 +143,22 @@ final class AssetWireMessageTests: XCTestCase {
         nonEmptyError[3] = 1
         nonEmptyError.append(0)
         XCTAssertNil(LoomAssetEnvelope.decode(nonEmptyError))
+    }
+
+    func testHelperRefusesBadFramesBeforeReadingJSONOrPropertyLists() throws {
+        for operation in [Operation.json, .installedPackage, .localization] {
+            let frame = try XCTUnwrap(LoomAssetWireMessage.encodeRequest(Data("{}".utf8), operation: operation))
+            for offset in [0, 4, 9, 10, 11, 12, 23, 31, 35] {
+                var damaged = frame
+                damaged[offset] ^= 1
+                XCTAssertNil(LoomAssetProcessor.answer(sliced(damaged)), "\(operation) byte \(offset)")
+            }
+            XCTAssertNil(LoomAssetProcessor.answer(frame.dropLast()))
+            XCTAssertNil(LoomAssetProcessor.answer(frame + Data([0])))
+        }
+        XCTAssertNil(LoomAssetWireMessage.encodeFailureReply(.success, operation: .json))
+        XCTAssertNil(LoomAssetWireMessage.encodeValueReply(.double(.nan), operation: .json))
+        XCTAssertNil(LoomAssetWireMessage.encodeValueReply(.record(["key": .int(1)]), operation: .localization))
     }
 
     func testArchiveReplyWritesTheSameBytesAndDecodesSlices() throws {
@@ -350,7 +367,8 @@ final class AssetWireMessageTests: XCTestCase {
                 continue
             }
             let payload = try LoomAssetValuePayload.encode(value, limits: limits)
-            XCTAssertEqual(answer, LoomAssetWireMessage.encodeValueReply(payload, operation: operation, requestId: 7, generation: 3))
+            XCTAssertEqual(answer, LoomAssetEnvelope(kind: .reply, operation: operation, requestId: 7, generation: 3, body: payload)?.encode())
+            XCTAssertEqual(answer, LoomAssetWireMessage.encodeValueReply(value, operation: operation, requestId: 7, generation: 3))
         }
     }
 
@@ -407,7 +425,7 @@ final class AssetWireMessageTests: XCTestCase {
 
         for pair in wrongTagPairs {
             let transport = ScriptedWireTransport { frame in
-                guard let req = LoomAssetWireMessage.decodeRequest(frame) else { return nil }
+                guard let req = LoomAssetEnvelope.decode(frame), req.kind == .request else { return nil }
                 return LoomAssetEnvelope(kind: .reply, status: .success, operation: pair.replied,
                                          requestId: req.requestId, generation: req.generation, body: pair.body)?.encode()
             }
@@ -427,7 +445,7 @@ final class AssetWireMessageTests: XCTestCase {
         }
 
         let wrongErrorTag = ScriptedWireTransport { frame in
-            guard let req = LoomAssetWireMessage.decodeRequest(frame) else { return nil }
+            guard let req = LoomAssetEnvelope.decode(frame), req.kind == .request else { return nil }
             return LoomAssetWireMessage.encodeFailureReply(.malformed, operation: .json,
                                                            requestId: req.requestId, generation: req.generation)
         }
@@ -441,7 +459,7 @@ final class AssetWireMessageTests: XCTestCase {
 
         for mismatch in ["id", "generation"] {
             let transport = ScriptedWireTransport { frame in
-                guard let req = LoomAssetWireMessage.decodeRequest(frame) else { return nil }
+                guard let req = LoomAssetEnvelope.decode(frame), req.kind == .request else { return nil }
                 let reqId = mismatch == "id" ? req.requestId + 1 : req.requestId
                 let gen = mismatch == "generation" ? req.generation + 1 : req.generation
                 return LoomAssetWireMessage.encodeValueReply(.record([:]), operation: req.operation,

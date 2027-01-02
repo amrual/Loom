@@ -19,7 +19,7 @@ mod system_layers;
 pub use scroll::ScrollBand;
 pub(super) mod soft;
 
-pub use {cycle::Steps, damage::SHOWS_DAMAGE};
+pub use {cycle::Steps, damage::SHOWS_DAMAGE, soft::{loom_snapshot_begin, loom_snapshot_end}};
 #[cfg(all(feature = "capture", feature = "desktop"))]
 pub(crate) use part::{blink_count, blink_tick, scene_count, scene_tick};
 #[cfg(all(test, feature = "capture"))]
@@ -1321,6 +1321,88 @@ impl Scene {
 
     pub fn keeps_overlays(&self) -> bool {
         self.overlays.is_some()
+    }
+
+    #[cfg(feature = "redraw_log")]
+    pub(super) fn fingerprints(&self) -> Option<Vec<u64>> {
+        let frame = self.frame.as_deref()?;
+        let items = &frame.items;
+        let mut out = Vec::with_capacity(items.len());
+        let mix_f = |h: u64, v: f32| super::redraw_log::hash_bytes(h, &((v * 2.).round() as i32).to_le_bytes());
+        let mix_b = |mut h: u64, b: Bounds<Pixels>, dy: f32| {
+            h = mix_f(h, f32::from(b.origin.x));
+            h = mix_f(h, f32::from(b.origin.y) + dy);
+            h = mix_f(h, f32::from(b.size.width));
+            mix_f(h, f32::from(b.size.height))
+        };
+        let scroll_dy = |index: usize| -> f32 {
+            if let Some(list) = frame.lists.iter().find(|l| l.contains(index)) {
+                return list.scroll_y() as f32;
+            }
+            if let Some(scroll) = self.scroll.as_ref().filter(|s| s.range().contains(&index)) {
+                return scroll.sample.position as f32;
+            }
+            0.
+        };
+        for (idx, item) in items.iter().enumerate() {
+            let dy = scroll_dy(idx);
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            match &item.shape {
+                Shape::Row(row, at) => {
+                    h = super::redraw_log::hash_bytes(h, &[1]);
+                    h = mix_f(h, f32::from(at.x));
+                    h = mix_f(h, f32::from(at.y) + dy);
+                    h = super::redraw_log::hash_bytes(h, &(row.pictures.len() as u32).to_le_bytes());
+                    for id in &row.pictures {
+                        h = super::redraw_log::hash_bytes(h, &id.0.to_le_bytes());
+                    }
+                }
+                Shape::Quad(b, _, _, _, _) => {
+                    h = super::redraw_log::hash_bytes(h, &[2]);
+                    h = mix_b(h, *b, dy);
+                }
+                Shape::Text(block, line, x, y, _, _, _, _) => {
+                    h = super::redraw_log::hash_bytes(h, &[3]);
+                    h = super::redraw_log::hash_bytes(h, &block.to_le_bytes());
+                    h = super::redraw_log::hash_bytes(h, &line.to_le_bytes());
+                    h = mix_f(h, *x);
+                    h = mix_f(h, *y + dy);
+                }
+                Shape::Image(draw) => {
+                    h = super::redraw_log::hash_bytes(h, &[4]);
+                    h = super::redraw_log::hash_bytes(h, &draw.data.id.0.to_le_bytes());
+                    h = mix_b(h, draw.bounds, dy);
+                }
+                Shape::Path(outline, _) => {
+                    h = super::redraw_log::hash_bytes(h, &[5]);
+                    h = super::redraw_log::hash_bytes(h, &outline.key.to_le_bytes());
+                    h = mix_b(h, outline.bounds, dy);
+                }
+                Shape::Shadow(b, _, _) => {
+                    h = super::redraw_log::hash_bytes(h, &[6]);
+                    h = mix_b(h, *b, dy);
+                }
+                Shape::Glass(_) => h = super::redraw_log::hash_bytes(h, &[7]),
+                Shape::Backdrop(_) => h = super::redraw_log::hash_bytes(h, &[8]),
+                Shape::Group(_, b) => {
+                    h = super::redraw_log::hash_bytes(h, &[9]);
+                    h = mix_b(h, *b, dy);
+                }
+                Shape::Masked(_, _) => h = super::redraw_log::hash_bytes(h, &[10]),
+                Shape::Specks(s) => {
+                    h = super::redraw_log::hash_bytes(h, &[11]);
+                    h = super::redraw_log::hash_bytes(h, &(s.len() as u32).to_le_bytes());
+                }
+                Shape::Blend(_, b, _, _) => {
+                    h = super::redraw_log::hash_bytes(h, &[12]);
+                    h = mix_b(h, *b, dy);
+                }
+                Shape::Pattern(_) => h = super::redraw_log::hash_bytes(h, &[13]),
+                Shape::Turned(_) => h = super::redraw_log::hash_bytes(h, &[14]),
+            }
+            out.push(h);
+        }
+        Some(out)
     }
 
     pub fn paint(&self, window: &mut Window, cx: &mut gpui::App) {

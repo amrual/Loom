@@ -100,7 +100,7 @@ final class UserPreludeTests: XCTestCase {
         providerCalls += 1
         guard !unavailable else { return nil }
         return sources.keys.sorted().map { id in
-            LoomUserPrelude.Screen(id: id, servedKey: served[id] ?? "", source: { [weak self] in self?.sources[id].map { Data($0.utf8) } })
+            LoomUserPrelude.Screen(id: id, servedKey: served[id] ?? "", page: { [weak self] in try? self?.bundled(id).encoded() }, source: { [weak self] in self?.sources[id].map { Data($0.utf8) } })
         }
     }
 
@@ -200,7 +200,7 @@ final class UserPreludeTests: XCTestCase {
         activateSkin(inset: 33, isLocked: { $0 == "player" })
         let resolver = install(store)
         XCTAssertEqual(store.compiles, 2)
-        XCTAssertEqual(counter.counts.background, 4, "each screen the skin may change also compiles with the base prelude to see whether it does")
+        XCTAssertEqual(counter.counts.background, 2, "each screen the skin may change compiles once; the host's own page shows whether it did")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path).filter { $0.hasSuffix(".loomc") }.count, 2)
         for id in ["settings.locked", "pay.sheet", "player"] {
             XCTAssertEqual(store.status(id: id), .inactive, id)

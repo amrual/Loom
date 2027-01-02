@@ -67,12 +67,9 @@ final class HostMainQueueTests: XCTestCase {
         })
         camera.request(.video) { answers.append($0 ? "cam:ok" : "cam:nil") }
         bus.availableSourceTypes { answers.append($0 == nil ? "cast:nil" : "cast:ok") }
-        bus.lookUpProxies(for: "https://example.org") {
-            if case .failed = $0 { answers.append("proxy:failed") } else { answers.append("proxy:other") }
-        }
 
-        XCTAssertEqual(sent.count, 5)
-        XCTAssertEqual(bus.pendingReplyCount, 5)
+        XCTAssertEqual(sent.count, 4)
+        XCTAssertEqual(bus.pendingReplyCount, 4)
         XCTAssertTrue(answers.values.isEmpty)
 
         var wakes = 0
@@ -84,7 +81,7 @@ final class HostMainQueueTests: XCTestCase {
         XCTAssertEqual(bus.pendingReplyCount, 0)
         XCTAssertEqual(answers.values.sorted(), [
             "cam:nil", "cast:nil", "chooser:failed",
-            "loc:unavailable", "proxy:failed",
+            "loc:unavailable",
         ])
         XCTAssertEqual(camera.status(of: .video), .undetermined)
         XCTAssertGreaterThan(wakes, 0)
@@ -98,7 +95,7 @@ final class HostMainQueueTests: XCTestCase {
             lateAnswered = true
         })
         XCTAssertTrue(lateAnswered)
-        XCTAssertEqual(sent.count, 5)
+        XCTAssertEqual(sent.count, 4)
         XCTAssertEqual(bus.pendingReplyCount, 0)
     }
 

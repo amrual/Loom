@@ -21,13 +21,13 @@ final class PassThroughTests: LoomUITestCase {
         "7. Together with a host-framed Media and an aboveNatives button: the button takes its click over the native, the native takes clicks in its host frame, empty space reaches the view below",
     ]
 
-    private func makeView(_ source: String, media: @escaping LoomNativeControlFactory, configure: (LoomView) -> Void = { _ in }) throws -> (LoomView, NSView, FlippedContainer) {
+    private func makeView(_ source: String, media: @escaping LoomNativeControlFactory, configure: (LoomMacPageView) -> Void = { _ in }) throws -> (LoomMacPageView, NSView, FlippedContainer) {
         let size = NSSize(width: 300, height: 200)
         let doc = try LoomCompiler.compile(source)
         let container = FlippedContainer(frame: NSRect(origin: .zero, size: size))
         let below = NSView(frame: container.bounds)
         container.addSubview(below)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: container.bounds, trust: .app)
+        let view = openPage(document: try Document(data: doc.encoded()), frame: container.bounds, trust: .app)
         configure(view)
         view.media = media
         container.addSubview(view)
@@ -134,7 +134,7 @@ final class PassThroughTests: LoomUITestCase {
         let app = LoomApplicationPage(id: "hosted", document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: context, initialState: [:],
                                       frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .app)
         let view = try XCTUnwrap(app.platformView), item = NSMenuItem(title: "Copy", action: NSSelectorFromString("copy:"), keyEquivalent: "c")
-        XCTAssertNil(app.view)
+        XCTAssertTrue(view is LoomMacPageView)
         view.hostedTextSelection = LoomHostedTextSelection(hasSelection: { selected }, copy: { copies += 1 }, clear: { clears += 1 })
         XCTAssertEqual((view as? NSUserInterfaceValidations)?.validateUserInterfaceItem(item), false)
         selected = true
@@ -187,18 +187,14 @@ final class PassThroughTests: LoomUITestCase {
         XCTAssertTrue(hit(container, CGPoint(x: 28, y: 178)) === below)
     }
 
-    func testDirectOverlayCanForwardUnhandledEventsPastItsLoomParent() throws {
+    func testDirectOverlayForwardsUnhandledEventsToItsParent() throws {
         let document = try LoomCompiler.compile("Rect()")
         let owner = NSView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-        let parent = LoomView(document: document, frame: owner.bounds)
-        let overlay = LoomView(document: document, frame: owner.bounds)
+        let parent = openPage(document: document, frame: owner.bounds)
+        let overlay = openPage(document: document, frame: owner.bounds)
         owner.addSubview(parent)
         parent.addSubview(overlay)
 
-        XCTAssertTrue(overlay.nextResponder === parent)
-        overlay.bypassesLoomParentResponder = true
-        XCTAssertTrue(overlay.nextResponder === owner)
-        overlay.bypassesLoomParentResponder = false
         XCTAssertTrue(overlay.nextResponder === parent)
     }
 
@@ -246,11 +242,10 @@ final class PassThroughTests: LoomUITestCase {
         let panel = view.rect(of: try XCTUnwrap(view.element(id: "panel")))
         let action = try XCTUnwrap(view.element(id: "action"))
         let actionFrame = view.rect(of: action)
-        let actionLayer = try XCTUnwrap(action.renderObject as? CALayer)
-        let media = try XCTUnwrap(view.nativeView(for: try XCTUnwrap(view.element(id: "thumb")))?.layer)
-        let outside = try XCTUnwrap(view.nativeView(for: try XCTUnwrap(view.element(id: "outside")))?.layer)
-        let key = LoomHostedSubviewPress.animationKey
-        view.hostedSubviewPressRegions = [LoomHostedSubviewPressRegion(rect: panel, scale: 1.03)]
+        let actionLayer = try XCTUnwrap(view.attachmentLayer(id: "action"))
+        let media = try XCTUnwrap(view.nativeView(id: "thumb")?.layer)
+        let outside = try XCTUnwrap(view.nativeView(id: "outside")?.layer)
+        let key = "loom.hostedSubviewPress"
         let actionPoint = CGPoint(x: actionFrame.midX, y: actionFrame.midY)
         let bodyPoint = CGPoint(x: panel.minX + 45, y: panel.midY)
         let outsidePoint = CGPoint(x: panel.maxX + 2, y: panel.maxY + 2)
@@ -265,13 +260,13 @@ final class PassThroughTests: LoomUITestCase {
         XCTAssertEqual(spring.keyPath, "transform")
         XCTAssertFalse(spring.isAdditive)
         XCTAssertFalse(spring.isRemovedOnCompletion)
-        XCTAssertEqual(actionLayer.animation(forKey: LoomView.pressScaleKey)?.isRemovedOnCompletion, false)
-        XCTAssertNil(media.animation(forKey: LoomView.pressFollowKey))
+        XCTAssertEqual(actionLayer.animation(forKey: "loom.pressScale")?.isRemovedOnCompletion, false)
+        XCTAssertNil(media.animation(forKey: "loom.pressFollow"))
         XCTAssertNil(outside.animation(forKey: key))
 
         view.mouseDragged(with: event(view, .leftMouseDragged, bodyPoint))
         XCTAssertEqual(media.animation(forKey: key)?.isRemovedOnCompletion, false)
-        XCTAssertEqual(actionLayer.animation(forKey: LoomView.pressScaleKey)?.isRemovedOnCompletion, true)
+        XCTAssertEqual(actionLayer.animation(forKey: "loom.pressScale")?.isRemovedOnCompletion, true)
         view.mouseDragged(with: event(view, .leftMouseDragged, outsidePoint))
         XCTAssertEqual(media.animation(forKey: key)?.isRemovedOnCompletion, true)
         view.mouseDragged(with: event(view, .leftMouseDragged, actionPoint))
@@ -283,7 +278,7 @@ final class PassThroughTests: LoomUITestCase {
         view.mouseUp(with: event(view, .leftMouseUp, actionPoint))
         XCTAssertEqual(view.runtime.value(of: "tapped"), .string("action"))
         view.mouseDown(with: event(view, .leftMouseDown, bodyPoint))
-        XCTAssertEqual((media.animation(forKey: LoomView.pressFollowKey) as? CABasicAnimation)?.isAdditive, true)
+        XCTAssertEqual((media.animation(forKey: "loom.pressFollow") as? CABasicAnimation)?.isAdditive, true)
         XCTAssertEqual((media.animation(forKey: key) as? CABasicAnimation)?.isAdditive, false)
         view.mouseUp(with: event(view, .leftMouseUp, bodyPoint))
         XCTAssertEqual(view.runtime.value(of: "tapped"), .string("body"))
@@ -297,14 +292,6 @@ final class PassThroughTests: LoomUITestCase {
     }
 
     func testAHostFramedNativeUnderAnAboveNativesButton() throws {
-        try checkHostFramedNativeUnderAnAboveNativesButton(follows: false)
-    }
-
-    func testTheSameOnAPageWhoseHostedViewsFollowScrollNeedsNoScrollSwitch() throws {
-        try checkHostFramedNativeUnderAnAboveNativesButton(follows: true)
-    }
-
-    private func checkHostFramedNativeUnderAnAboveNativesButton(follows: Bool) throws {
         let avatar = FramedBox()
         let (view, below, container) = try makeView("""
         state taps = 0
@@ -314,7 +301,6 @@ final class PassThroughTests: LoomUITestCase {
                 .margin(leading: 130, top: 120).onTap { taps += 1 }.aboveNatives().id("edit")
         }.frame(width: 300, height: 200)
         """, media: { _, _ in avatar }, configure: {
-            $0.hostedViewsFollowScroll = follows
             $0.backgroundToken = "clear"
             $0.passesThroughUnpainted = true
         })
@@ -323,8 +309,8 @@ final class PassThroughTests: LoomUITestCase {
         avatar.view.frame = NSRect(x: 90, y: 40, width: 120, height: 120)
         view.updateNow()
         XCTAssertEqual(avatar.view.frame, NSRect(x: 90, y: 40, width: 120, height: 120), Self.behaviors[6])
-        XCTAssertNotNil(view.raisedView, Self.behaviors[6])
-        XCTAssertTrue(view.subviews.last === view.raisedView, Self.behaviors[6])
+        XCTAssertNotNil(view.display.upperRoot.superlayer, Self.behaviors[6])
+        XCTAssertGreaterThan(view.display.upperRoot.zPosition, try XCTUnwrap(avatar.view.layer).zPosition, Self.behaviors[6])
 
         XCTAssertTrue(hit(container, CGPoint(x: 150, y: 132)) === view, Self.behaviors[6])
         XCTAssertTrue(hit(container, CGPoint(x: 95, y: 45)) === avatar.view, Self.behaviors[6])

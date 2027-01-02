@@ -92,6 +92,7 @@ final class TextEditorSharedHostTests: XCTestCase {
         XCTAssertEqual(found[0].range, NSRange(location: 0, length: 1))
     }
 
+    #if LOOM_PORTABLE
     func testSharedEditorHostLifecycleRefreshAndPaste() throws {
         let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 160, height: 80), trust: .app)
         let editor = ProbeEditor(TextEditorLines(width: 160))
@@ -124,4 +125,5 @@ final class TextEditorSharedHostTests: XCTestCase {
         XCTAssertNil(view.onHostLayout)
         XCTAssertNil(view.onKeyboardFocus)
     }
+    #endif
 }

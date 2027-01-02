@@ -22,10 +22,15 @@ final class SearchTests: XCTestCase {
     """
 
     private struct Screen {
-        let window: NSWindow, view: LoomView, field: LoomLineFieldControl
-        var input: NSTextView { field.input }
-        var responds: Bool { window.firstResponder === input }
-        var frame: CGRect { view.element(id: "q").map(view.rect) ?? .zero }
+        let window: NSWindow, view: LoomMacPageView, id: String
+        var search: (open: Bool, placeholder: Bool, editor: CGRect, query: String)? {
+            guard let field = view.element(id: id), let key = view.read.elements.first(where: { $0.value === field })?.key,
+                  var reply = view.session.handle?.observe([.string("tokenField"), .int(Int(truncatingIfNeeded: key))]),
+                  let flags = reply.byte(), reply.integer(4) != nil, let editor = reply.rect(), reply.rect() != nil, reply.double() != nil, let query = reply.text() else { return nil }
+            return (flags & 16 != 0, flags & 4 != 0, editor.offsetBy(dx: frame.minX, dy: frame.minY), query)
+        }
+        var responds: Bool { window.firstResponder === view && view.focusedFieldId == id }
+        var frame: CGRect { view.pageRect(id: id) ?? .zero }
 
         func value(_ name: String) -> Value? { view.updateNow(); return view.runtime.value(of: name) }
 
@@ -34,13 +39,13 @@ final class SearchTests: XCTestCase {
         @discardableResult
         func command(_ selector: Selector) -> Bool {
             defer { view.updateNow() }
-            return field.textView(input, doCommandBy: selector)
+            return view.command(NSStringFromSelector(selector)) { nil }
         }
 
-        func type(_ text: String) { input.insertText(text, replacementRange: input.selectedRange()); view.updateNow() }
+        func type(_ text: String) { view.insertText(text, replacementRange: view.selectedRange()); view.updateNow() }
 
         func mark(_ text: String) {
-            input.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            view.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
             view.updateNow()
         }
 
@@ -61,11 +66,11 @@ final class SearchTests: XCTestCase {
 
     private func make(_ source: String = SearchTests.source, id: String = "q") throws -> Screen {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: CGRect(x: 0, y: 0, width: 400, height: 100))
+        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: CGRect(x: 0, y: 0, width: 400, height: 100))
         window.contentView = view
         view.updateNow()
         addTeardownBlock { window.close() }
-        return Screen(window: window, view: view, field: try XCTUnwrap(view.searchField(for: try XCTUnwrap(view.element(id: id)))))
+        return Screen(window: window, view: view, id: id)
     }
 
     private func focused(_ source: String = SearchTests.source) throws -> Screen {
@@ -79,12 +84,12 @@ final class SearchTests: XCTestCase {
 
     func testVisualSearchSelectionAndComposedCharacters() throws {
         guard #available(macOS 27.0, *) else { throw XCTSkip() }
-        let screen = try focused(), input = screen.input
+        let screen = try focused(), input = screen.view
         screen.type("שָׁלוֹם")
-        let storage = try XCTUnwrap(input.textStorage)
+        let storage = try XCTUnwrap(input.attributedSubstring(forProposedRange: NSRange(location: 0, length: 7), actualRange: nil))
         XCTAssertEqual((storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.alignment, .right)
-        let first = (input.string as NSString).rangeOfComposedCharacterSequence(at: 0)
-        input.setSelectedRange(NSRange(location: 0, length: 0))
+        let first = (storage.string as NSString).rangeOfComposedCharacterSequence(at: 0)
+        input.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument(_:)))
         func move(_ selector: Selector) { XCTAssertTrue(screen.command(selector)) }
         move(#selector(NSResponder.moveLeftAndModifySelection(_:)))
         XCTAssertEqual(input.selectedRange(), first)
@@ -96,17 +101,17 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(input.selectedRange(), NSRange(location: 0, length: 0))
         move(#selector(NSResponder.moveLeft(_:)))
         XCTAssertEqual(input.selectedRange().location, first.length)
-        input.selectAll(nil)
+        input.doCommand(by: #selector(NSText.selectAll(_:)))
         screen.type("abc אבג def")
-        input.setSelectedRange(NSRange(location: 0, length: 0))
+        input.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument(_:)))
         var stops = [0]
-        for _ in 0..<storage.length {
+        for _ in 0..<"abc אבג def".utf16.count {
             move(#selector(NSResponder.moveRight(_:)))
             stops.append(input.selectedRange().location)
         }
-        XCTAssertEqual(stops.last, storage.length)
+        XCTAssertEqual(stops.last, "abc אבג def".utf16.count)
         XCTAssertTrue(zip(stops, stops.dropFirst()).contains(where: { $0 > $1 }))
-        input.selectAll(nil)
+        input.doCommand(by: #selector(NSText.selectAll(_:)))
         screen.type("abc")
         XCTAssertFalse(screen.command(#selector(NSResponder.moveLeft(_:))))
     }
@@ -117,7 +122,7 @@ final class SearchTests: XCTestCase {
         """).encoded())
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         defer { window.close() }
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 80, height: 30))
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 80, height: 30))
         window.contentView = view
         view.updateNow()
         var events: [String] = []
@@ -154,37 +159,36 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(intercepted, [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
     }
 
-    func testOnlyTheTextViewIsNativeAndItIsHiddenUntilTheFieldOpens() throws {
-        let screen = try make(), input = screen.input
-        XCTAssertEqual(screen.view.subviews, [input])
-        XCTAssertTrue(input.isHidden)
-        if #available(macOS 12.0, *) { XCTAssertNil(input.textLayoutManager) }
-        XCTAssertEqual(screen.field.frame, screen.frame)
-        XCTAssertEqual(screen.field.state, .none)
+    func testOnlyThePageEditsSearchAndTheEditorAppearsWhenOpened() throws {
+        let screen = try make()
+        XCTAssertTrue(screen.view.subviews.isEmpty)
+        XCTAssertNil(screen.view.editing)
+        XCTAssertEqual(screen.frame, CGRect(x: 20, y: 30, width: 300, height: 30))
+        XCTAssertEqual(screen.search?.open, false)
         XCTAssertTrue(screen.view.focusField(id: "q"))
         screen.view.updateNow()
-        XCTAssertFalse(input.isHidden)
-        XCTAssertEqual(screen.field.state, .focus)
-        XCTAssertEqual(input.frame, CGRect(x: 20 + 33, y: 30 + 7, width: 233, height: 21))
-        XCTAssertEqual(input.accessibilityPlaceholderValue(), "Search")
+        XCTAssertNotNil(screen.view.editing)
+        XCTAssertEqual(screen.search?.open, true)
+        XCTAssertEqual(screen.search?.editor, CGRect(x: 20 + 33, y: 30 + 7, width: 233, height: 21))
+        XCTAssertTrue(try XCTUnwrap(screen.search).placeholder)
         screen.type("a")
-        XCTAssertNil(input.accessibilityPlaceholderValue())
-        XCTAssertEqual(input.frame, CGRect(x: 20 + 33, y: 30 + 7, width: 233, height: 21))
+        XCTAssertFalse(try XCTUnwrap(screen.search).placeholder)
+        XCTAssertEqual(screen.search?.editor, CGRect(x: 20 + 33, y: 30 + 7, width: 233, height: 21))
     }
 
     func testComposedTextReachesTheDocumentUntilItIsCancelledOrCommitted() throws {
         let screen = try focused()
         screen.mark("ni")
-        XCTAssertTrue(screen.input.hasMarkedText())
+        XCTAssertTrue(screen.view.hasMarkedText())
         XCTAssertEqual(screen.value("q"), .string("ni"))
-        XCTAssertNil(screen.input.accessibilityPlaceholderValue())
+        XCTAssertFalse(try XCTUnwrap(screen.search).placeholder)
         XCTAssertFalse(screen.command(escape))
         screen.mark("")
         XCTAssertEqual(screen.value("q"), .string(""))
-        XCTAssertEqual(screen.input.accessibilityPlaceholderValue(), "Search")
+        XCTAssertTrue(try XCTUnwrap(screen.search).placeholder)
         screen.mark("ka")
-        screen.input.insertText("か", replacementRange: NSRange(location: NSNotFound, length: 0))
-        XCTAssertFalse(screen.input.hasMarkedText())
+        screen.view.insertText("か", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertFalse(screen.view.hasMarkedText())
         XCTAssertEqual(screen.value("q"), .string("か"))
         XCTAssertTrue(screen.responds)
     }
@@ -193,21 +197,21 @@ final class SearchTests: XCTestCase {
         let screen = try focused()
         screen.type("x")
         XCTAssertTrue(screen.command(enter))
-        XCTAssertEqual([screen.input.string, screen.field.query], ["x", "x"])
+        XCTAssertEqual([screen.spoken?.accessibilityValue() as? String, screen.search?.query], ["x", "x"])
         XCTAssertTrue(screen.responds)
         XCTAssertTrue(screen.command(escape))
         XCTAssertEqual(screen.value("q"), .string(""))
-        XCTAssertEqual(screen.input.string, "")
-        XCTAssertEqual(screen.field.state, .none)
+        XCTAssertEqual(screen.spoken?.accessibilityValue() as? String, "")
+        XCTAssertEqual(screen.search?.open, false)
         XCTAssertFalse(screen.responds)
-        XCTAssertTrue(screen.input.isHidden)
+        XCTAssertNil(screen.view.editing)
     }
 
     func testNewlinesAndALeadingBlankAreRejected() throws {
         let screen = try focused()
         for text in ["\n", " "] {
             screen.type(text)
-            XCTAssertEqual([screen.input.string, screen.field.reply.text], ["", ""], text.debugDescription)
+            XCTAssertEqual([screen.spoken?.accessibilityValue() as? String, screen.search?.query], ["", ""], text.debugDescription)
         }
         XCTAssertEqual(screen.value("seen"), .list([]))
         for text in ["a", " ", "b"] { screen.type(text) }
@@ -221,15 +225,15 @@ final class SearchTests: XCTestCase {
         screen.type("bridge")
         XCTAssertEqual(screen.value("q"), .string("bridge"))
         screen.click(cross)
-        XCTAssertEqual([screen.field.query, screen.value("q")?.asString], ["", ""])
+        XCTAssertEqual([screen.search?.query, screen.value("q")?.asString], ["", ""])
         XCTAssertTrue(screen.responds)
         screen.type("abc")
         screen.set("loading", .bool(true))
         screen.click(cross)
-        XCTAssertEqual(screen.field.query, "")
+        XCTAssertEqual(screen.search?.query, "")
         screen.set("loading", .bool(false))
         screen.click(cross)
-        XCTAssertEqual(screen.field.state, .none)
+        XCTAssertEqual(screen.search?.open, false)
         XCTAssertFalse(screen.responds)
     }
 
@@ -239,33 +243,33 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(screen.window.makeFirstResponder(nil))
         XCTAssertEqual(screen.value("seen"), .list([.string("h"), .string("hi")]))
         XCTAssertEqual(screen.value("events"), .list([.list([.bool(true), .bool(true)]), .list([.bool(true), .bool(false)])]))
-        screen.field.cancel(false)
+        screen.click(cross)
         XCTAssertEqual(screen.value("events"), .list([.list([.bool(true), .bool(true)]), .list([.bool(true), .bool(false)]), .list([.bool(false), .bool(false)])]))
     }
 
     func testResigningClosesOnlyAnEmptyField() throws {
         let screen = try make()
-        XCTAssertTrue(screen.window.makeFirstResponder(screen.input))
-        XCTAssertEqual(screen.field.state, .focus)
+        XCTAssertTrue(screen.view.focusField(id: "q"))
+        XCTAssertEqual(screen.search?.open, true)
         screen.window.makeFirstResponder(nil)
-        XCTAssertEqual(screen.field.state, .none)
-        screen.window.makeFirstResponder(screen.input)
+        XCTAssertEqual(screen.search?.open, false)
+        screen.view.focusField(id: "q")
         screen.type("q")
         screen.window.makeFirstResponder(nil)
-        XCTAssertEqual(screen.field.state, .focus)
-        XCTAssertFalse(screen.input.isHidden)
+        XCTAssertEqual(screen.search?.open, true)
+        XCTAssertTrue(try XCTUnwrap(screen.search).open)
     }
 
     func testAFieldThatGaveTheKeyboardAwayDoesNotTakeItBackWhileThePageIsBusy() throws {
-        let screen = try focused(), page = try XCTUnwrap(screen.view.rustPage)
-        page.isWorking = true
-        XCTAssertTrue(screen.window.makeFirstResponder(nil))
-        screen.field.refresh()
-        XCTAssertFalse(screen.responds)
-        page.isWorking = false
+        let screen = try focused()
+        screen.view.performPresentationUpdate {
+            XCTAssertTrue(screen.window.makeFirstResponder(nil))
+            screen.view.updateNow()
+            XCTAssertFalse(screen.responds)
+        }
         screen.set("hint", .string("Find"))
         XCTAssertFalse(screen.responds)
-        XCTAssertEqual(screen.field.state, .none)
+        XCTAssertEqual(screen.search?.open, false)
         screen.click(150)
         XCTAssertTrue(screen.responds)
     }
@@ -276,13 +280,13 @@ final class SearchTests: XCTestCase {
         let other = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
         screen.view.addSubview(other)
         XCTAssertTrue(screen.window.makeFirstResponder(other))
-        XCTAssertEqual(screen.field.state, .focus)
+        XCTAssertEqual(screen.search?.open, true)
         screen.click(magnifier)
         XCTAssertTrue(screen.responds)
-        XCTAssertEqual(screen.field.query, "bridge")
+        XCTAssertEqual(screen.search?.query, "bridge")
         XCTAssertTrue(screen.window.makeFirstResponder(other))
         screen.click(cross)
-        XCTAssertEqual(screen.field.query, "")
+        XCTAssertEqual(screen.search?.query, "")
     }
 
     func testTheWheelOverAFieldScrollsThePage() throws {
@@ -305,24 +309,24 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(field.accessibilityParent() as AnyObject? === screen.view)
         XCTAssertTrue(field.accessibilityPerformPress())
         screen.view.updateNow()
-        XCTAssertEqual(screen.field.state, .focus)
-        XCTAssertNil(screen.spoken)
-        XCTAssertEqual(screen.view.accessibilityChildren()?.map { $0 as AnyObject === screen.input }, [true])
-        XCTAssertEqual(screen.input.accessibilityRole(), .textField)
-        XCTAssertEqual(screen.input.accessibilitySubrole(), .searchField)
-        XCTAssertEqual(screen.input.accessibilityLabel(), "Search")
+        XCTAssertEqual(screen.search?.open, true)
+        let editor = try XCTUnwrap(screen.spoken)
+        XCTAssertEqual(screen.view.accessibilityChildren()?.map { $0 as AnyObject === editor }, [true])
+        XCTAssertEqual(editor.accessibilityRole(), .textField)
+        XCTAssertEqual(editor.accessibilitySubrole(), .searchField)
+        XCTAssertEqual(editor.accessibilityLabel(), "Search")
         screen.command(escape)
         let next = try XCTUnwrap(screen.spoken)
         next.setAccessibilityFocused(true)
         screen.view.updateNow()
-        XCTAssertEqual(screen.field.state, .focus)
+        XCTAssertEqual(screen.search?.open, true)
     }
 
     func testTheSpokenLabelFollowsThePlaceholder() throws {
         let screen = try make()
         screen.set("hint", .string("Suche"))
-        XCTAssertEqual(screen.input.accessibilityLabel(), "Suche")
-        XCTAssertEqual(screen.input.accessibilityPlaceholderValue(), "Suche")
+        XCTAssertEqual(screen.view.element(id: "q")?.style.text, "Suche")
+        XCTAssertTrue(try XCTUnwrap(screen.search).placeholder)
         XCTAssertEqual(screen.spoken?.accessibilityLabel(), "Suche")
     }
 
@@ -331,19 +335,19 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(field.isAccessibilitySelectorAllowed(#selector(NSView.setAccessibilityValue(_:))))
         field.setAccessibilityValue("folders")
         XCTAssertEqual(screen.value("q"), .string("folders"))
-        XCTAssertEqual(screen.field.state, .focus)
-        let input = screen.input
+        XCTAssertEqual(screen.search?.open, true)
+        let input = try XCTUnwrap(screen.spoken)
         input.setAccessibilityValue("pass\ncode")
-        XCTAssertEqual([input.string, screen.value("q")?.asString], ["pass code", "pass code"])
+        XCTAssertEqual([screen.search?.query, screen.value("q")?.asString], ["pass code", "pass code"])
         input.accessibilitySetValue("lock", forAttribute: .value)
         XCTAssertEqual(screen.value("q"), .string("lock"))
         field.setAccessibilityValue(NSAttributedString(string: "a\nb\n"))
-        XCTAssertEqual([input.string, screen.value("q")?.asString], ["a b ", "a b"])
+        XCTAssertEqual([screen.search?.query, screen.value("q")?.asString], ["a b ", "a b"])
     }
 
     func testSettingTheValueOnAnUnfocusedInputRunsTheSearch() throws {
         let screen = try make()
-        screen.input.setAccessibilityValue("pass\ncode")
+        try XCTUnwrap(screen.spoken).setAccessibilityValue("pass\ncode")
         XCTAssertEqual(screen.value("q"), .string("pass code"))
         XCTAssertEqual(screen.value("seen"), .list([.string("pass code")]))
         XCTAssertFalse(screen.responds)
@@ -355,34 +359,36 @@ final class SearchTests: XCTestCase {
             NSPasteboard.general.clearContents()
             if let saved { NSPasteboard.general.setString(saved, forType: .string) }
         }
-        let screen = try focused(), input = screen.input
+        let screen = try focused(), input = screen.view
         screen.type("abcd")
-        input.setSelectedRange(NSRange(location: 1, length: 2))
+        input.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument(_:)))
+        input.doCommand(by: #selector(NSResponder.moveRight(_:)))
+        for _ in 0..<2 { input.doCommand(by: #selector(NSResponder.moveRightAndModifySelection(_:))) }
         input.copy(nil)
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), "bc")
         for (text, query) in [("x\ny", "ax yd"), ("one\r\ntwo", "ax yone twod")] {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-            input.paste(nil)
+            input.doCommand(by: #selector(NSText.paste(_:)))
             XCTAssertEqual(screen.value("q"), .string(query))
             XCTAssertEqual(input.selectedRange(), NSRange(location: (query as NSString).length - 1, length: 0))
         }
-        input.selectAll(nil)
-        input.cut(nil)
+        input.doCommand(by: #selector(NSText.selectAll(_:)))
+        input.doCommand(by: #selector(NSText.cut(_:)))
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), "ax yone twod")
         XCTAssertEqual(screen.value("q"), .string(""))
-        XCTAssertEqual(screen.field.state, .focus)
+        XCTAssertEqual(screen.search?.open, true)
     }
 
     func testTheMenuOfTheTextViewEditsTheQuery() throws {
         let screen = try focused()
         screen.type("abc")
-        screen.input.selectAll(nil)
+        screen.view.doCommand(by: #selector(NSText.selectAll(_:)))
         let point = CGPoint(x: screen.frame.minX + 40, y: screen.frame.midY)
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: screen.view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: screen.window.windowNumber,
                                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-        XCTAssertTrue(screen.view.hitTest(point) === screen.input)
-        let actions = try XCTUnwrap(screen.input.menu(for: event)).items.compactMap(\.action)
+        XCTAssertTrue(screen.view.hitTest(point) === screen.view)
+        let actions = try XCTUnwrap(screen.view.menu(for: event)).items.compactMap(\.action)
         for action in [#selector(NSText.cut(_:)), #selector(NSText.copy(_:)), #selector(NSText.paste(_:))] { XCTAssertTrue(actions.contains(action), action.description) }
     }
 
@@ -390,7 +396,7 @@ final class SearchTests: XCTestCase {
         let screen = try make()
         screen.set("locked", .bool(true))
         screen.click(magnifier)
-        XCTAssertEqual(screen.field.state, .none)
+        XCTAssertEqual(screen.search?.open, false)
         let field = try XCTUnwrap(screen.spoken)
         XCTAssertFalse(field.isAccessibilityEnabled())
         _ = field.accessibilityPerformPress()
@@ -404,26 +410,26 @@ final class SearchTests: XCTestCase {
         screen.type("bridge")
         screen.set("locked", .bool(true))
         XCTAssertFalse(screen.responds)
-        XCTAssertFalse(screen.input.isEditable)
+        XCTAssertFalse(screen.view.isEditable)
         for x in [magnifier, cross] { screen.click(x) }
         XCTAssertFalse(screen.responds)
-        XCTAssertEqual([screen.field.query, screen.value("q")?.asString], ["bridge", "bridge"])
+        XCTAssertEqual([screen.search?.query, screen.value("q")?.asString], ["bridge", "bridge"])
 
         screen.set("locked", .bool(false))
         screen.click(magnifier)
-        XCTAssertTrue(screen.input.isEditable)
+        XCTAssertTrue(screen.view.isEditable)
         XCTAssertTrue(screen.responds)
     }
 
     func testDisablingSearchFinishesCompositionWithAMatchingBinding() throws {
-        let screen = try focused(), input = screen.input
+        let screen = try focused(), input = screen.view
         screen.type("a")
         screen.mark("k")
         XCTAssertTrue(input.hasMarkedText())
         screen.set("locked", .bool(true))
         XCTAssertFalse(input.hasMarkedText())
-        XCTAssertTrue(input.string.hasPrefix("a"))
-        XCTAssertEqual(screen.value("q"), .string(input.string))
+        XCTAssertTrue(try XCTUnwrap(screen.search).query.hasPrefix("a"))
+        XCTAssertEqual(screen.value("q"), .string(try XCTUnwrap(screen.search).query))
     }
 
     func testDisablingSearchCancelsAPressEvenIfReenabledBeforeRelease() throws {
@@ -431,7 +437,7 @@ final class SearchTests: XCTestCase {
         screen.send(.leftMouseDown, 150)
         for locked in [true, false] { screen.set("locked", .bool(locked)) }
         screen.send(.leftMouseUp, 150)
-        XCTAssertEqual(screen.field.state, .none)
+        XCTAssertEqual(screen.search?.open, false)
         XCTAssertFalse(screen.responds)
     }
 
@@ -439,14 +445,13 @@ final class SearchTests: XCTestCase {
         let screen = try focused()
         XCTAssertTrue(screen.responds)
         screen.set("shown", .bool(false))
-        XCTAssertNil(screen.input.superview)
+        XCTAssertNil(screen.view.editing)
         XCTAssertFalse(screen.responds)
-        XCTAssertEqual(screen.view.lineFieldControls, 0)
+        XCTAssertNil(screen.search)
         screen.set("shown", .bool(true))
-        XCTAssertEqual(screen.view.searchField(for: try XCTUnwrap(screen.view.element(id: "q")))?.state, State.none)
+        XCTAssertEqual(screen.search?.open, false)
     }
 
-    private typealias State = LoomLineFieldControl.State
 
     func testTabLeavesSearchAndTokenFieldsInDocumentOrder() throws {
         let screen = try make("""
@@ -461,22 +466,22 @@ final class SearchTests: XCTestCase {
         """, id: "search")
         let (window, view) = (screen.window, screen.view)
         func press(_ selector: Selector, typing text: String = "") throws {
-            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            let editor = try XCTUnwrap(window.firstResponder as? LoomMacPageView)
             if !text.isEmpty { editor.insertText(text, replacementRange: editor.selectedRange()) }
             editor.doCommand(by: selector)
             view.updateNow()
         }
         XCTAssertTrue(view.focusField(id: "search"))
         try press(#selector(NSResponder.insertTab(_:)), typing: "a")
-        XCTAssertEqual(view.searchField(for: try XCTUnwrap(view.element(id: "search")))?.query, "a")
-        XCTAssertEqual(view.focusedInputElement?.style.id, "tokens")
+        XCTAssertEqual(screen.search?.query, "a")
+        XCTAssertEqual(view.focusedFieldId, "tokens")
         try press(#selector(NSResponder.insertTab(_:)), typing: "b")
         XCTAssertEqual(view.runtime.value(of: "names"), .string("b"))
-        XCTAssertEqual(view.focused?.style.id, "after")
+        XCTAssertTrue(try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.last).isAccessibilityFocused())
         XCTAssertTrue(view.focusField(id: "tokens"))
         try press(#selector(NSResponder.insertBacktab(_:)))
-        XCTAssertEqual(view.focusedInputElement?.style.id, "search")
+        XCTAssertEqual(view.focusedFieldId, "search")
         try press(#selector(NSResponder.insertBacktab(_:)))
-        XCTAssertEqual(view.focused?.style.id, "before")
+        XCTAssertTrue(try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.first).isAccessibilityFocused())
     }
 }

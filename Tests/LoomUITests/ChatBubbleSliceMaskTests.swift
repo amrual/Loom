@@ -46,7 +46,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
 
     private func fixture(assetScale: CGFloat, windowScale: CGFloat, sourceImage: CGImage? = nil,
                          initialMask: Value? = nil, retirementTransition: String? = nil,
-                         attachToWindow: Bool = true, authoredBackdrop: String? = nil) throws -> (ScaleWindow, LoomView, CGImage, CGImage) {
+                         attachToWindow: Bool = true, authoredBackdrop: String? = nil) throws -> (ScaleWindow, LoomMacPageView, CGImage, CGImage) {
         _ = NSApplication.shared
         let bubble = authoredBackdrop ?? """
         ZStack(alignment: .topLeading) {
@@ -88,7 +88,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         let fill = try XCTUnwrap(fillBitmap.makeImage())
         var theme = LoomTheme.light
         theme.images = { name in name == "bubble.mask" ? mask : name == "bubble.fill" ? fill : nil }
-        let view = LoomView(document: document, theme: theme, initialState: [
+        let view = openPage(document: document, theme: theme, initialState: [
             "spec": initialMask ?? maskSpec(caps: .string(slice), scale: .double(assetScale))
         ], frame: CGRect(x: 0, y: 0, width: size.width + 100, height: size.height), trust: .app, rendersInitially: false)
         let window = ScaleWindow(frame: view.frame)
@@ -98,7 +98,6 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         host.wantsLayer = true
         window.contentView = host
         if attachToWindow {
-            view.adoptBacking(of: window)
             host.addSubview(view)
         }
         view.updateNow()
@@ -123,14 +122,14 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         state mode = "\(slice)"
         VStack { Image(name).contentMode(mode).frame(width: 90, height: 45).id("image") }
         """, width: 160, height: 60, theme: theme, images: images)
-        let layer = try XCTUnwrap(view.element(id: "image")?.renderObject as? ImageLayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "image"))
         XCTAssertEqual(layer.contentsCenter, center)
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         for synchronous in [true, false] {
             images.synchronous = synchronous
             view.runtime.set("name", .string("peer:1"))
             set(view, "mode", .string("stretch"))
-            XCTAssertTrue(view.element(id: "image")?.renderObject === layer)
+            XCTAssertTrue(view.attachmentLayer(id: "image") === layer)
             if !synchronous {
                 XCTAssertNil(layer.contents)
                 try XCTUnwrap(images.loads.last).update(FakeImageSource.image("peer:1"), false)
@@ -141,14 +140,13 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             set(view, "mode", .string(slice))
             XCTAssertEqual(layer.contentsCenter, center)
         }
-        layer.reset()
+        set(view, "mode", .string("stretch"))
         XCTAssertEqual(layer.contentsCenter, unit)
     }
 
     func testUnmaskedSnapshotRenderPreservesTheLiveSliceMask() throws {
         let (_, view, _, _) = try fixture(assetScale: 1, windowScale: 1, attachToWindow: false)
-        let element = try XCTUnwrap(view.element(id: "bubble"))
-        let layer = try XCTUnwrap(element.renderObject as? LoomLayer)
+        let layer = try XCTUnwrap(view.mountedLayer("bubble"))
         let mask = try XCTUnwrap(layer.mask)
         let context = try bitmap(size: size, scale: 1)
 
@@ -196,7 +194,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         defer { window.close() }
         let element = try XCTUnwrap(view.element(id: "bubble"))
         XCTAssertEqual(element.style.mask, maskSpec(caps: .string(slice), scale: .double(assetScale)))
-        let owner = try XCTUnwrap(element.renderObject as? CALayer)
+        let owner = try XCTUnwrap(view.attachmentLayer(id: "bubble"))
         let direct = try XCTUnwrap(owner.mask)
         XCTAssertEqual(owner.bounds, CGRect(origin: .zero, size: size))
         XCTAssertEqual(owner.contentsScale, windowScale)
@@ -283,8 +281,8 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
                 defer { newWindow.close() }
                 oldView.backgroundToken = "clear"
                 newView.backgroundToken = "clear"
-                let old = try XCTUnwrap(oldView.element(id: "bubble")?.renderObject as? LoomLayer)
-                let new = try XCTUnwrap(newView.element(id: "bubble")?.renderObject as? ImageLayer)
+                let old = try XCTUnwrap(oldView.mountedLayer("bubble"))
+                let new = try XCTUnwrap(newView.attachmentLayer(id: "bubble"))
                 XCTAssertFalse(old.edgeAntialiasingMask.isEmpty)
                 XCTAssertTrue(new.edgeAntialiasingMask.isEmpty)
                 XCTAssertNotNil(new.contents)
@@ -314,8 +312,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
     func testAbsentAndInvalidSliceOptionsReuseTheRegularImageMaskPath() throws {
         let (window, view, mask, _) = try fixture(assetScale: 2, windowScale: 1)
         defer { window.close() }
-        let element = try XCTUnwrap(view.element(id: "bubble"))
-        let owner = try XCTUnwrap(element.renderObject as? CALayer)
+        let owner = try XCTUnwrap(view.attachmentLayer(id: "bubble"))
         let direct = try XCTUnwrap(owner.mask)
         let invalid: [(Value, Value)] = [
             (.null, .double(2)), (.string(slice), .null),
@@ -368,7 +365,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             let (window, view, _, _) = try fixture(assetScale: 2, windowScale: 1, sourceImage: image)
             defer { window.close() }
             set(view, "spec", maskSpec(caps: .string(caps), scale: .int(2)))
-            let owner = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? CALayer)
+            let owner = try XCTUnwrap(view.attachmentLayer(id: "bubble"))
             let mask = try XCTUnwrap(owner.mask)
             XCTAssertTrue(owner.isGeometryFlipped)
             XCTAssertEqual(mask.contentsCenter, expected)
@@ -383,7 +380,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         for duration in [0.0, 0.2] {
             let (window, view, _, _) = try fixture(assetScale: 2, windowScale: 2, retirementTransition: "", attachToWindow: false)
             defer { window.close() }
-            let owner = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? LoomLayer)
+            let owner = try XCTUnwrap(view.mountedLayer("bubble"))
             let direct = try XCTUnwrap(owner.mask)
             XCTAssertNil(owner.presentation())
             XCTAssertTrue(owner.isGeometryFlipped)
@@ -413,10 +410,10 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         }
     }
 
-    private func mount(_ window: ScaleWindow, _ view: LoomView) {
+    private func mount(_ window: ScaleWindow, _ view: LoomMacPageView) {
         window.orderFront(nil)
-        view.content.speed = 0
-        view.content.timeOffset = 1000
+        view.renderer.root.speed = 0
+        view.renderer.root.timeOffset = 1000
         flushPresentation(in: window)
     }
 
@@ -457,11 +454,11 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         for (transition, duration) in [("grow|shrink", 0.0), ("fade", 0.0), ("", 0.2), ("", 0.0)] {
             let (window, view, _, _) = try fixture(assetScale: 2, windowScale: 2, retirementTransition: transition)
             defer { window.close() }
-            let family = try XCTUnwrap(view.element(id: "family")?.renderObject as? LoomLayer)
+            let family = try XCTUnwrap(view.mountedLayer("family"))
             let host = try XCTUnwrap(family.superlayer)
-            let owner = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? LoomLayer)
+            let owner = try XCTUnwrap(view.mountedLayer("bubble"))
             let mask = try XCTUnwrap(owner.mask)
-            let ordinary = try XCTUnwrap(view.element(id: "ordinary")?.renderObject as? LoomLayer)
+            let ordinary = try XCTUnwrap(view.mountedLayer("ordinary"))
             let ordinaryMask = try XCTUnwrap(ordinary.mask)
             XCTAssertTrue(owner.superlayer === family)
             mount(window, view)
@@ -469,7 +466,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
 
             set(view, "width", .int(203))
             XCTAssertEqual(try presentedWidth(owner, in: window), 143, accuracy: 0.01)
-            view.content.timeOffset += 0.24
+            view.renderer.root.timeOffset += 0.24
             let beforeExit = try presentedWidth(owner, in: window)
             XCTAssertGreaterThan(beforeExit, 143)
             XCTAssertNotNil(mask.animation(forKey: "bounds"))
@@ -482,19 +479,19 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
                 XCTAssertTrue(owner.mask === mask)
                 XCTAssertNotNil(family.animation(forKey: "retire"))
                 XCTAssertEqual(try presentedWidth(owner, in: window), beforeExit, accuracy: 0.01)
-                view.content.timeOffset += 0.07
+                view.renderer.root.timeOffset += 0.07
                 XCTAssertGreaterThan(try presentedWidth(owner, in: window), beforeExit)
                 let displayedFamily = try XCTUnwrap(family.presentation())
                 XCTAssertGreaterThan(displayedFamily.opacity, 0)
                 XCTAssertLessThan(displayedFamily.opacity, 1)
 
                 set(view, "present", .bool(true))
-                let incomingOwner = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? LoomLayer)
+                let incomingOwner = try XCTUnwrap(view.mountedLayer("bubble"))
                 let incomingMask = try XCTUnwrap(incomingOwner.mask)
                 XCTAssertFalse(incomingOwner === owner)
                 XCTAssertFalse(incomingMask === mask)
 
-                let content = view.content
+                let content = view.renderer.root
                 let mediaTime = CACurrentMediaTime()
                 let parentTime = try XCTUnwrap(content.superlayer).convertTime(mediaTime, from: nil)
                 LoomLayerTransaction.begin(animated: false)
@@ -522,14 +519,14 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         for delay in [0.0, 0.2] {
             let (window, view, _, _) = try fixture(assetScale: 2, windowScale: 2, initialMask: .string("circle"))
             defer { window.close() }
-            let owner = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? LoomLayer)
+            let owner = try XCTUnwrap(view.mountedLayer("bubble"))
             XCTAssertTrue(owner.mask is LoomPathLayer)
             mount(window, view)
 
             view.runtime.set("delay", .double(delay))
             set(view, "width", .int(203))
             flushPresentation(in: window)
-            view.content.timeOffset += delay + 0.35
+            view.renderer.root.timeOffset += delay + 0.35
             flushPresentation(in: window)
             let expanding = try XCTUnwrap(owner.presentation()).bounds.width
             XCTAssertGreaterThan(expanding, 143)
@@ -542,7 +539,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             XCTAssertEqual(try presentedWidth(owner, in: window), expanding, accuracy: 0.01)
 
             set(view, "spec", .string("capsule"))
-            view.content.timeOffset += 0.25
+            view.renderer.root.timeOffset += 0.25
             flushPresentation(in: window)
             let later = try XCTUnwrap(owner.presentation()).bounds.width
             XCTAssertGreaterThan(later, expanding)
@@ -551,9 +548,9 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             set(view, "spec", spec)
             XCTAssertFalse(owner.mask === direct)
             XCTAssertEqual(try presentedWidth(owner, in: window), later, accuracy: 0.01)
-            view.content.timeOffset += 0.25
+            view.renderer.root.timeOffset += 0.25
             XCTAssertGreaterThan(try presentedWidth(owner, in: window), later)
-            view.content.timeOffset += 1
+            view.renderer.root.timeOffset += 1
             XCTAssertEqual(try presentedWidth(owner, in: window), 203, accuracy: 0.01)
         }
     }
@@ -561,7 +558,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
     func testMountedMaskFollowsWidthAndHeightKeyframePhases() throws {
         let (window, view, _, _) = try fixture(assetScale: 2, windowScale: 2)
         defer { window.close() }
-        let owner = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? LoomLayer)
+        let owner = try XCTUnwrap(view.mountedLayer("bubble"))
         let mask = try XCTUnwrap(owner.mask)
         mount(window, view)
         view.runtime.set("delay", .double(0.2))
@@ -586,7 +583,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             (0.25, CGSize(width: 183, height: 77)), (0.25, CGSize(width: 163, height: 67)), (0.3, size)
         ]
         for (elapsed, expected) in phases {
-            view.content.timeOffset += elapsed
+            view.renderer.root.timeOffset += elapsed
             let current = try presentedBubble(owner, in: window).bounds.size
             XCTAssertEqual(current.width, expected.width, accuracy: 0.05)
             XCTAssertEqual(current.height, expected.height, accuracy: 0.05)
@@ -597,11 +594,11 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         for delay in [0.0, 0.2] {
             let (window, view, _, _) = try fixture(assetScale: 2, windowScale: 2)
             defer { window.close() }
-            let owner = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? LoomLayer)
+            let owner = try XCTUnwrap(view.mountedLayer("bubble"))
             let mask = try XCTUnwrap(owner.mask)
             window.orderFront(nil)
-            view.content.speed = 0
-            view.content.timeOffset = 1000
+            view.renderer.root.speed = 0
+            view.renderer.root.timeOffset = 1000
             XCTAssertEqual(try presentedWidth(owner, in: window), 143, accuracy: 0.01)
 
             view.runtime.set("delay", .double(delay))
@@ -611,7 +608,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             XCTAssertEqual(owner.animation(forKey: "bounds") is CAAnimationGroup, delay > 0)
             XCTAssertEqual(mask.animation(forKey: "bounds") is CAAnimationGroup, delay > 0)
             XCTAssertEqual(try presentedWidth(owner, in: window), 143, accuracy: 0.01)
-            view.content.timeOffset += delay + 0.35
+            view.renderer.root.timeOffset += delay + 0.35
             let expanding = try presentedWidth(owner, in: window)
             XCTAssertGreaterThan(expanding, 143)
             XCTAssertLessThan(expanding, 203)
@@ -620,18 +617,18 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             XCTAssertTrue(owner.mask === mask)
             XCTAssertEqual(mask.bounds.width, 113)
             XCTAssertEqual(try presentedWidth(owner, in: window), expanding, accuracy: 0.01)
-            view.content.timeOffset += delay + 0.45
+            view.renderer.root.timeOffset += delay + 0.45
             let shrinking = try presentedWidth(owner, in: window)
             XCTAssertLessThan(shrinking, expanding)
             XCTAssertGreaterThan(shrinking, 113)
 
             set(view, "width", .int(193))
             XCTAssertEqual(try presentedWidth(owner, in: window), shrinking, accuracy: 0.01)
-            view.content.timeOffset += delay + 0.45
+            view.renderer.root.timeOffset += delay + 0.45
             let reopening = try presentedWidth(owner, in: window)
             XCTAssertGreaterThan(reopening, shrinking)
             XCTAssertLessThan(reopening, 193)
-            view.content.timeOffset += 2
+            view.renderer.root.timeOffset += 2
             XCTAssertEqual(try presentedWidth(owner, in: window), 193, accuracy: 0.01)
         }
     }
@@ -639,26 +636,24 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
     func testMountedMaskFollowsRendererAdditiveBoundsAndCancellation() throws {
         let (window, view, _, _) = try fixture(assetScale: 2, windowScale: 2)
         defer { window.close() }
-        let owner = try XCTUnwrap(view.element(id: "bubble")?.renderObject as? LoomLayer)
+        let owner = try XCTUnwrap(view.mountedLayer("bubble"))
         let mask = try XCTUnwrap(owner.mask)
         window.orderFront(nil)
-        view.content.speed = 0
-        view.content.timeOffset = 1000
+        view.renderer.root.speed = 0
+        view.renderer.root.timeOffset = 1000
         _ = try presentedWidth(owner, in: window)
         let curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
-        view.renderer.addResidual(owner, from: owner.position, to: owner.position,
-                                  oldSize: CGSize(width: 103, height: 57), newSize: owner.bounds.size, curve: curve)
-        let key = try XCTUnwrap(owner.animationKeys()?.first { $0.hasPrefix(LoomPipelineHost.residualPrefix) })
+        let key = "bounds.size.width"
+        owner.apply(curve, keyPath: key, from: 103 - owner.bounds.width, to: 0, key: key, additive: true)
         XCTAssertEqual((mask.animation(forKey: key) as? CABasicAnimation)?.isAdditive, true)
         XCTAssertEqual(try presentedWidth(owner, in: window), 103, accuracy: 0.01)
-        view.content.timeOffset += 0.25
+        view.renderer.root.timeOffset += 0.25
         let original = try presentedWidth(owner, in: window)
         XCTAssertGreaterThan(original, 103)
         XCTAssertLessThan(original, 143)
 
-        view.renderer.addResidual(owner, from: owner.position, to: owner.position,
-                                  oldSize: CGSize(width: 173, height: 57), newSize: owner.bounds.size, curve: curve)
-        view.content.timeOffset += 0.25
+        owner.apply(curve, keyPath: key, from: 173 - owner.bounds.width, to: 0, key: key, additive: true)
+        view.renderer.root.timeOffset += 0.25
         XCTAssertNotEqual(try presentedWidth(owner, in: window), owner.bounds.width)
         owner.removeAnimation(forKey: key)
         XCTAssertNil(mask.animation(forKey: key))

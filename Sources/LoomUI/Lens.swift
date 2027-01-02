@@ -97,7 +97,6 @@ final class LoomLensRuntime {
         }
         return filter
     }
-
 }
 
 public enum LoomControlLens {
@@ -198,10 +197,6 @@ final class LoomLensLayers {
     deinit {
         surface?.remove()
     }
-
-    var hasSurface: Bool { surface != nil }
-    var currentFrame: CGRect? { stage.state?.frame }
-    var currentProgress: CGFloat? { stage.state?.progress }
 
     func layoutHost(_ bounds: CGRect) {
         LoomLayerTransaction.still { root.frame = bounds }

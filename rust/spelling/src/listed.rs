@@ -14,7 +14,7 @@ impl WordList {
     }
 
     pub fn contains(&self, word: &[u16]) -> bool {
-        self.0.contains(word)
+        self.0.contains(whole(word).as_ref())
     }
 }
 

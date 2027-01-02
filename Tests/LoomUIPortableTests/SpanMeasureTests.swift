@@ -119,8 +119,8 @@ final class SpanMeasureTests: XCTestCase {
     }
 
     func testTheDocumentOfAViewMeasuresSpans() throws {
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: CGRect(x: 0, y: 0, width: 300, height: 100), trust: .app)
-        XCTAssertGreaterThan(try answer("measure", message, width: 300, in: view.runtime)[1], 0)
+        let app = LoomApplicationPage(id: "spans", document: try LoomCompiler.compile(source), context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: CGRect(x: 0, y: 0, width: 300, height: 100), trust: .app)
+        XCTAssertGreaterThan(try answer("measure", message, width: 300, in: try XCTUnwrap(app.platformView?.rowSession))[1], 0)
     }
 
     func testAnEnvironmentWithoutATextSystemStillGivesNoAnswer() throws {

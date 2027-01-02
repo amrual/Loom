@@ -14,6 +14,7 @@ pub use signs::Sign;
 pub(crate) use signs::Signs;
 mod counters;
 mod cube;
+pub use cube::NativeCubePose;
 pub(crate) use cube::Cubes;
 pub(crate) use counters::Counters;
 mod image_fade;

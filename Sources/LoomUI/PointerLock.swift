@@ -101,7 +101,7 @@ extension LoomPointerLockHost {
                 screenHint: inputCaptureHint,
                 fallbackHint: nil,
                 hasDisallowedModifier: !event.eventModifiers.isDisjoint(with: [.control, .command, .option]),
-                sameWindow: LoomView.eventWindow(event) === window,
+                sameWindow: LoomPlatformView.eventWindow(event) === window,
                 isKeyWindow: window.isKeyWindow,
                 appActive: LoomPlatformView.appIsActive(),
                 hasModal: LoomPlatformView.input.hasModal(over: window),
@@ -117,7 +117,7 @@ extension LoomPointerLockHost {
 
     private func beginPointerLock(_ element: Element?, target: UInt64, at p: CGPoint, in window: LoomHostWindow) {
         LoomPointerLock.owner?.releasePointerLock()
-        let lock = LoomPointerLock(element: element, target: target, point: p, window: window, capture: LoomView.pointerCapture, page: runtime.handle?.id ?? 0)
+        let lock = LoomPointerLock(element: element, target: target, point: p, window: window, capture: LoomPlatformView.pointerCapture, page: runtime.handle?.id ?? 0)
         pointerLockState = lock
         LoomPointerLock.owner = self
         lock.monitors = [LoomPlatformView.input.capturePointer(in: window) { [weak self] in self?.releasePointerLock() },
@@ -147,7 +147,7 @@ extension LoomPointerLockHost {
             keyCode: event.eventKind == .keyDown ? event.keyCode : 0,
             hasCommand: event.eventModifiers.contains(.command),
             hasControl: event.eventModifiers.contains(.control),
-            sameWindow: LoomView.eventWindow(event) === window
+            sameWindow: LoomPlatformView.eventWindow(event) === window
         ) {
             releasePointerLock()
         }
@@ -250,76 +250,17 @@ extension LoomPointerLockHost {
     }
 }
 
-extension LoomView: LoomPointerLockHost {
+extension LoomPlatformView {
     @_spi(LoomTools) public static var pointerCapture = LoomPointerCapture.system
     @_spi(LoomTools) public static var eventWindow: (LoomInputEvent) -> LoomHostWindow? = { $0.eventWindow }
 
-    public var pointerLocked: Bool { pointerLockState != nil }
 
     public static func releaseActivePointerLock() {
         LoomPointerLock.owner?.releasePointerLock()
     }
 
-    public func showInputCaptureHint() { lockShowInputCaptureHint() }
-    public var inputCaptureHintShown: Bool { captureHintPill?.isShown == true }
-    public func hideInputCaptureHint() { captureHintPill?.hide() }
-    public func releasePointerLock() { lockReleasePointerLock() }
-    public func routeCapturedPointer(_ event: LoomInputEvent) -> Bool { lockRouteCapturedPointer(event) }
-    @_spi(LoomTools) public func flushPointerLook() { lockFlushPointerLook() }
-    public func capturesGesture(_ event: LoomInputEvent) -> Bool { lockCapturesGesture(event) }
-    public func deliverCapturedGesture(_ event: LoomInputEvent) { lockDeliverCapturedGesture(event) }
 
-    var pointerLockContent: LoomPlatformLayer { content }
-    var hearsLookScrolls: Bool { hearsScrolls }
-    var hearsLookPinches: Bool { hearsPinches }
-
-    func pointerLockTarget(at p: CGPoint) -> (element: Element?, target: UInt64)? {
-        if rustPage?.isLive == true { return pageLookTarget(at: p) }
-        return lookTarget(at: p).map { ($0, 0) }
-    }
-
-    func isValidLookTarget(_ lock: LoomPointerLock) -> Bool {
-        if lock.target != 0 { return pageLookStatus(lock) == 2 }
-        guard let e = lock.element else { return false }
-        return e.style.onLook != nil && !e.style.disabled && !e.style.hidden && isAttached(e)
-    }
-
-    func canDeliverLookRelease(_ lock: LoomPointerLock) -> Bool {
-        if lock.target != 0 { return pageLookStatus(lock) >= 1 }
-        guard let e = lock.element else { return false }
-        return e.style.onLook != nil && isAttached(e)
-    }
-
-    func deliverLook(_ lock: LoomPointerLock, _ arguments: [Value]) {
-        renderer.tracking = true
-        defer { renderer.tracking = false }
-        if lock.target != 0 { return deliverPageLook(lock, arguments) }
-        guard let e = lock.element, let action = e.style.onLook else { return }
-        runtime.perform(action: action, on: e, arguments: arguments)
-        updateNow()
-    }
-
-    func hasScrollGesture(at p: CGPoint) -> Bool { scrollHandler(at: p) != nil }
-    func hasSwipeGesture(at p: CGPoint) -> Bool { swipeTarget(at: p) != nil }
-    func hasPinchGesture(_ kind: LoomEventKind, at p: CGPoint) -> Bool { pinchTarget(kind, at: p) != nil }
-
-    func deliverCapturedScroll(_ event: LoomInputEvent, at p: CGPoint) {
-        if !gestureScroll(event, at: p) { _ = swipeScrollWheel(event, at: p) }
-    }
-
-    func deliverCapturedSwipe(_ event: LoomInputEvent, at p: CGPoint) {
-        _ = swipeScrollWheel(event, at: p)
-    }
-
-    func deliverCapturedMagnify(_ event: LoomInputEvent, at p: CGPoint) {
-        _ = gestureMagnify(event, at: p)
-    }
-
-    func deliverCapturedRotate(_ event: LoomInputEvent, at p: CGPoint) {
-        _ = gestureRotate(event, at: p)
-    }
 }
-
 extension LoomMacPageView: LoomPointerLockHost {
     package var pointerLocked: Bool { pointerLockState != nil }
     package func showInputCaptureHint() { lockShowInputCaptureHint() }

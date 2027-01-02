@@ -9,6 +9,29 @@ use std::{collections::{BTreeMap, BTreeSet}, ops::Range};
 
 const HEIGHT: f64 = 600.;
 
+#[test]
+fn lazy_margin_sets_the_settled_list_window() {
+    use loom_runtime::{binary::DecodeProfile, document::decode, layout::{box_model::Size, page::PageLayout}, model::Trust, session::Session};
+    for (meta, margin) in [("meta lazyMargin = 0.5", 0.5), ("", 1.5)] {
+        let bytes = super::motion_tests::test_document(&format!(r#"{meta}
+            ScrollView {{
+                List(spacing: 0) {{
+                    for i in range(200) key i {{ Rect().frame(height: 50).fillWidth() }}.rowHeight(50)
+                }}
+            }}.fillHeight()
+        "#));
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut layout = PageLayout::default();
+        let size = Size { width: 300., height: 800. };
+        let mut host = super::Measurements::default();
+        layout.show(&mut session, &mut host, size).unwrap();
+        layout.build_settled_rows();
+        layout.show(&mut session, &mut host, size).unwrap();
+        let (_, range) = session.instances().iter().find_map(|item| session.lazy_rows(item.identity)).unwrap();
+        assert_eq!(range, 0..1 + (size.height * (1. + margin) / 50.) as u32, "{meta}");
+    }
+}
+
 struct Built {
     index: usize,
     identity: InstanceId,

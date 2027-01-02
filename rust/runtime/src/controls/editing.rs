@@ -555,11 +555,11 @@ impl Editing {
                 }
                 let end = range.start + new.encode_utf16().count();
                 edit.end_group();
-                let changed = edit.replace_range(rules, Some(range.clone()), &new, EditKind::Other)?;
-                edit.select(range.start, end);
-                if changed {
-                    edit.redo_this_selection();
+                if !edit.replace_range(rules, Some(range.clone()), &new, EditKind::Other)? {
+                    return Ok(Answer::Handled);
                 }
+                edit.select(range.start, end);
+                edit.redo_this_selection();
             }
             "undo:" | "redo:" => {
                 if !permissions.editable {

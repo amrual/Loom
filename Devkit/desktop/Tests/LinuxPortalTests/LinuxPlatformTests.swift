@@ -56,7 +56,7 @@ final class LinuxPlatformTests: XCTestCase {
 
     func testDisplayStaysAwakeThroughThePortal() throws {
         let bus = DesktopPortal(), base = Platform.current.application
-        let application = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle(), awake: bus).application
+        let application = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle(), awake: bus).application
         XCTAssertEqual(application.isRunning, base.isRunning)
         XCTAssertEqual(application.makeStatusItem() == nil, base.makeStatusItem() == nil)
 
@@ -238,39 +238,10 @@ final class LinuxPlatformTests: XCTestCase {
         observation.cancel()
     }
 
-    func testTheProxyOfTheSystemComesFromThePortal() {
-        let bus = DesktopPortal()
-        let platform: PlatformServicing = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle())
-        let answers: [(PortalProxyReply, SystemProxyResolution)] = [
-            (.proxies(["socks5://10.0.0.1:1081", "direct://"]), .socks5(SystemProxyEndpoint(host: "10.0.0.1", port: 1081))),
-            (.proxies(["direct://"]), .direct),
-            (.proxies(["http://user:pass@proxy.example:3128", "direct://"]), .unavailable),
-            (.proxies(["http://proxy.example:3128", "socks://user:pass@proxy.example"]), .socks5(SystemProxyEndpoint(host: "proxy.example", port: 1080))),
-            (.proxies(["direct://", "socks://proxy.example"]), .direct),
-            (.failed, .unavailable),
-        ]
-        for (reply, expected) in answers {
-            bus.proxies = reply
-            XCTAssertEqual(platform.systemProxy.resolve(host: "example.org"), expected)
+    func testTheProxyIsTheOneOfTheSystem() {
+        for portal in [nil, HostPortalBus()] {
+            XCTAssertTrue(LinuxPlatform(portal: portal, notifications: nil, monitors: nil, idle: idle()).systemProxy as? HostProxy === HostProxy.system)
         }
-        XCTAssertEqual(bus.lookups, Array(repeating: "https://example.org:443/", count: answers.count))
-    }
-
-    func testAMissingResolverUsesTheLocalExceptionUntilThePortalStarts() {
-        let bus = DesktopPortal()
-        let service = LinuxSystemProxy(bus: bus, environment: {
-            ["https_proxy": "socks5://proxy.example:1080", "no_proxy": "printer.local"]
-        })
-        XCTAssertEqual(service.resolve(host: "printer.local"), .direct)
-        XCTAssertEqual(service.resolve(host: "example.org"), .socks5(SystemProxyEndpoint(host: "proxy.example", port: 1080)))
-        bus.proxies = .proxies(["direct://"])
-        XCTAssertEqual(service.resolve(host: "example.org"), .direct)
-        bus.proxies = .failed
-        XCTAssertEqual(service.resolve(host: "printer.local"), .unavailable)
-    }
-
-    func testWithoutAPortalTheProxyIsStillTheOneOfTheSystem() {
-        XCTAssertTrue(LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle()).systemProxy is LinuxSystemProxy)
     }
 
     func testTheAddressComesFromTheRoutesOfTheSystem() {
@@ -280,7 +251,7 @@ final class LinuxPlatformTests: XCTestCase {
 
     func testThePlatformShowsTheAppearanceAndTheReaderOfTheSystem() {
         let appearance = HostAppearance(), reader = HostAccessibility(appearance: appearance, isReading: true)
-        for portal in [DesktopPortal(), nil] {
+        for portal in [HostPortalBus(), nil] {
             appearance.receive(LoomAppearance(), look: false, display: false)
             let platform = LinuxPlatform(portal: portal, notifications: nil, monitors: nil, idle: idle(), accessibility: reader, appearance: appearance)
             let application = platform.application, accessibility = platform.accessibility
@@ -411,14 +382,7 @@ final class LinuxPlatformTests: XCTestCase {
         func availableSourceTypes(reply: @escaping (UInt32?) -> Void) { reply(types) }
     }
 
-    private final class DesktopPortal: PortalInhibitBus, PortalProxyBus, @unchecked Sendable {
-        var proxies = PortalProxyReply.missing
-        var lookups: [String] = []
-        func lookUpProxies(for uri: String, _ reply: @escaping @Sendable (PortalProxyReply) -> Void) {
-            lookups.append(uri)
-            reply(proxies)
-        }
-
+    private final class DesktopPortal: PortalInhibitBus {
         var reasons: [String] = []
         var closed: [String] = []
 

@@ -5,15 +5,15 @@ import XCTest
 @testable import LoomUI
 
 final class VectorTests: XCTestCase {
-    func render(_ source: String, theme: LoomTheme = .light, size: CGSize = CGSize(width: 300, height: 300)) throws -> (LoomView, NSWindow) {
+    func render(_ source: String, theme: LoomTheme = .light, size: CGSize = CGSize(width: 300, height: 300)) throws -> (LoomMacPageView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: theme, frame: NSRect(origin: .zero, size: size))
+        let view = openPage(document: doc, theme: theme, frame: NSRect(origin: .zero, size: size))
         let window = RetinaTestWindow(view, style: .titled)
         view.updateNow()
         return (view, window)
     }
 
-    func host(_ view: LoomView, id: String) throws -> CALayer { try XCTUnwrap(view.rustPage?.layers(id: id).first) }
+    func host(_ view: LoomMacPageView, id: String) throws -> CALayer { try XCTUnwrap(view.attachmentLayers(id: id).first) }
     func built(_ layer: CALayer) -> Bool { !(layer.sublayers ?? []).isEmpty }
     func strokes(_ layer: CALayer) -> [CAShapeLayer] { ([layer] + (layer.sublayers ?? [])).compactMap { $0 as? CAShapeLayer }.filter { $0.strokeColor != nil } }
 
@@ -181,7 +181,7 @@ final class VectorTests: XCTestCase {
         let p = pixel(image, image.width / 2, image.height / 2)
         XCTAssertGreaterThan(p[0], 240)
         XCTAssertLessThan(p[1], 80)
-        view.theme = .dark
+        view.replaceTheme(.dark)
         view.updateNow()
         let dark = try XCTUnwrap(try host(view, id: "t").contents as! CGImage?)
         XCTAssertFalse(dark === image)

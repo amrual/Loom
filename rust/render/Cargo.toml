@@ -6,6 +6,9 @@ rust-version = "1.96"
 license = "MIT"
 publish = false
 
+[features]
+redraw_log = ["loom-motion/redraw_log"]
+
 [dependencies]
 loom-ascii-3d = { path = "../ascii-3d" }
 loom-editor-blocks = { path = "../editor-blocks" }

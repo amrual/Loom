@@ -78,16 +78,23 @@ final class DocumentTokensTests: XCTestCase {
             Rect().frame(width: 40, height: 40).fill(.card).pressColor(.highlight).onTap {}.id("row")
         }
         """).encoded())
-        let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = openPage(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         XCTAssertEqual(made.first?.caret, LoomTheme.light.colorOrNil(.token("red")))
-        let row = try XCTUnwrap(view.element(id: "row"))
-        XCTAssertEqual(view.renderer.stateBackground(row, pressed: true, hovered: false), LoomTheme.light.colorOrNil(.token("green")))
-        view.theme = .dark
+        let row = try XCTUnwrap(view.pageRect(id: "row", skipHidden: true))
+        let point = CGPoint(x: row.midX, y: row.midY)
+        view.mouseDown(with: event(view, .leftMouseDown, point))
+        view.updateNow()
+        XCTAssertEqual(try fill(view, "row"), LoomTheme.light.colorOrNil(.token("green")))
+        view.mouseUp(with: event(view, .leftMouseUp, point))
+        view.replaceTheme(.dark)
         view.updateNow()
         XCTAssertEqual(made.last?.caret, LoomTheme.dark.colorOrNil(.token("red")))
-        XCTAssertEqual(view.renderer.stateBackground(row, pressed: true, hovered: false), LoomTheme.dark.colorOrNil(.token("green")))
+        view.mouseDown(with: event(view, .leftMouseDown, point))
+        view.updateNow()
+        XCTAssertEqual(try fill(view, "row"), LoomTheme.dark.colorOrNil(.token("green")))
+        view.mouseUp(with: event(view, .leftMouseUp, point))
     }
 }

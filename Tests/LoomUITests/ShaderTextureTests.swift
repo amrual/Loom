@@ -11,8 +11,8 @@ final class ShaderTextureTests: XCTestCase {
         for trust in [LoomTrust.untrusted, .user] {
             XCTAssertThrowsError(try LoomCompiler.compile(source, trust: trust))
         }
-        let view = try loomView(source, width: 8, height: 8, trust: .user)
-        XCTAssertNil((view.runtime.root.renderObject as? LoomLayer)?.shader)
+        let view = try openPage(source + ".id(\"target\")", width: 8, height: 8, trust: .user)
+        XCTAssertNil(view.mountedLayer("target")?.shader)
         XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("gradient", textures: [[:], [:], [:]])"#, trust: .app))
         for n in [0.0, -1, 2049, .infinity, .nan, 12.5] {
             let value = Value.record(["noise": .int(5), "width": .double(n), "height": .int(10)])
@@ -42,8 +42,10 @@ final class ShaderTextureTests: XCTestCase {
     @MainActor func testGeneratedTexturesKeepTheirPixelsAcrossRefreshes() throws {
         guard LoomShaders.shared.device != nil else { throw XCTSkip("Metal device required") }
         let document = try LoomCompiler.compile("Rect()", trust: .app)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .app, rendersInitially: false)
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
+        view.updateNow()
         let values: [Float] = [0, -0.0, -2, 0.5, .leastNormalMagnitude, .greatestFiniteMagnitude]
         let specs = try XCTUnwrap(LoomShaderTextureSpec.list(.list([
             .record(["values": .list(values.map { .double(Double($0)) }), "width": .int(3), "height": .int(2)]),
@@ -52,7 +54,7 @@ final class ShaderTextureTests: XCTestCase {
         let owner = LoomLayer(), shader = owner.beginShading()
         defer { withExtendedLifetime(view) { owner.endShading() } }
         shader.shaderHost = view.renderer
-        shader.useManualTime(try XCTUnwrap(view.frameClock))
+        shader.useManualTime(clock)
         let inputs = LoomShaderTextures(specs, state: shader)
         shader.inputs = inputs
         inputs.refresh()
@@ -66,7 +68,7 @@ final class ShaderTextureTests: XCTestCase {
         var bytes = [UInt8](repeating: 0, count: 8)
         noise.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(0, 0, 4, 2), mipmapLevel: 0)
         XCTAssertEqual(bytes, [61, 233, 156, 237, 12, 219, 92, 13])
-        clock.advance()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         inputs.refresh()
         XCTAssertTrue(inputs.binding(0)?.texture === numbers)
         XCTAssertTrue(inputs.binding(1)?.texture === noise)
@@ -101,8 +103,7 @@ final class ShaderTextureTests: XCTestCase {
         let ramp = try XCTUnwrap(ctx.makeImage())
         var theme = LoomTheme.light
         theme.images = { $0 == "ramp" ? ramp : nil }
-        let view = LoomView(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let view = openPage(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app)
         let shader = try XCTUnwrap(view.mountedLayer("target")?.shader)
         let inputs = try XCTUnwrap(shader.inputs)
         func pixels() throws -> [[UInt8]] {
@@ -112,20 +113,20 @@ final class ShaderTextureTests: XCTestCase {
         XCTAssertEqual(inputs.bindings.compactMap { $0 }.count, 2)
         XCTAssertEqual(try pixels(), [[0, 255, 0, 255], [255, 255, 0, 255], [0, 0, 255, 255]])
         let originalTexture = inputs.bindings[1]
-        clock.advance()
+        view.updateNow()
         XCTAssertTrue(inputs.bindings[1] === originalTexture)
         view.runtime.set("swapped", .bool(true))
-        clock.advance()
+        view.updateNow()
         XCTAssertEqual(try pixels()[0], [0, 0, 255, 255])
         view.runtime.set("generated", .bool(true))
-        clock.advance()
+        view.updateNow()
         let noise = try pixels()
         XCTAssertEqual(noise[0][0], 61)
         XCTAssertEqual(noise[1][0], 233)
         view.runtime.set("generated", .bool(false))
-        clock.advance()
+        view.updateNow()
         view.runtime.set("generated", .bool(true))
-        clock.advance()
+        view.updateNow()
         XCTAssertEqual(try pixels(), noise)
     }
 
@@ -161,8 +162,7 @@ final class ShaderTextureTests: XCTestCase {
         let checker = try XCTUnwrap(ctx.makeImage())
         var theme = LoomTheme.light
         theme.images = { $0 == "checker" ? checker : nil }
-        let view = LoomView(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let view = openPage(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app)
         func binding(_ id: String) -> LoomShaderTexture? {
             view.mountedLayer(id)?.shader?.inputs?.bindings.first ?? nil
         }
@@ -175,18 +175,18 @@ final class ShaderTextureTests: XCTestCase {
             XCTAssertEqual(Set(pixels.enumerated().filter { $0.offset % 4 != 3 }.map(\.element)).count, 1)
             XCTAssertTrue((126...129).contains(pixels[0]))
             view.runtime.set("second", .bool(true))
-            clock.advance()
+            view.updateNow()
             XCTAssertTrue(binding("second") === texture)
             held = texture
         }
         view.runtime.set("first", .bool(false))
         view.runtime.set("second", .bool(false))
-        clock.advance()
+        view.updateNow()
         XCTAssertNil(binding("first"))
         XCTAssertNotNil(held)
         XCTAssertTrue(held?.source === checker, "a kept texture holds its image, so a new image cannot reuse its identity")
         view.runtime.set("first", .bool(true))
-        clock.advance()
+        view.updateNow()
         XCTAssertTrue(binding("first") === held)
     }
     #endif

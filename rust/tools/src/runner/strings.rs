@@ -377,6 +377,18 @@ Shorthand;
     }
 
     #[test]
+    fn spaces_inside_quotes_and_marks_at_the_start_of_a_word_are_kept() {
+        let lines = ["  // Section", "  \"Greeting\" = \" Привет \";  ", "\t\"Empty\" = \"\";\t"];
+        for ending in ["\n", "\r\n"] {
+            let expected = [("Greeting", " Привет "), ("Empty", "")].map(|(key, value)| (key.into(), value.into()));
+            assert_eq!(decode(lines.join(ending).as_bytes()).unwrap(), expected.into());
+        }
+        let text = "\"Marks\" = \"\u{301}\u{200d}a\";\n\"\u{94d}Key\" = \"b\u{600}\";\n\u{a0}\"Spaces\" = \"c\";\u{3000}\n";
+        let expected = [("Marks", "\u{301}\u{200d}a"), ("\u{94d}Key", "b\u{600}"), ("Spaces", "c")].map(|(key, value)| (key.into(), value.into()));
+        assert_eq!(decode(text.as_bytes()).unwrap(), expected.into());
+    }
+
+    #[test]
     fn a_broken_table_names_the_line_where_the_broken_entry_starts() {
         for broken in [
             r#""Save" = "Save"

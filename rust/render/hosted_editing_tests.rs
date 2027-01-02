@@ -55,6 +55,7 @@ impl Page {
 
     fn edit(&mut self, event: &[Vec<u8>]) -> u8 {
         let Some(field) = self.field() else { return 0 };
+        let before = self.heard.len();
         let reply = self.reply(&[&host()[..], &[field.place]].concat(), &[list(event)]);
         let mut reply = Reader(&reply[4..]);
         let told = reply.byte();
@@ -63,8 +64,7 @@ impl Page {
         }
         if told & 2 != 0 {
             let copied = format!("copied {}", reply.text());
-            let at = self.heard.len() - usize::from(told & 1);
-            self.heard.insert(at, copied);
+            self.heard.insert(before, copied);
         }
         told
     }

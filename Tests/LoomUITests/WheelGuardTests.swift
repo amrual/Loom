@@ -18,7 +18,7 @@ final class WheelGuardTests: PagerSwipeTestCase {
         """
     }
 
-    private func element(_ view: LoomView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
+    private func element(_ view: LoomMacPageView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
 
     private let overStrip = CGPoint(x: 200, y: 20)
     private let overPages = CGPoint(x: 200, y: 200)
@@ -104,11 +104,11 @@ final class WheelGuardTests: PagerSwipeTestCase {
         """
     }
 
-    private func scrollBy(_ view: LoomView, _ dy: Int32, at p: CGPoint) {
+    private func scrollBy(_ view: LoomMacPageView, _ dy: Int32, at p: CGPoint) {
         view.scrollWheel(with: wheel(dy: dy, phase: WheelGuardTests.began, ms: 0), at: p)
         for i in 1...4 { view.scrollWheel(with: wheel(dy: dy, phase: WheelGuardTests.changed, ms: UInt64(16 * i)), at: p) }
         view.scrollWheel(with: wheel(phase: WheelGuardTests.ended, ms: 100), at: p)
-        view.layerScrollMotion.tick(0)
+        _ = view.display.advance(to: Date().timeIntervalSince1970)
         WheelGuardTests.clock += 10_000_000_000
     }
 

@@ -8,8 +8,8 @@ final class GridCellMotionTests: LoomUITestCase {
     private static let faces = ["😀", "🐻", "🍔", "⚽️", "🚗", "💡", "🔣", "Ab", "жук", "👩‍👩‍👧"]
     private let size = CGSize(width: 367, height: 400)
 
-    private func make() throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("""
+    private func make() throws -> LoomMacPageView {
+        let view = openPage(document: try LoomCompiler.compile("""
         state items = []
         ScrollView {
             LazyGrid(columns: 7, spacing: 4, cellHeight: 44) {
@@ -25,7 +25,7 @@ final class GridCellMotionTests: LoomUITestCase {
         return view
     }
 
-    private func show(_ ids: [Int], in view: LoomView, animated: Bool? = true) throws {
+    private func show(_ ids: [Int], in view: LoomMacPageView, animated: Bool? = true) throws {
         let items = ids.map { id -> Value in
             let fields: [String: Value] = ["id": .int(id), "title": .string(Self.faces[id % Self.faces.count]), "marked": .bool(id % 9 == 4)]
             return .record(fields)
@@ -35,7 +35,7 @@ final class GridCellMotionTests: LoomUITestCase {
         view.updateNow()
     }
 
-    private func layer(_ view: LoomView, _ id: Int) throws -> LoomLayer {
+    private func layer(_ view: LoomMacPageView, _ id: Int) throws -> LoomLayer {
         try XCTUnwrap(view.element(id: "c\(id)")?.renderObject as? LoomLayer, "\(id)")
     }
 
@@ -43,7 +43,7 @@ final class GridCellMotionTests: LoomUITestCase {
 
     private func wait(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
 
-    private func open(_ view: LoomView) {
+    private func open(_ view: LoomMacPageView) {
         let window = makeWindow(view)
         window.orderFrontRegardless()
         windows.append(window)

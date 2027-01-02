@@ -17,6 +17,8 @@ mod navigation;
 mod number;
 mod press;
 mod radial;
+#[cfg(feature = "redraw_log")]
+pub mod redraw_events;
 mod ring;
 mod rubber_band;
 mod spring;

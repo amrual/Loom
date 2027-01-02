@@ -85,6 +85,8 @@ pub struct Surface {
     pub rests: bool,
     pub host_window_input: bool,
     pub host_row_tracks: bool,
+    pub forbids_selection: bool,
+    pub guards_private: bool,
 }
 
 pub struct HostPlacement {
@@ -1163,6 +1165,19 @@ impl<'doc> Page<'doc> {
         }
     }
 
+    pub fn release_native_cube(&mut self, owner: u64) -> bool {
+        self.layout.release_native_cube(owner)
+    }
+
+    pub fn set_host_reduced_motion(&mut self, reduced: bool) {
+        self.surface.reduces_motion = reduced;
+    }
+
+    pub fn native_cube_pose(&mut self, owner: u32, side: usize, bounds: Frame, content: Frame, now: f64) -> Option<crate::display::NativeCubePose> {
+        let container = self.layout.element(owner as usize)?;
+        self.layout.native_cube_pose(container, side, bounds, content, now, self.surface.reduces_motion)
+    }
+
     pub fn set_host_rows(&mut self, rows: Vec<HostRows>) {
         self.host_changed |= self.layout.set_host_rows(rows);
     }
@@ -1459,6 +1474,12 @@ impl<'doc> Page<'doc> {
 
     pub fn left_dragged(&self) -> Option<u32> {
         self.interaction.as_ref()?.controls.left_dragged()
+    }
+
+    pub fn held_identity(&self) -> Option<InstanceId> {
+        let controls = &self.interaction.as_ref()?.controls;
+        let at = controls.left_dragged().or_else(|| controls.press_look())?;
+        self.session.instances().get(at as usize).map(|item| item.identity)
     }
 
     pub fn forget_drag(&mut self) {
@@ -1976,6 +1997,7 @@ impl<'doc> Page<'doc> {
             self.tips().and_then(|tips| tips.next_due()),
             self.layout.row_drag.as_ref().and_then(|drag| drag.due()),
             self.interaction.as_ref().and_then(|i| i.controls.step_wake(self.surface.now)).map(|wait| self.surface.now + wait),
+            self.interaction.as_ref().and_then(|i| i.controls.edge_due()),
             self.interaction.as_ref().and_then(|i| i.controls.bar_page_due()),
             self.interaction.as_ref().and_then(|i| i.typing.as_ref()?.drag.scrolls_at()),
             self.interaction.as_ref().and_then(|i| i.drops.due()),
@@ -1986,6 +2008,49 @@ impl<'doc> Page<'doc> {
         .into_iter()
         .flatten()
         .reduce(f64::min)
+    }
+
+    pub fn settling_edge(&self) -> Option<(f64, f64, loom_motion::GlidePlan, f64, bool)> {
+        let interaction = self.interaction.as_ref()?;
+        let (instance, plan) = interaction.controls.settling_bounce()?;
+        if !(plan.finish() > self.surface.now) {
+            return None;
+        }
+        let target = interaction.view.targets().get(instance as usize)?;
+        if target.on_scroll.is_some() || target.scroll_policy.pager {
+            return None;
+        }
+        let e = self.layout.element(instance as usize)?;
+        let tree = &self.layout.layout.tree;
+        if tree.n(e).kind != crate::layout::tree::Kind::Scroll || tree.is_pager(e) {
+            return None;
+        }
+        let offset = tree.offset(e).y;
+        let limit = tree.max_offset(e);
+        if !(plan.rest() <= 0.5 || (plan.rest() - limit).abs() <= 0.5) {
+            return None;
+        }
+        let scene = self.display.drawing();
+        let wake = scene.and_then(|s| s.wake);
+        let other_immediate = self.layout.charts.waits()
+            || self.effects.moves(self.surface.renders_frames)
+            || self.layout.content_moving()
+            || self.slides.moving()
+            || self.layout.is_moving()
+            || self.navigation.is_moving()
+            || self.layout.awaits_rows()
+            || self.layout.needs_flight_frames()
+            || scene.and_then(|s| s.next_wake()).is_none() && self.layout.needs_entrance_frames()
+            || self.layout.asks_for_more()
+            || self.layout.answers.is_due
+            || self.layout.signs.is_due()
+            || self.layout.row_drag.as_ref().is_some_and(|drag| drag.moves(self.surface.now))
+            || interaction.controls.non_edge_steps_move(self.surface.now)
+            || interaction.edit_menus.moves()
+            || self.session.scene_moving()
+            || scene.is_some_and(|s| s.host_physics_moving())
+            || wake.is_some_and(|delay| delay <= 0.);
+        Some((offset, limit, plan, self.surface.now, !other_immediate))
     }
 
     fn schedule(&self, turns: bool) -> (bool, bool, f64) {
@@ -2403,7 +2468,7 @@ impl<'doc> Page<'doc> {
             AccessAction::Press | AccessAction::Menu(_) | AccessAction::SetSlider(_) | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_) | AccessAction::Segment(_)
                 | AccessAction::StepField(..) | AccessAction::SetField(..) | AccessAction::Token(_)
         );
-        let permitted_tap = action == AccessAction::Press && self.session.trust() != Trust::App
+        let permitted_tap = action == AccessAction::Press
             && access::allowed(&self.session, node)?.has(access::Allowed::PRESS);
         if revision != self.revision || on_control && !node.enabled && !permitted_tap {
             return Ok(false);
@@ -2580,8 +2645,16 @@ impl<'doc> Page<'doc> {
                 slots.and_then(|slots| slots.get(index).copied())
             }
             (_, Some(index)) => {
-                let Some(frame) = self.link_frames(row, host)?.into_iter().nth(index) else { return Ok(false) };
-                frame
+                let frames = self.link_frames(row, host)?;
+                if frames.is_empty() && let Some(target) = self.access[row as usize].link.as_deref() {
+                    let Some(spot) = self.layout.text_spot(&self.session, instance, Point::default())? else { return Ok(false) };
+                    let links = host.hosted_links(&self.session, instance, spot.inner);
+                    let Some((_, _, frame)) = links.get(index).filter(|(_, url, _)| url == target) else { return Ok(false) };
+                    Some(*frame)
+                } else {
+                    let Some(frame) = frames.get(index) else { return Ok(false) };
+                    *frame
+                }
             }
         };
         if self.layout.has_tokens(&self.session, instance) {
@@ -3361,7 +3434,7 @@ impl<'doc> Page<'doc> {
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
         let Some(pressed) = interaction.controls.window_press() else { return Ok(None) };
-        Ok(interaction.controls.hit(&scene, point, |id, _| id == pressed).map(|hit| hit.point))
+        Ok(interaction.controls.hit(&scene, point, |id, target| id == pressed && !target.control.disabled).map(|hit| hit.point))
     }
 
     pub fn holding_text(&self) -> bool {
@@ -3490,7 +3563,11 @@ impl<'doc> Page<'doc> {
 
     pub fn search_press(&mut self, point: Point, scale: f64) -> Result<Option<(InstanceId, bool)>> {
         let Some((identity, local)) = self.search_control_at(point)? else { return Ok(None) };
-        Ok(Some((identity, self.search_clears(identity, local, scale)?)))
+        let clears = self.search_clears(identity, local, scale)?;
+        if clears {
+            self.layout.searches.held_cross = Some(identity);
+        }
+        Ok(Some((identity, clears)))
     }
 
     pub fn search_clear_press(&mut self, point: Point, scale: f64) -> Result<Option<InstanceId>> {
@@ -3500,6 +3577,9 @@ impl<'doc> Page<'doc> {
     pub fn search_clear_release(&mut self, identity: InstanceId, point: Point, scale: f64) -> Result<Option<(u32, bool)>> {
         let Some((_, local)) = self.search_control_at(point)?.filter(|&(under, _)| under == identity) else { return Ok(None) };
         let Some((instance, search, layout, local)) = self.search_at(identity, local)? else { return Ok(None) };
+        if self.layout.searches.held_cross.take() != Some(identity) {
+            return Ok(None);
+        }
         let release = search.release(local, true, true, layout, scale);
         Ok(matches!(release, crate::controls::search::Release::Cancel).then_some((instance, search.cancellation() == crate::controls::search::Cancellation::Clear)))
     }
@@ -4108,6 +4188,11 @@ impl<'doc> Page<'doc> {
                 accepts(hit.instance, &scene.targets[hit.instance as usize])
             })
         })
+    }
+
+    pub fn is_window_background(&mut self, point: Point) -> Result<bool> {
+        let hit = self.hit_target(point, |_, target| target.keeps_window_still())?;
+        self.after_slide(None, |_, scene, _| hit.is_none_or(|hit| scene.targets[hit.instance as usize].control.busy))
     }
 
     fn hit_where(
@@ -4998,6 +5083,13 @@ impl<'doc> Page<'doc> {
             });
             row
         })
+    }
+
+    /// Whether the text of this element stays on the page: it is gone, or under `preventsCapture`.
+    pub fn keeps_private(&mut self, identity: u64) -> bool {
+        let Ok(snap) = self.snapshot() else { return true };
+        let found = snap.session.instances().iter().position(|item| item.identity.0 == identity);
+        found.is_none_or(|at| crate::controls::field_capture::protected_ancestor(snap.session, at))
     }
 
     pub fn visible_frame(&mut self, at: u32, slide: Option<Scroll>, top: Option<f64>) -> Result<Option<Frame>> {
@@ -6202,8 +6294,11 @@ impl<'doc> Page<'doc> {
                     as_on_mac: surface.host_row_tracks,
                 };
             }
-            let stays = matches!(inputs, [TimedInput { event: crate::controls::batch::Input::Traverse { forward }, .. }, ..] if self.layout.tab_in_time(*forward));
-            let inputs = if stays { &[] } else { inputs };
+            let tabbed = match inputs {
+                [TimedInput { event: crate::controls::batch::Input::Traverse { forward }, .. }, ..] => self.layout.tab_in_time(*forward),
+                _ => None,
+            };
+            let inputs = if tabbed == Some(true) { &[] } else { inputs };
             let before = self.session.revision();
             let bars = interaction.controls.bars;
             let changed = self.session.project(|session| {
@@ -6262,7 +6357,7 @@ impl<'doc> Page<'doc> {
                     };
                     changed |= self.layout.point_at_in_scene(point, self.display.drawing());
                 }
-                let mut redraws = stays;
+                let mut redraws = tabbed.is_some();
                 let mut chosen = Vec::new();
                 let mut picked_values: Vec<(u32, String)> = Vec::new();
                 for &change in changes {

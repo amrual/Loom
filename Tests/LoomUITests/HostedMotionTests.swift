@@ -137,7 +137,7 @@ final class HostedMotionTests: XCTestCase {
         XCTAssertEqual(LoomLayerPresentation.frame(of: row, in: root, through: content)?.minY, 130)
 
         content.removeAnimation(forKey: "glide")
-        row.add(glide, forKey: LoomView.glideAnimationKey)
+        row.add(glide, forKey: LoomRowMotionRuntimePlan.glideKey)
         XCTAssertEqual(LoomRowMotion.frame(of: row, presented: true, in: root)?.minY, 130)
         let grow = CABasicAnimation("bounds", from: NSValue(rect: CGRect(x: 0, y: 0, width: 200, height: 40)), to: NSValue(rect: CGRect(x: 0, y: 0, width: 200, height: 80)))
         let group = CAAnimationGroup()

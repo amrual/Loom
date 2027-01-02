@@ -108,3 +108,39 @@ fn a_border_or_a_child_ends_a_bare_fill() {
     page.layout.tree.set_children(element, &[child]);
     assert!(!page.is_bare_fill(element));
 }
+
+#[test]
+fn wallpaper_clips_the_gradient_without_resizing_its_screen_or_fixed_canvas() {
+    use super::{Grid, Scene, Shell, Size, Step};
+    use crate::display::{HostWallpaper, Theme, effects::Fields, wallpaper::Wallpaper};
+    use crate::identity::InstanceId;
+    use crate::model::Frame;
+
+    let fixed = [Input::Int(400), Input::Int(700)];
+    let host = (HostWallpaper::Gradient { colors: vec![[0., 0., 0., 1.], [1.; 4]], rotation: 0. }, 0);
+    for (canvas, heights, width, clip) in [
+        (Input::Text("screen"), &[200_f64, 400.][..], 300., [120., 60.]),
+        (Input::List(&fixed), &[700.][..], 400., [100., 50.]),
+    ] {
+        let constants = crate::binary::Constants::default();
+        let mut arena = Arena::default();
+        let record = Input::Record(&[("canvas", canvas)]).value(&constants, &mut arena).unwrap();
+        let values = Values { constants: &constants, arena: &arena };
+        let mut theme = Theme::standard(false);
+        let paper = Wallpaper::read(&Fields { values, record }, &mut theme, 60.).unwrap().unwrap();
+        let mut scene = Scene::default();
+        for &height in heights {
+            let size = Size { width: 300., height: height.min(400.) };
+            PageLayout::default().scene(size, Grid::default(), &mut scene);
+            for [w, h] in [[800., 800.], clip] {
+                let shell = Shell { frame: Frame { width: w, height: h, ..Frame::default() }, radii: [0.; 4], smooth: false };
+                paper.draw(&theme, &host, InstanceId(0), shell, None, &mut scene.pen(0, 0));
+                let Step::Shade { shell, .. } = scene.commands.last().unwrap().step else { panic!() };
+                assert_eq!(shell.frame, Frame { width: w.min(width), height: h.min(height), ..Frame::default() });
+                assert_eq!(shell.radii, [0.; 4]);
+                let stops = &scene.stops[scene.stops.len() - 2..];
+                assert!(((stops[1].0 - stops[0].0) * shell.frame.height - height).abs() < 1e-9);
+            }
+        }
+    }
+}

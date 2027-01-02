@@ -45,6 +45,40 @@ fn korean_words_keep_their_source_ranges_and_match_their_learned_spelling() {
 }
 
 #[test]
+fn word_list_and_listed_normalize_decomposed_queries() {
+    let composed_latin = units("café");
+    let decomposed_latin = units("cafe\u{301}");
+    let capitalized_decomposed = units("Cafe\u{301}");
+    let syllables = units("한글");
+    let jamo = units("\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}");
+    let mixed = units("하\u{11ab}글");
+
+    let mut list = WordList::new(vec![&decomposed_latin]);
+    assert!(list.contains(&composed_latin));
+    assert!(list.contains(&decomposed_latin));
+    assert!(!list.insert(&decomposed_latin));
+
+    let ignored = WordList::new(vec![&syllables]);
+    let learned = WordList::new(vec![&composed_latin, &jamo]);
+    let listed = Listed {
+        ignored: &ignored,
+        learned: &learned,
+    };
+    for word in [
+        &decomposed_latin,
+        &capitalized_decomposed,
+        &jamo,
+        &mixed,
+        &syllables,
+    ] {
+        assert!(listed.contains(word));
+    }
+    assert!(!list.contains(&units("cafe")));
+    assert!(!listed.contains(&units("한굴")));
+    assert!(!listed.contains(&units("Cafe")));
+}
+
+#[test]
 fn a_turn_is_widened_to_words_and_cut_after_a_word() {
     let text = units("one two-three, @four five");
     assert_eq!(widened(&text, 6..6, usize::MAX), 4..14);

@@ -13,10 +13,6 @@ final class LayerMotionTests: XCTestCase {
         return (view, window)
     }
 
-    @MainActor private func layer(_ view: LoomMacPageView, _ id: String) throws -> CALayer {
-        try XCTUnwrap(view.attachmentLayers(id: id).first)
-    }
-
     private static let shine = ##"""
     state tint = "#FF0000"
     state angle = 0.25
@@ -34,10 +30,10 @@ final class LayerMotionTests: XCTestCase {
     @MainActor func testALiteralBackgroundChangeRecolorsTheLayerWithoutTheFullRender() throws {
         let (view, window) = try host(LayerMotionTests.shine)
         defer { window.close() }
-        let renders = view.renderer.renders
+        let renders = view.renderPasses
         set(view, "tint", .string("#00FF00"))
-        XCTAssertEqual(view.renderer.renders, renders)
-        XCTAssertEqual(try layer(view, "shine").backgroundColor, view.renderer.theme.colorOrNil(.rgba(0x00FF00FF)))
+        XCTAssertEqual(view.renderPasses, renders)
+        XCTAssertEqual(try XCTUnwrap(view.attachmentLayers(id: "shine").first).backgroundColor, view.renderer.theme.colorOrNil(.rgba(0x00FF00FF)))
     }
 
     @MainActor func testColorAnimationOnATextAddsNoOtherAnimationWhenItsTextChanges() throws {
@@ -59,7 +55,7 @@ final class LayerMotionTests: XCTestCase {
                 keys += (layer.animationKeys() ?? []).filter { $0 != "shadowOpacity" }.map { path + ":" + $0 }
                 for (index, sublayer) in (layer.sublayers ?? []).enumerated() { collect(sublayer, path + "/\(index)") }
             }
-            collect(try layer(view, "label"), "")
+            collect(try XCTUnwrap(view.attachmentLayers(id: "label").first), "")
             return keys.sorted()
         }
         XCTAssertEqual(try animations(fading: true), try animations(fading: false))
@@ -68,13 +64,13 @@ final class LayerMotionTests: XCTestCase {
     @MainActor func testAMatrixAndOpacityChangeMovesAWholeContainerWithoutTheFullRender() throws {
         let (view, window) = try host(LayerMotionTests.shine)
         defer { window.close() }
-        let renders = view.renderer.renders
+        let renders = view.renderPasses
         view.runtime.set("angle", .double(1.1))
         set(view, "fade", .double(0.5))
-        XCTAssertEqual(view.renderer.renders, renders)
+        XCTAssertEqual(view.renderPasses, renders)
         let (fresh, freshWindow) = try host(LayerMotionTests.shine.replacingOccurrences(of: "angle = 0.25", with: "angle = 1.1").replacingOccurrences(of: "fade = 1", with: "fade = 0.5"))
         defer { freshWindow.close() }
-        let moved = try layer(view, "box"), expected = try layer(fresh, "box")
+        let moved = try XCTUnwrap(view.attachmentLayers(id: "box").first), expected = try XCTUnwrap(fresh.attachmentLayers(id: "box").first)
         XCTAssertTrue(CATransform3DEqualToTransform(moved.transform, expected.transform))
         XCTAssertEqual(moved.opacity, expected.opacity)
         XCTAssertEqual(moved.frame, expected.frame)
@@ -89,10 +85,10 @@ final class LayerMotionTests: XCTestCase {
         }
         """##)
         defer { window.close() }
-        let renders = view.renderer.renders
-        XCTAssertFalse(CATransform3DIsIdentity(try layer(view, "box").transform))
+        let renders = view.renderPasses
+        XCTAssertFalse(CATransform3DIsIdentity(try XCTUnwrap(view.attachmentLayers(id: "box").first).transform))
         set(view, "turned", .bool(false))
-        XCTAssertEqual(view.renderer.renders, renders)
-        XCTAssertTrue(CATransform3DIsIdentity(try layer(view, "box").transform))
+        XCTAssertEqual(view.renderPasses, renders)
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(view.attachmentLayers(id: "box").first).transform))
     }
 }

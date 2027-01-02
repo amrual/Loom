@@ -30,15 +30,15 @@ final class NativeControlRetireTests: XCTestCase {
 
     private var reentered = 0
 
-    private func input(_ source: String) throws -> (LoomView, NSWindow, LoomUIContext) {
+    private func input(_ source: String) throws -> (LoomMacPageView, NSWindow, LoomUIContext) {
         let doc = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.nativeControls = [.textField]
         context.makeNativeControl = { element, _ in element.kind == .textField ? ReentrantInput() : nil }
-        let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 120))
+        let view = openPage(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 120))
         let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 240, height: 120), style: [.titled])
         view.updateNow()
-        XCTAssertEqual(view.natives.count, 1)
+        XCTAssertEqual(view.slots.mounts.count, 1)
         ReentrantInput.onDeinit = { [weak self, weak view] in
             self?.reentered += 1
             view?.updateNow()
@@ -50,7 +50,7 @@ final class NativeControlRetireTests: XCTestCase {
         let source = """
         state typed = "a"
         VStack {
-            TextField("first", text: $typed).id("first").frame(height: 16)
+            TextField("first", text: $typed).rich(["entities": []]).id("first").frame(height: 16)
             Text("tail").id("tail")
         }
         """
@@ -67,11 +67,10 @@ final class NativeControlRetireTests: XCTestCase {
         let first = try Document(data: LoomCompiler.compile(#"VStack { Media("clip").id("clip").frame(width: 40, height: 40) }"#, trust: .app).encoded())
         let second = try Document(data: LoomCompiler.compile(#"VStack { Text("no media").id("text") }"#, trust: .app).encoded())
         let context = LoomUIContext(theme: .light, localize: { $0 })
-        let view = LoomView(document: first, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 120))
-        view.media = { _, _ in ReentrantMedia() }
+        let view = openPage(document: first, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 120), media: { _, _ in ReentrantMedia() })
         let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 240, height: 120), style: [.titled])
         view.updateNow()
-        XCTAssertEqual(view.natives.count, 1)
+        XCTAssertEqual(view.slots.mounts.count, 1)
 
         var reentered = 0
         ReentrantMedia.onDeinit = { [weak view] in
@@ -80,7 +79,7 @@ final class NativeControlRetireTests: XCTestCase {
         }
         view.update(context: context, document: second)
         view.updateNow()
-        XCTAssertEqual(view.natives.count, 0)
+        XCTAssertEqual(view.slots.mounts.count, 0)
         XCTAssertEqual(reentered, 0)
 
         awaitMain()
@@ -94,7 +93,7 @@ final class NativeControlRetireTests: XCTestCase {
         state typed = "a"
         VStack {
             if show {
-                TextField("first", text: $typed).id("first").frame(height: 16)
+                TextField("first", text: $typed).rich(["entities": []]).id("first").frame(height: 16)
             }
             Text("tail").id("tail")
         }
@@ -102,7 +101,7 @@ final class NativeControlRetireTests: XCTestCase {
         let (view, window, _) = try input(source)
         view.runtime.set("show", .bool(false))
         view.updateNow()
-        XCTAssertEqual(view.natives.count, 0)
+        XCTAssertEqual(view.slots.mounts.count, 0)
         XCTAssertEqual(reentered, 0)
 
         awaitMain()

@@ -17,17 +17,17 @@ final class AccessibilityMenuTests: XCTestCase {
     }.frame(width: 400, height: 280)
     """
 
-    private func hosted(routesKeys: Bool) throws -> (LoomView, NSWindow) {
+    private func hosted(routesKeys: Bool) throws -> (LoomMacPageView, NSWindow) {
         let frame = CGRect(x: 0, y: 0, width: 400, height: 280)
         let window = makeWindow(frame: frame, deferred: true)
-        let view = LoomView(document: try LoomCompiler.compile(Self.source), frame: frame, trust: .app)
+        let view = openPage(document: try LoomCompiler.compile(Self.source), frame: frame, trust: .app)
         view.routesKeys = routesKeys
         window.contentView = view
         view.updateNow()
         return (view, window)
     }
 
-    private func menu(of view: LoomView) throws -> LoomAccessibilityElement {
+    private func menu(of view: LoomMacPageView) throws -> LoomAccessibilityElement {
         try XCTUnwrap((view.accessibilityChildren() ?? []).compactMap { $0 as? LoomAccessibilityElement }.first { $0.accessibilityRole() == .menu })
     }
 
@@ -68,9 +68,17 @@ final class AccessibilityMenuTests: XCTestCase {
         let (view, window) = try hosted(routesKeys: true)
         defer { window.close() }
         let row = try XCTUnwrap(view.element(id: "row"))
-        view.focus(row)
-        let drawn = view.rect(of: row)
-        XCTAssertNotEqual(drawn.minX, view.absoluteFrame(row).minX)
-        XCTAssertEqual(view.focusRing.frame, drawn.insetBy(dx: -3, dy: -3))
+        XCTAssertTrue(view.automationKey("tab"))
+        view.updateNow()
+        let drawn = try XCTUnwrap(view.frame(ofElement: "row"))
+        XCTAssertEqual(drawn.minX, 30)
+        XCTAssertEqual(drawn.minY, 50)
+        var layers = [view.content]
+        var ring: CGRect?
+        while let layer = layers.popLast() {
+            if !layer.isHidden, layer.bounds.width == row.frame.width + 6 { ring = layer.convert(layer.bounds, to: view.content) }
+            layers += layer.sublayers ?? []
+        }
+        XCTAssertEqual(ring, drawn.insetBy(dx: -3, dy: -3))
     }
 }

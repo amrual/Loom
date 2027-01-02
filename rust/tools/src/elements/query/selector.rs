@@ -95,7 +95,8 @@ impl<'a> Filter<'a> {
                 if !value.starts_with('"') && value.contains(sign) {
                     return Err(format!("Invalid comparison {clause}"));
                 }
-                (trim(key), comparison, value.trim_matches('"'))
+                let target = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
+                (trim(key), comparison, target)
             }
             None => (expression, Comparison::Equal, "true"),
         };

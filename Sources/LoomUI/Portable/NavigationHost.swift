@@ -176,7 +176,7 @@ open class LoomNavigationHost: LoomScreenHost {
         return page
     }
 
-    public func trailingContentHost(for owner: LoomScreenHost, reservedWidth: CGFloat?) -> LoomView {
+    public func trailingContentHost(for owner: LoomScreenHost, reservedWidth: CGFloat?) -> LoomChromePage {
         let page = containerOf(owner)
         if owner.trailingInset != reservedWidth {
             owner.trailingInset = reservedWidth

@@ -893,7 +893,8 @@ fn a_text_of_the_app_is_selected_by_the_letters_the_app_gives() {
     ]));
     let (mut page, [x, y, ..]) = words_page(r#"Text("a").selectable()"#);
     let mut press = |at: [f64; 2], clicks| select(&mut page, [x + at[0], y + at[1]], clicks, None, letters()).map(|taken| taken.part().to_owned());
-    assert_eq!(press([16., 8.], 2).as_deref(), Some("a👍"));
+    assert_eq!(press([16., 8.], 2).as_deref(), Some("👍"));
+    assert_eq!(press([6., 8.], 2).as_deref(), Some("a"));
     assert_eq!(press([41., 8.], 2).as_deref(), Some("אב"));
     assert_eq!(press([20., 28.], 2).as_deref(), Some("cd"));
     assert_eq!(press([20., 28.], 3).as_deref(), Some("cd"));

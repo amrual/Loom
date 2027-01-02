@@ -5,8 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class RetiringBlurExitTests: XCTestCase {
-    private func make(blockTransition: String, labelTransition: String) throws -> LoomView {
-        let view = try loomView("""
+    private func make(blockTransition: String, labelTransition: String) throws -> LoomMacPageView {
+        let view = try openPage("""
         state big = false
         ZStack(alignment: .topLeading) {
             if big {

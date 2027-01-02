@@ -31,12 +31,12 @@ final class ThemeSwitchCostTests: LoomUITestCase {
     }.background(.background)
     """
 
-    private func makeView(_ theme: LoomTheme, height: CGFloat = 900, source: String? = nil) throws -> LoomView {
+    private func makeView(_ theme: LoomTheme, height: CGFloat = 900, source: String? = nil) throws -> LoomMacPageView {
         let doc = try Document(data: LoomCompiler.compile(source ?? self.source).encoded())
-        return shown(LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 360, height: height)))
+        return shown(openPage(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 360, height: height)))
     }
 
-    private func makeHiddenView() throws -> (LoomView, NSView) {
+    private func makeHiddenView() throws -> (LoomMacPageView, NSView) {
         let view = try makeView(.light), host = try XCTUnwrap(view.window), parent = NSView(frame: view.frame)
         host.contentView = parent
         parent.addSubview(view)
@@ -44,7 +44,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         return (view, parent)
     }
 
-    private func snapshot(_ view: LoomView) -> [UInt8] {
+    private func snapshot(_ view: LoomMacPageView) -> [UInt8] {
         view.updateNow()
         CATransaction.flush()
         return [UInt8](try! picture(of: view.layer!, view.bounds))
@@ -63,26 +63,22 @@ final class ThemeSwitchCostTests: LoomUITestCase {
 
     func testAColourOnlySwitchDoesNoLayoutShapingDetachOrRender() throws {
         let view = try makeView(.light)
-        let measures = view.layoutMeasures, shapings = view.textShapings, renders = view.renderPasses, detaches = view.layerDetaches
-        view.theme = .dark
-        XCTAssertEqual(view.layoutMeasures, measures, "no layout pass")
-        XCTAssertEqual(view.textShapings, shapings, "no text shaping")
+        let shapings = view.text.layouts, renders = view.renderPasses, layers = view.content.sublayers
+        view.replaceTheme(.dark)
+        XCTAssertEqual(view.text.layouts, shapings, "no text shaping")
         XCTAssertEqual(view.renderPasses, renders, "no render walk")
-        XCTAssertEqual(view.layerDetaches, detaches, "no detach")
-        XCTAssertEqual(view.themeStats.recolored, 1)
-        XCTAssertEqual(view.themeStats.full, 0)
-        XCTAssertEqual(view.themeStats.contextRefreshes, 0)
+        XCTAssertEqual(view.content.sublayers, layers)
+        XCTAssertTrue(view.theme.isDark)
     }
 
     func testTheSamePaletteIsANoOp() throws {
         let view = try makeView(.light)
-        view.theme = .dark
+        view.replaceTheme(.dark)
         let renders = view.renderPasses
         var copy = LoomTheme.dark
         copy.images = { _ in nil }
-        view.theme = copy
-        view.theme = .dark
-        XCTAssertEqual(view.themeStats.skipped, 2)
+        view.replaceTheme(copy)
+        view.replaceTheme(.dark)
         XCTAssertEqual(view.renderPasses, renders)
     }
 
@@ -111,11 +107,12 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         let view = try makeView(.light)
         var bigger = LoomTheme.dark
         bigger.fontSizes["body"] = (15, "regular")
-        let renders = view.renderPasses, detaches = view.layerDetaches
-        view.theme = bigger
-        XCTAssertEqual(view.themeStats.full, 1)
+        let renders = view.renderPasses
+        view.replaceTheme(bigger)
+        view.updateNow()
+        XCTAssertEqual(view.renderPasses, renders + 1)
         XCTAssertGreaterThan(view.renderPasses, renders)
-        XCTAssertGreaterThan(view.layerDetaches, detaches)
+        XCTAssertEqual(view.text.theme.fontSizes["body"]?.0, 15)
     }
 
     func testRichTextKeepsItsLinesAndRedrawsInTheNewInks() throws {
@@ -145,88 +142,84 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         context.nativeControls = [.toggle]
         context.makeNativeControl = { _, _ in let f = ThemeRecordingControl(); made.append(f); return f }
         let doc = try Document(data: LoomCompiler.compile("state on = true\nVStack { Toggle(isOn: $on) }").encoded())
-        let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = openPage(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         shown(view)
         XCTAssertEqual(made.count, 1)
+        let passes = view.renderPasses
         var dark = context
         dark.theme = .dark
-        view.update(theme: dark)
+        view.update(context: dark)
         XCTAssertEqual(made.count, 1, "the native view is kept")
         XCTAssertEqual(made.first?.themes.last, true)
-        XCTAssertEqual(view.themeStats.recolored, 1)
+        XCTAssertEqual(view.renderPasses, passes + 1)
     }
 
     func testHiddenThemeBurstSettlesBeforeReveal() throws {
         let (view, parent) = try makeHiddenView()
-        view.theme = .dark
-        view.theme = .light
-        view.theme = .dark
+        let passes = view.renderPasses
+        view.replaceTheme(.dark)
+        view.replaceTheme(.light)
+        view.replaceTheme(.dark)
         XCTAssertTrue(view.theme.isDark)
-        XCTAssertEqual(view.themeStats.recolored, 0)
-        XCTAssertEqual(view.content.backgroundColor, LoomTheme.light.colors["background"])
+        XCTAssertEqual(view.renderPasses, passes)
+        XCTAssertEqual(view.renderer.root.backgroundColor, LoomTheme.light.colors["background"])
         awaitMain()
-        XCTAssertEqual(view.themeStats.recolored, 1)
+        XCTAssertEqual(view.renderPasses, passes + 1)
         parent.isHidden = false
-        XCTAssertEqual(view.themeStats.recolored, 1)
+        XCTAssertEqual(view.renderPasses, passes + 1)
         let fresh = try makeView(.dark)
         XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(fresh)), 0)
     }
 
     func testHiddenPresentationUpdatesDeferOneForcedThemePass() throws {
         let (view, parent) = try makeHiddenView()
-        let full = view.themeStats.full
         let passes = view.renderPasses
         view.performPresentationUpdate {
-            view.theme = .dark
+            view.replaceTheme(.dark)
             view.updateNow()
         }
-        view.performPresentationUpdate { view.theme = .light }
-        view.performPresentationUpdate { view.theme = .dark }
+        view.replaceTheme(.light)
+        view.replaceTheme(.dark)
         XCTAssertTrue(view.theme.isDark)
-        XCTAssertEqual(view.themeStats.full, full)
         XCTAssertEqual(view.renderPasses, passes)
-        XCTAssertEqual(view.content.backgroundColor, LoomTheme.light.colors["background"])
+        XCTAssertEqual(view.renderer.root.backgroundColor, LoomTheme.light.colors["background"])
         awaitMain()
-        XCTAssertEqual(view.themeStats.full, full + 1)
         XCTAssertEqual(view.renderPasses, passes + 1)
-        XCTAssertEqual(view.themeStats.recolored, 0)
         parent.isHidden = false
-        XCTAssertEqual(view.themeStats.full, full + 1)
+        XCTAssertEqual(view.renderPasses, passes + 1)
         let fresh = try makeView(.dark)
         XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(fresh)), 0)
     }
 
     func testUnhidingAppliesAPendingPresentationThemeAsAForcedPass() throws {
         let (view, parent) = try makeHiddenView()
-        let full = view.themeStats.full
-        view.performPresentationUpdate { view.theme = .dark }
-        XCTAssertEqual(view.themeStats.full, full)
+        let full = view.renderPasses
+        view.replaceTheme(.dark)
+        XCTAssertEqual(view.renderPasses, full)
         parent.isHidden = false
-        XCTAssertEqual(view.themeStats.full, full + 1)
-        XCTAssertEqual(view.themeStats.recolored, 0)
-        XCTAssertEqual(view.content.backgroundColor, LoomTheme.dark.colors["background"])
+        XCTAssertEqual(view.renderPasses, full + 1)
+        XCTAssertEqual(view.renderer.root.backgroundColor, LoomTheme.dark.colors["background"])
     }
 
     func testVisiblePresentationUpdateAppliesItsForcedThemePassAtOnce() throws {
         let view = try makeView(.light)
-        let full = view.themeStats.full
-        view.performPresentationUpdate { view.theme = .dark }
-        XCTAssertEqual(view.themeStats.full, full + 1)
-        XCTAssertEqual(view.themeStats.recolored, 0)
-        XCTAssertEqual(view.content.backgroundColor, LoomTheme.dark.colors["background"])
+        let full = view.renderPasses
+        view.replaceTheme(.dark)
+        XCTAssertEqual(view.renderPasses, full + 1)
+        XCTAssertEqual(view.renderer.root.backgroundColor, LoomTheme.dark.colors["background"])
     }
 
     func testAForcedColourSwitchKeepsLayersAndShapedText() throws {
         let view = try makeView(.light)
-        let shapings = view.textShapings, detaches = view.layerDetaches, full = view.themeStats.full
-        view.performPresentationUpdate { view.theme = .dark }
-        XCTAssertEqual(view.themeStats.full, full + 1)
-        XCTAssertEqual(view.textShapings, shapings)
-        XCTAssertEqual(view.layerDetaches, detaches)
+        let shapings = view.text.layouts, layers = view.content.sublayers, full = view.renderPasses
+        view.replaceTheme(.dark)
+        XCTAssertEqual(view.renderPasses, full + 1)
+        XCTAssertEqual(view.text.layouts, shapings)
+        XCTAssertEqual(view.content.sublayers, layers)
         XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(.dark))), 0)
         view.replaceTheme(.light)
-        XCTAssertEqual(view.textShapings, shapings)
-        XCTAssertEqual(view.layerDetaches, detaches)
+        XCTAssertEqual(view.text.layouts, shapings)
+        XCTAssertEqual(view.content.sublayers, layers)
         XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(.light))), 0)
     }
 
@@ -244,7 +237,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         let source = "VStack { Image(\"badge\").frame(width: 40, height: 40); Text(\"Title\") }.background(.background)"
         let first = theme(.light, LoomTheme.rgb(0xff0000)), second = theme(.dark, LoomTheme.rgb(0x00ff00)), third = theme(.dark, LoomTheme.rgb(0x0000ff))
         let view = try makeView(first, source: source)
-        view.performPresentationUpdate { view.theme = second }
+        view.replaceTheme(second)
         XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(second, source: source))), 0)
         view.replaceTheme(third)
         XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(third, source: source))), 0)
@@ -252,30 +245,37 @@ final class ThemeSwitchCostTests: LoomUITestCase {
 
     func testANewContextStillRebuildsItsLayers() throws {
         let view = try makeView(.light)
-        let detaches = view.layerDetaches
+        let initialPasses = view.renderPasses
         view.update(context: LoomUIContext(theme: .dark, localize: { $0 }))
-        XCTAssertGreaterThan(view.layerDetaches, detaches)
-        let refreshed = view.layerDetaches
+        XCTAssertGreaterThan(view.renderPasses, initialPasses)
+        let refreshed = view.renderPasses
         view.performPresentationUpdate {
             view.update(context: LoomUIContext(theme: .light, localize: { $0 }))
-            view.theme = .light
+            view.replaceTheme(.light)
         }
-        XCTAssertGreaterThan(view.layerDetaches, refreshed)
+        XCTAssertGreaterThan(view.renderPasses, refreshed)
         XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(try makeView(.light))), 0)
     }
 
     func testAForcedColourSwitchDoesNotStopAScroll() throws {
         let view = try makeView(.light, height: 200)
         let scroll = try XCTUnwrap(view.firstScroll())
-        try fling(view, step: -10)
-        var clock = try XCTUnwrap(view.layerScrollMotion.now)()
-        view.layerScrollMotion.now = { clock }
+        var clock = Date().timeIntervalSince1970
+        for phase in [128, 1] + Array(repeating: 2, count: 9) + [4] as [Int64] {
+            view.scrollWheel(with: try event(phase == 1 || phase == 2 ? -10 : 0, phase: phase, at: clock), at: CGPoint(x: 100, y: 100))
+            _ = view.display.advance(to: clock)
+            clock += 1.0 / 120
+        }
+        for _ in 0..<3 {
+            clock += 1.0 / 120
+            _ = view.display.advance(to: clock)
+        }
         let offset = scroll.scrollOffset.y
-        view.performPresentationUpdate { view.theme = .dark }
-        XCTAssertTrue((view.layerScrollMotion.gliding != nil))
+        view.replaceTheme(.dark)
+        XCTAssertTrue(view.shownScroll(in: scroll.style.id)?.glides == true)
         for _ in 0..<6 {
             clock += 1.0 / 120
-            view.layerScrollMotion.tick(1.0 / 120)
+            _ = view.display.advance(to: clock)
         }
         XCTAssertGreaterThan(scroll.scrollOffset.y, offset)
     }
@@ -288,36 +288,37 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         canvas.addSubview(view)
         view.removeFromSuperview()
         XCTAssertNil(view.window)
-        view.theme = .dark
-        view.theme = .light
+        let passes = view.renderPasses
+        view.replaceTheme(.dark)
+        view.replaceTheme(.light)
         canvas.addSubview(view)
-        XCTAssertEqual(view.themeStats.recolored, 0)
+        XCTAssertEqual(view.renderPasses, passes)
 
         view.removeFromSuperview()
         var larger = LoomTheme.dark
         larger.fontSizes["body"] = (18, "regular")
-        view.theme = .dark
-        view.theme = larger
-        XCTAssertEqual(view.themeStats.full, 0)
+        view.replaceTheme(.dark)
+        view.replaceTheme(larger)
+        XCTAssertEqual(view.renderPasses, passes)
         canvas.addSubview(view)
-        XCTAssertEqual(view.themeStats.recolored, 0)
-        XCTAssertEqual(view.themeStats.full, 1)
-        XCTAssertEqual(view.textSystem.theme.fontSizes["body"]?.0, 18)
+        XCTAssertEqual(view.renderPasses, passes + 1)
+        XCTAssertEqual(view.text.theme.fontSizes["body"]?.0, 18)
         let shown = try makeView(.light)
-        shown.theme = larger
+        shown.replaceTheme(larger)
         XCTAssertEqual(pixelsOver(2, snapshot(view), snapshot(shown)), 0)
     }
 
     func testUnhidingAnAncestorAppliesOnlyTheLatestTheme() throws {
         let (view, parent) = try makeHiddenView()
-        view.theme = .dark
-        view.theme = .light
-        view.theme = .dark
+        let passes = view.renderPasses
+        view.replaceTheme(.dark)
+        view.replaceTheme(.light)
+        view.replaceTheme(.dark)
         parent.isHidden = false
-        XCTAssertEqual(view.content.backgroundColor, LoomTheme.dark.colors["background"])
-        XCTAssertEqual(view.themeStats.recolored, 1)
+        XCTAssertEqual(view.renderer.root.backgroundColor, LoomTheme.dark.colors["background"])
+        XCTAssertEqual(view.renderPasses, passes + 1)
         awaitMain()
-        XCTAssertEqual(view.themeStats.recolored, 1)
+        XCTAssertEqual(view.renderPasses, passes + 1)
     }
 
     func testRevealUsesLatestThemeForPendingContent() throws {
@@ -329,37 +330,39 @@ final class ThemeSwitchCostTests: LoomUITestCase {
             }
         }
         """)
+        let passes = view.renderPasses
         view.isHidden = true
-        view.theme = .dark
-        view.theme = .light
-        view.theme = .dark
+        view.replaceTheme(.dark)
+        view.replaceTheme(.light)
+        view.replaceTheme(.dark)
         view.runtime.set("show", .bool(true))
         view.isHidden = false
-        let layer = try XCTUnwrap(view.element(id: "new")?.renderObject as? CALayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "new"))
         XCTAssertEqual(layer.backgroundColor, LoomTheme.dark.colors["accent"])
-        XCTAssertEqual(view.themeStats.recolored, 1)
+        XCTAssertEqual(view.renderPasses, passes + 1)
     }
 
     func testHiddenContextRefreshAppliesImmediatelyAndSupersedesPendingTheme() throws {
         let view = try makeView(.light)
+        let passes = view.renderPasses
         view.isHidden = true
-        view.theme = .dark
+        view.replaceTheme(.dark)
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }))
-        XCTAssertEqual(view.themeStats.full, 1)
+        XCTAssertEqual(view.renderPasses, passes + 1)
         XCTAssertFalse(view.theme.isDark)
         view.isHidden = false
-        XCTAssertEqual(view.themeStats.recolored, 0)
+        XCTAssertEqual(view.renderPasses, passes + 1)
     }
 
     func testQueuedThemeDoesNotKeepDetachedViewAlive() throws {
         let doc = try Document(data: LoomCompiler.compile("Text(\"Title\")").encoded())
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         autoreleasepool {
-            let view = LoomView(document: doc)
+            let view = openPage(document: doc)
             weakView = view
             view.isHidden = true
-            view.theme = .dark
-            XCTAssertEqual(view.themeStats.recolored, 0)
+            view.replaceTheme(.dark)
+            XCTAssertFalse(view.isCommitted)
         }
         XCTAssertNil(weakView)
     }

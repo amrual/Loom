@@ -1,3 +1,4 @@
+#if LOOM_PORTABLE
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -127,3 +128,4 @@ final class ViewPluginTests: XCTestCase {
     }
 #endif
 }
+#endif

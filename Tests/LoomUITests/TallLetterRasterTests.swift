@@ -36,11 +36,11 @@ final class TallLetterRasterTests: XCTestCase {
         return (view, window)
     }
 
-    private func texts(_ view: LoomMacPageView) -> [(id: String, layer: TextLayer, box: TextBox)] {
-        var found: [(id: String, layer: TextLayer, box: TextBox)] = []
+    private func texts(_ view: LoomMacPageView) -> [(element: Element, layer: CALayer, box: TextBox)] {
+        var found: [(element: Element, layer: CALayer, box: TextBox)] = []
         view.tree.forEachDescendant { element in
-            guard let layer = element.renderObject as? TextLayer, let box = element.textLayout as? TextBox else { return }
-            found.append((element.style.id, layer, box))
+            guard element.kind == .text, let layer = view.attachmentLayer(id: element.style.id) else { return }
+            found.append((element, layer, view.text.box(element, maxWidth: element.frame.width)))
         }
         return found
     }
@@ -75,15 +75,17 @@ final class TallLetterRasterTests: XCTestCase {
         defer { window.close() }
         let texts = texts(view)
         XCTAssertEqual(texts.count, 6)
-        for (id, layer, box) in texts {
+        for (element, layer, box) in texts {
+            let id = element.style.id
             XCTAssertGreaterThan(box.outset.height, TextLayer.outset.height, id)
             XCTAssertEqual(box.outset.width, TextLayer.outset.width, id)
-            XCTAssertEqual(layer.rasterOutset, box.outset, id)
             let size = CGSize(width: ceil(layer.bounds.width), height: ceil(layer.bounds.height))
             for scale in [CGFloat(1), 2] {
-                let expected = try whole(box, size: size, scale: scale, inset: layer.inset, align: layer.align)
-                let drawn = try XCTUnwrap(TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: layer.inset, align: layer.align, space: LoomRasterSpace.sRGB))
-                let raster = try XCTUnwrap(TextRasterizer.raster(box, color: color, size: size, scale: scale, inset: layer.inset, align: layer.align, space: LoomRasterSpace.sRGB))
+                let expected = try whole(box, size: size, scale: scale, inset: element.style.padding, align: element.style.textAlign)
+                let drawn = try XCTUnwrap(TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: element.style.padding, align: element.style.textAlign, space: LoomRasterSpace.sRGB))
+                XCTAssertEqual(CGFloat(drawn.width) / scale, size.width + 2 * box.outset.width, id)
+                XCTAssertEqual(CGFloat(drawn.height) / scale, size.height + 2 * box.outset.height, id)
+                let raster = try XCTUnwrap(TextRasterizer.raster(box, color: color, size: size, scale: scale, inset: element.style.padding, align: element.style.textAlign, space: LoomRasterSpace.sRGB))
                 XCTAssertTrue(try centred(drawn, size: size, scale: scale) == expected, "\(id) @\(scale)x drawn whole")
                 XCTAssertTrue(try centred(raster, size: size, scale: scale) == expected, "\(id) @\(scale)x cropped to its ink")
             }
@@ -93,10 +95,10 @@ final class TallLetterRasterTests: XCTestCase {
     func testOrdinaryTextKeepsTheStandardRoom() throws {
         let (view, window) = try render("""
         VStack {
-            Text("Default gjpq ÅÉ")
-            Text("Title").font(size: 22, weight: "bold")
-            Text("Some words that wrap onto several lines in a narrow column").font(size: 13).frame(width: 120)
-            Text { Span("plain "); Span("bold").bold(); Span(" code").background("#ffff00") }
+            Text("Default gjpq ÅÉ").id("default")
+            Text("Title").font(size: 22, weight: "bold").id("title")
+            Text("Some words that wrap onto several lines in a narrow column").font(size: 13).frame(width: 120).id("wrapped")
+            Text { Span("plain "); Span("bold").bold(); Span(" code").background("#ffff00") }.id("rich")
         }
         """)
         defer { window.close() }
@@ -108,8 +110,9 @@ final class TallLetterRasterTests: XCTestCase {
     func testLiveBackingHoldsTallLetters() throws {
         let (view, window) = try render(tall)
         defer { window.close() }
-        for (id, layer, box) in texts(view) {
-            let (frame, at) = TextLayer.liveFrame(box, bounds: layer.bounds, inset: layer.inset, align: layer.align)
+        for (element, layer, box) in texts(view) {
+            let id = element.style.id
+            let (frame, at) = TextLayer.liveFrame(box, bounds: layer.bounds, inset: element.style.padding, align: element.style.textAlign)
             for (line, origin) in zip(box.lines, box.origins) {
                 let ink = box.inkSpan(line, at: origin)
                 XCTAssertLessThanOrEqual(frame.minY, at.y + ink.top + CGFloat(TextBox.inkPad), id)

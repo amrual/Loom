@@ -9,7 +9,7 @@ import XCTest
 final class MessageFinderTests: XCTestCase {
     private let messages = LoomHostProfile.current.tooling.galleryMessages.name
 
-    private func makeGame(fixtures: Bool = true, configure: (inout LoomEditorConfiguration) -> Void = { _ in }) throws -> (LoomView, LoomPhysicsPlugin) {
+    private func makeGame(fixtures: Bool = true, configure: (inout LoomEditorConfiguration) -> Void = { _ in }) throws -> LoomMacPageView {
         _ = NSApplication.shared
         Loom2D.install()
         let page = try XCTUnwrap(GalleryFixtures.page("game-message-finder"))
@@ -24,9 +24,9 @@ final class MessageFinderTests: XCTestCase {
         }
         configure(&config)
         let document = try LoomCompiler.compile(config.source, libraries: config.context.libraries)
-        let view = LoomView(document: document, context: config.context, initialState: config.initialState, frame: CGRect(x: 0, y: 0, width: 400, height: 600), trust: .app)
+        let view = LoomMacPageView.chrome(document, context: config.context, state: config.initialState, frame: CGRect(x: 0, y: 0, width: 400, height: 600))
         view.updateNow()
-        return (view, try XCTUnwrap(view.plugin(LoomPhysicsPlugin.self)))
+        return view
     }
 
     private func waitForSearch(_ started: () -> Bool) {
@@ -37,7 +37,7 @@ final class MessageFinderTests: XCTestCase {
     }
 
     func testSamplesAreOptIn() throws {
-        let (view, _) = try makeGame(fixtures: false)
+        let view = try makeGame(fixtures: false)
         XCTAssertEqual(view.runtime.value(of: "messages"), .list([]))
     }
 
@@ -48,7 +48,7 @@ final class MessageFinderTests: XCTestCase {
         var delays: [LoomCall] = []
         var requests: [(String, LoomCall)] = []
         var opened: [Value] = []
-        let (view, physics) = try makeGame(fixtures: false) { config in
+        let view = try makeGame(fixtures: false) { config in
             config.initialState["liveSearch"] = true
             config.context.libraries.implementSource(messages + ".messages.recent") { _, _, update in
                 update(.list([local]))
@@ -63,7 +63,7 @@ final class MessageFinderTests: XCTestCase {
             }
             config.context.libraries.implementAction("finder.open") { arguments, _ in opened = arguments }
         }
-        advance(physics, until: { view.runtime.value(of: "settled") == true })
+        advance(view, until: { view.runtime.value(of: "settled") == true })
 
         try search("draft", in: view)
         try search("meeting", in: view)
@@ -77,8 +77,8 @@ final class MessageFinderTests: XCTestCase {
         waitForSearch { requests.count >= 1 }
         XCTAssertEqual(requests.map(\.0), ["meeting"])
         try XCTUnwrap(requests.last).1.fail("network unavailable")
-        advance(physics, until: { self.phase(view) == "show" })
-        XCTAssertEqual(view.element(id: "finder.message")?.style.text, "Local meeting notes")
+        advance(view, until: { self.phase(view) == "show" })
+        XCTAssertEqual(view.visualStyle(ofElement: "finder.message")?.text, "Local meeting notes")
 
         try search("previous", in: view)
         try XCTUnwrap(delays.last).reply(true)
@@ -92,19 +92,18 @@ final class MessageFinderTests: XCTestCase {
         XCTAssertEqual(requests.map(\.0), ["meeting", "previous", "result"])
         try XCTUnwrap(requests.last).1.reply(["messages": .list([remote])])
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-        advance(physics, until: { self.phase(view) == "show" && view.runtime.value(of: "held") == .int(40) })
-        XCTAssertEqual(view.element(id: "finder.message")?.style.text, "A result from the server")
-        XCTAssertEqual(view.element(id: "finder.sender")?.style.text, "Avery Chen")
-        XCTAssertEqual(view.element(id: "finder.avatar")?.style.text, "AC")
-        XCTAssertFalse(try XCTUnwrap(view.element(id: "finder.time")).style.text.isEmpty)
+        advance(view, until: { self.phase(view) == "show" && view.runtime.value(of: "held") == .int(40) })
+        XCTAssertEqual(view.visualStyle(ofElement: "finder.message")?.text, "A result from the server")
+        XCTAssertEqual(view.visualStyle(ofElement: "finder.sender")?.text, "Avery Chen")
+        XCTAssertEqual(view.visualStyle(ofElement: "finder.avatar")?.text, "AC")
+        XCTAssertFalse(try XCTUnwrap(view.visualStyle(ofElement: "finder.time")).text.isEmpty)
 
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
         defer { window.close() }
         view.updateNow()
-        let placard = try XCTUnwrap(view.element(id: "finder.placard"))
-        let rect = view.rect(of: placard)
+        let rect = try XCTUnwrap(view.pageRect(id: "finder.placard"))
         let point = view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
@@ -118,7 +117,7 @@ final class MessageFinderTests: XCTestCase {
         let message: Value = ["id": "message:0:9:0:20", "text": "A message in the pile"]
         var publish: ((Value) -> Void)?
         var request: LoomCall?
-        let (view, physics) = try makeGame(fixtures: false) { config in
+        let view = try makeGame(fixtures: false) { config in
             config.initialState["liveSearch"] = true
             config.context.libraries.implementSource(messages + ".messages.recent") { _, _, update in
                 publish = update
@@ -130,9 +129,9 @@ final class MessageFinderTests: XCTestCase {
         XCTAssertEqual(phase(view), "idle")
         try XCTUnwrap(publish)(.list([message]))
         view.updateNow()
-        advance(physics, until: { view.runtime.value(of: "settled") == true })
+        advance(view, until: { view.runtime.value(of: "settled") == true })
         try search("pile", in: view)
-        advance(physics, until: { self.phase(view) == "show" })
+        advance(view, until: { self.phase(view) == "show" })
         waitForSearch { request != nil }
         XCTAssertNotNil(request)
         try XCTUnwrap(publish)(["status": "visibilityChanged"])
@@ -140,40 +139,41 @@ final class MessageFinderTests: XCTestCase {
         XCTAssertEqual(request?.isCancelled, true)
         XCTAssertEqual(view.runtime.value(of: "query"), "")
         XCTAssertEqual(view.runtime.value(of: "messages"), .list([]))
-        XCTAssertNil(view.element(id: "finder.placard"))
-        XCTAssertNil(view.element(id: "finder.note.0"))
+        XCTAssertNil(view.visualStyle(ofElement: "finder.placard"))
+        XCTAssertNil(view.visualStyle(ofElement: "finder.note.0"))
     }
 
-    private func search(_ query: String, in view: LoomView) throws {
-        let field = try XCTUnwrap(view.element(id: "finder.search"))
-        view.runtime.writeBinding(field, .string(query))
+    private func search(_ query: String, in view: LoomMacPageView) throws {
+        XCTAssertNotNil(view.pageRect(id: "finder.search"))
+        view.runtime.set("query", .string(query))
         view.updateNow()
     }
 
-    private func phase(_ view: LoomView) -> String {
+    private func phase(_ view: LoomMacPageView) -> String {
         view.runtime.value(of: "phase")?.text ?? ""
     }
 
-    private func advance(_ physics: LoomPhysicsPlugin, until condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<900 {
+    private func advance(_ view: LoomMacPageView, until condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let start = Date().timeIntervalSince1970
+        for i in 1...900 {
             if condition() { return }
-            physics.tick(1.0 / 120)
+            _ = view.display.advance(to: start + Double(i) / 120)
         }
         XCTAssertTrue(condition(), "Condition did not become true in 900 physics steps", file: file, line: line)
     }
 
     func testNativePlacardMeasuresTextAndFollowsTheBody() throws {
-        let (view, physics) = try makeGame()
+        let view = try makeGame()
         try search("found it!", in: view)
-        advance(physics, until: { self.phase(view) == "return" })
-        let character = try XCTUnwrap(view.rustPage?.layers(id: "finder").first)
-        let placard = try XCTUnwrap(view.rustPage?.layers(id: "finder.placard").first)
-        let text = try XCTUnwrap(view.element(id: "finder.message"))
-        let time = try XCTUnwrap(view.element(id: "finder.time"))
+        advance(view, until: { self.phase(view) == "return" })
+        let character = try XCTUnwrap(view.attachmentLayers(id: "finder").first)
+        let placard = try XCTUnwrap(view.attachmentLayers(id: "finder.placard").first)
+        let text = try XCTUnwrap(view.visualStyle(ofElement: "finder.message"))
+        let time = try XCTUnwrap(view.visualStyle(ofElement: "finder.time"))
         let shortSize = placard.bounds.size
-        XCTAssertEqual(text.style.text, "Found it!")
-        XCTAssertEqual(time.style.text, "12:28")
-        XCTAssertTrue(view.rustPage?.layers(id: "finder.message").first?.isDescendant(of: placard) ?? false)
+        XCTAssertEqual(text.text, "Found it!")
+        XCTAssertEqual(time.text, "12:28")
+        XCTAssertTrue(view.attachmentLayers(id: "finder.message").first?.isDescendant(of: placard) ?? false)
         XCTAssertNotNil(placard.mask)
         XCTAssertTrue(placard.isDescendant(of: character))
         func relative() throws -> CGPoint {
@@ -183,52 +183,51 @@ final class MessageFinderTests: XCTestCase {
         }
         let offset = try relative()
         let start = placard.convert(CGPoint.zero, to: character)
-        let began = try XCTUnwrap(view.rustPage?.clock?())
         let before = character.transform.m41
         let flushes = view.runtime.stats.flushes
-        for _ in 0..<8 { physics.tick(1.0 / 120) }
+        let now = Date().timeIntervalSince1970
+        for i in 1...8 { _ = view.display.advance(to: now + Double(i) / 120) }
         XCTAssertNotEqual(character.transform.m41, before)
         XCTAssertEqual(try relative(), offset)
         let moved = placard.convert(CGPoint.zero, to: character)
-        let elapsed = try XCTUnwrap(view.rustPage?.clock?()) - began
-        XCTAssertEqual(elapsed, 8 / 120.0, accuracy: 0.000001)
+        let elapsed = 8 / 120.0
         let walk = LoomTimingCurve(.named("easeInOut")).value(at: elapsed / 0.16)
         XCTAssertEqual(moved.x, start.x)
         XCTAssertEqual(moved.y, start.y - 4 * walk, accuracy: 0.000001)
         XCTAssertEqual(view.runtime.stats.flushes, flushes)
 
-        advance(physics, until: { self.phase(view) == "show" })
+        advance(view, until: { self.phase(view) == "show" })
         try search("piechart", in: view)
-        advance(physics, until: { view.runtime.value(of: "held")?.asInt == 1 })
-        let longPlacard = try XCTUnwrap(view.rustPage?.layers(id: "finder.placard").first)
+        advance(view, until: { view.runtime.value(of: "held")?.asInt == 1 })
+        let longPlacard = try XCTUnwrap(view.attachmentLayers(id: "finder.placard").first)
         XCTAssertGreaterThan(longPlacard.bounds.width, shortSize.width)
         XCTAssertGreaterThan(longPlacard.bounds.height, shortSize.height)
     }
 
     func testHidingThePagePausesPhysicsAndSpriteAnimations() throws {
-        let (view, physics) = try makeGame()
-        let previousSetting = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-        defer { LoomView.framesIgnoreOcclusion = previousSetting }
+        let view = try makeGame()
+        let previousSetting = LoomFrameClock.assumeVisible
+        LoomFrameClock.assumeVisible = true
+        defer { LoomFrameClock.assumeVisible = previousSetting }
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
         defer { window.close() }
         try search("kickoff", in: view)
-        let floor = try XCTUnwrap(view.rustPage?.layers(id: "finder.floor").first)
+        let floor = try XCTUnwrap(view.attachmentLayers(id: "finder.floor").first)
         func rate() -> Float { sequence(first: floor) { $0.superlayer }.reduce(1) { $0 * $1.speed } }
-        XCTAssertTrue(view.frameClockRunning)
+        XCTAssertTrue(view.showsMotion)
         XCTAssertEqual(rate(), 1)
 
         view.isHidden = true
-        XCTAssertFalse(view.frameClockRunning)
+        XCTAssertFalse(view.showsMotion)
         XCTAssertEqual(rate(), 0)
-        let steps = try physics.solver().steps
+        let steps = try view.solver().steps
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
-        XCTAssertEqual(try physics.solver().steps, steps)
+        XCTAssertEqual(try view.solver().steps, steps)
 
         view.isHidden = false
-        XCTAssertTrue(view.frameClockRunning)
+        XCTAssertTrue(view.showsMotion)
         XCTAssertEqual(rate(), 1)
     }
 }

@@ -24,48 +24,21 @@ private final class FakeInput: LoomNativeTextInput {
 }
 
 final class LazyTextFieldTests: LoomUITestCase {
-    private var previews: [String] = []
-
     private func context(lazy: Bool) -> LoomUIContext {
         var context = LoomUIContext(theme: .light, localize: { $0 })
+        guard !lazy else { return context }
         context.nativeControls = [.textField]
         context.makeNativeControl = { element, _ in element.kind == .textField ? FakeInput() : nil }
-        if lazy {
-            context.previewNativeControl = { [weak self] element, size, scale in
-                self?.previews.append(element.style.text.isEmpty ? element.style.placeholder : element.style.text)
-                if element.style.text == "declined" { return nil }
-                let frame = CGRect(origin: .zero, size: size).insetBy(dx: -5, dy: -8)
-                let ctx = CGContext(data: nil, width: Int(frame.width * scale), height: Int(frame.height * scale), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)
-                return LoomNativePreview(frame: frame, image: ctx?.makeImage())
-            }
-        }
         return context
     }
 
-    func makeView(lazy: Bool = true) throws -> (LoomView, NSWindow) {
+    func makeView(lazy: Bool = true) throws -> (LoomMacPageView, NSWindow) {
         let doc = try LoomCompiler.compile(Self.fixture("lazy-fields"))
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let view = LoomView(document: doc, context: context(lazy: lazy), frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = openPage(document: doc, context: context(lazy: lazy), frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         window.contentView = view
         view.updateNow()
         return (view, window)
-    }
-
-    func fieldLayer(_ view: LoomView, _ id: String) -> FieldLayer? {
-        view.element(id: id)?.renderObject as? FieldLayer
-    }
-
-    func testAFieldWhosePreviewIsDeclinedGetsTheNativeControlAndLosesItsOldPreview() throws {
-        FakeInput.created = 0
-        let (view, window) = try makeView()
-        defer { window.close() }
-        XCTAssertNotNil(fieldLayer(view, "a")?.previewFrame)
-        view.runtime.set("a", .string("declined"))
-        view.updateNow()
-        XCTAssertNil(fieldLayer(view, "a")?.previewFrame, "a preview the control can't match is removed, not left under the native view")
-        XCTAssertNil(fieldLayer(view, "a")?.preview)
-        XCTAssertEqual(FakeInput.created, 1, "the field falls back to its native control")
-        XCTAssertNotNil(fieldLayer(view, "b")?.previewFrame, "other fields keep their previews")
     }
 
     func testFieldsAreDrawnUntilFocused() throws {
@@ -74,13 +47,13 @@ final class LazyTextFieldTests: LoomUITestCase {
         defer { window.close() }
         XCTAssertEqual(FakeInput.created, 0)
         XCTAssertTrue(view.subviews.isEmpty)
-        XCTAssertEqual(previews.sorted(), ["hello", "second"])
-        XCTAssertNotNil(fieldLayer(view, "a")?.previewFrame)
+        XCTAssertEqual(view.elements(where: { $0.kind == .textField }).map { $0.style.text.isEmpty ? $0.style.placeholder : $0.style.text }, ["hello", "second"])
+        XCTAssertNotNil(view.pageRect(id: "a"))
         XCTAssertTrue(view.hasTextInput)
         XCTAssertEqual(FakeInput.created, 0)
         view.runtime.set("a", .string("changed"))
         view.updateNow()
-        XCTAssertEqual(previews.last, "changed")
+        XCTAssertEqual(view.element(id: "a")?.style.text, "changed")
         XCTAssertEqual(FakeInput.created, 0)
     }
 
@@ -102,32 +75,31 @@ final class LazyTextFieldTests: LoomUITestCase {
         let (view, window) = try makeView()
         defer { window.close() }
         XCTAssertTrue(view.focusField(id: "b"))
-        XCTAssertEqual(FakeInput.created, 1)
-        XCTAssertEqual(view.subviews.count, 1)
-        XCTAssertNil(fieldLayer(view, "b")?.previewFrame)
-        XCTAssertNotNil(fieldLayer(view, "a")?.previewFrame)
-        let field = try XCTUnwrap(view.subviews.first as? NSTextField)
-        XCTAssertTrue(window.firstResponder === field || window.firstResponder === field.currentEditor())
+        XCTAssertEqual(view.focusedFieldId, "b")
+        XCTAssertTrue(window.firstResponder === view)
+        XCTAssertTrue(view.subviews.isEmpty)
+        XCTAssertNotNil(view.pageRect(id: "a"))
         view.runtime.set("b", .string("typed"))
         view.updateNow()
-        XCTAssertEqual(field.stringValue, "typed")
-        XCTAssertEqual(FakeInput.created, 1)
-        XCTAssertNil(fieldLayer(view, "b")?.previewFrame)
+        var active = view.editing?.body
+        XCTAssertEqual(active?.text(), "typed")
+        XCTAssertEqual(view.focusedFieldId, "b")
+        XCTAssertEqual(FakeInput.created, 0)
     }
 
     func testFirstResponderShakeAndThemeKeepCreatedFields() throws {
         FakeInput.created = 0
-        let (view, window) = try makeView()
+        let (view, window) = try makeView(lazy: false)
         defer { window.close() }
         let first = try XCTUnwrap(view.firstTextInputResponder() as? NSTextField)
         XCTAssertEqual(first.stringValue, "hello")
-        XCTAssertEqual(FakeInput.created, 1)
-        view.shake(id: "b")
         XCTAssertEqual(FakeInput.created, 2)
-        view.theme = .dark
+        view.shake(id: "b", silent: true)
         XCTAssertEqual(FakeInput.created, 2)
-        XCTAssertNil(fieldLayer(view, "a")?.previewFrame)
-        XCTAssertNil(fieldLayer(view, "b")?.previewFrame)
+        view.replaceTheme(.dark)
+        XCTAssertEqual(FakeInput.created, 2)
+        XCTAssertTrue(view.nativeView(id: "a") === first)
+        XCTAssertNotNil(view.nativeView(id: "b"))
     }
 
     func testClickOnDrawnFieldCreatesItWithoutSubmitting() throws {
@@ -136,19 +108,19 @@ final class LazyTextFieldTests: LoomUITestCase {
         defer { window.close() }
         var emitted: [String] = []
         view.onEmit = { name, _ in emitted.append(name) }
-        let layer = try XCTUnwrap(fieldLayer(view, "a"))
-        let frame = try XCTUnwrap(layer.previewFrame)
-        let p = layer.convert(CGPoint(x: frame.midX, y: frame.midY), to: view.content)
-        XCTAssertNotNil(view.lazyField(at: p))
-        XCTAssertEqual(view.resolvedCursor(at: p), .iBeam)
+        let frame = try XCTUnwrap(view.pageRect(id: "a"))
+        let p = CGPoint(x: frame.midX, y: frame.midY)
+        XCTAssertNil(view.focusedFieldId)
+        var pointer = view.session.handle?.observe([.string("cursor"), .double(p.x), .double(p.y), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
+        XCTAssertEqual(pointer?.text(), "iBeam")
         let location = view.convert(p, to: nil)
         let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
         NSApp.postEvent(up, atStart: false)
         view.mouseDown(with: down)
-        XCTAssertEqual(FakeInput.created, 1)
+        XCTAssertEqual(FakeInput.created, 0)
         XCTAssertEqual(emitted, [])
-        XCTAssertNil(view.lazyField(at: p))
+        XCTAssertEqual(view.focusedFieldId, "a")
     }
 
     func testWithoutPreviewFieldsAreCreatedAtOnce() throws {
@@ -164,39 +136,33 @@ final class LazyTextFieldTests: LoomUITestCase {
         let colored = try Self.fixture("lazy-fields-color")
         let doc = try LoomCompiler.compile(colored)
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        var seen: [ColorRef?] = []
-        var ctx = context(lazy: true)
-        ctx.previewNativeControl = { element, size, scale in
-            seen.append(element.effectiveForeground)
-            let frame = CGRect(origin: .zero, size: size).insetBy(dx: -5, dy: -8)
-            let cg = CGContext(data: nil, width: Int(frame.width * scale), height: Int(frame.height * scale), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)
-            return LoomNativePreview(frame: frame, image: cg?.makeImage())
-        }
-        let view = LoomView(document: doc, context: ctx, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = openPage(document: doc, context: context(lazy: true), frame: window.contentView!.bounds)
         window.contentView = view
         view.updateNow()
         defer { window.close() }
-        XCTAssertEqual(seen, [.token("text")])
+        XCTAssertEqual(view.element(id: "a")?.effectiveForeground, .token("text"))
         XCTAssertEqual(FakeInput.created, 0)
+        let before = try pixels(view)
         view.runtime.set("bad", .bool(true))
         view.updateNow()
-        XCTAssertEqual(seen, [.token("text"), .token("red")])
+        XCTAssertEqual(view.element(id: "a")?.effectiveForeground, .token("red"))
+        XCTAssertNotEqual(try pixels(view), before)
         XCTAssertEqual(FakeInput.created, 0)
     }
 }
 
 extension EngineLeakTests {
     func testLazyTextFieldsAndTheirNativeControlsAreFreed() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakField: NSView?
-        weak var weakLayer: FieldLayer?
+        weak var weakLayer: CALayer?
         try autoreleasepool {
             let lab = LazyTextFieldTests()
-            let (view, window) = try lab.makeView()
+            let (view, window) = try lab.makeView(lazy: false)
             XCTAssertTrue(view.focusField(id: "a"))
             weakView = view
             weakField = view.subviews.first
-            weakLayer = lab.fieldLayer(view, "b")
+            weakLayer = view.layer
             window.makeFirstResponder(nil)
             window.contentView = nil
             window.close()

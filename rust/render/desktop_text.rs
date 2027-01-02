@@ -571,7 +571,7 @@ pub(super) fn kerning(request: &TextRequest<'_>) -> f32 {
         .clamp(-100., 100.) as f32
 }
 
-type MediaSource = extern "C" fn(u64, u32, u32, u32, char_p::Raw, f64, f64, f64, f64, bool);
+pub(super) type MediaSource = extern "C" fn(u64, u32, u32, u32, char_p::Raw, f64, f64, f64, f64, bool);
 type MediaFrame = (u32, Frame, u32);
 
 thread_local! {
@@ -579,7 +579,6 @@ thread_local! {
     static ANSWERS: std::cell::RefCell<Vec<Option<MediaFrame>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-#[ffi_export]
 pub fn loom_host_page_inline_media(source: Option<MediaSource>) {
     MEDIA.set(source);
     crate::desktop::media::named_pictures::loom_host_page_registered_image_changed();
@@ -640,6 +639,7 @@ fn inline_names_wait_for_the_provider_to_announce_a_change() {
     MEDIA.set(previous);
 }
 
+#[derive(Clone)]
 pub(super) struct Reel {
     pub at: usize,
     pub name: String,
@@ -648,6 +648,14 @@ pub(super) struct Reel {
 }
 
 impl InlineMedia {
+    pub(super) fn from_reels(identity: u64, reels: Vec<Reel>) -> Self {
+        Self { identity, tint: 0, items: Vec::new(), frames: Vec::new(), fallback: Default::default(), reels }
+    }
+
+    pub(super) fn only_reels(&self) -> Option<&[Reel]> {
+        (self.items.is_empty() && !self.reels.is_empty()).then_some(&self.reels)
+    }
+
     pub(super) fn reels(&self) -> (u64, &[Reel]) {
         (self.identity, &self.reels)
     }
@@ -712,8 +720,12 @@ impl InlineMedia {
         if !media.items.is_empty() || !media.reels.is_empty() {
             mounted.push(media);
         }
-        let missing = requests.into_iter().zip(&frames).filter_map(|(request, frame)| frame.is_none().then_some(request)).collect();
-        let mut answers = loom_render::page_images::PageImages::resolve_inline(missing, resolve)?.into_iter();
+        let missing: Vec<_> = requests.into_iter().zip(&frames).filter_map(|(request, frame)| frame.is_none().then_some(request)).collect();
+        let mut answers = if missing.is_empty() {
+            Vec::new().into_iter()
+        } else {
+            loom_render::page_images::PageImages::resolve_inline(missing, resolve)?.into_iter()
+        };
         for (picture, frame) in pictures.iter_mut().zip(frames) {
             if let Some((handle, frame, _)) = frame {
                 if handle == 0 { continue; }
@@ -760,13 +772,12 @@ pub struct PageTextImage {
     pub covered: bool,
 }
 
-type ImagesAsk = extern "C" fn(char_p::Raw, u64, PageTextImageRequest);
+pub(super) type ImagesAsk = extern "C" fn(char_p::Raw, u64, PageTextImageRequest);
 thread_local! {
     static IMAGES: std::cell::Cell<Option<ImagesAsk>> = const { std::cell::Cell::new(None) };
     static HELD: std::cell::RefCell<Option<HostImages>> = const { std::cell::RefCell::new(None) };
 }
 
-#[ffi_export]
 pub fn loom_host_page_text_images_source(source: Option<ImagesAsk>) {
     super::answer_pages();
     IMAGES.set(source);

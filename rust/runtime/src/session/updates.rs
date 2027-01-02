@@ -1,6 +1,7 @@
 use super::*;
 use crate::dependencies::{Reads, Source};
 use crate::document::Instruction;
+use std::borrow::Cow;
 
 pub(super) enum Write<'a> {
     Direct(Input<'a>),
@@ -118,6 +119,23 @@ impl FrameState {
     }
 }
 
+fn retain_consumers(mut ids: Cow<'_, [usize]>, mut keep: impl FnMut(usize) -> bool) -> Cow<'_, [usize]> {
+    let Cow::Borrowed(slice) = ids else {
+        ids.to_mut().retain(|&id| keep(id));
+        return ids;
+    };
+    let mut rest = slice.iter().copied();
+    let Some(first) = rest.position(&mut keep) else { return Cow::Borrowed(&[]) };
+    let Some(more) = rest.position(|id| !keep(id)) else { return Cow::Borrowed(&slice[first..]) };
+    let run = &slice[first..=first + more];
+    let Some(next) = rest.find(|&id| keep(id)) else { return Cow::Borrowed(run) };
+    let mut out = Vec::with_capacity(run.len() + 1 + rest.len());
+    out.extend_from_slice(run);
+    out.push(next);
+    out.extend(rest.filter(|&id| keep(id)));
+    Cow::Owned(out)
+}
+
 impl Turn<'_, '_> {
     pub(super) fn update_written(&mut self, tree: &FrameState) -> Option<Update> {
         let mut written = self.state.written.clone();
@@ -151,7 +169,9 @@ impl Turn<'_, '_> {
         }
         let mut ids = tree.dependencies.affected_by(written);
         if let Some(changes) = parts::Changes::new(written, before, &self.state.slots) {
-            ids.to_mut().retain(|&id| changes.reaches_target(self.values(), &self.doc.program, tree, tree.dependencies.consumer(id)));
+            ids = retain_consumers(ids, |id| {
+                changes.reaches_target(self.values(), &self.doc.program, tree, tree.dependencies.consumer(id))
+            });
         }
         let mut update = Update {
             values: Vec::with_capacity(ids.len()),
@@ -271,6 +291,27 @@ impl Write<'_> {
                 turn.state.reads.clear();
                 turn.eval(expression, &locals)
             }
+        }
+    }
+}
+
+#[test]
+fn filtering_consumers_borrows_one_run_and_visits_each_id_once() {
+    let ids = [4, 1, 3, 0, 5, 2];
+    for mask in 0..1u32 << ids.len() {
+        let keep = |id: usize| mask & (1u32 << id) != 0;
+        let expected: Vec<_> = ids.iter().copied().filter(|&id| keep(id)).collect();
+        let contiguous = expected.is_empty() || ids.windows(expected.len()).any(|run| run == expected);
+        for input in [Cow::Borrowed(ids.as_slice()), Cow::Owned(ids.to_vec())] {
+            let borrowed = matches!(input, Cow::Borrowed(_));
+            let mut visited = Vec::new();
+            let result = retain_consumers(input, |id| {
+                visited.push(id);
+                keep(id)
+            });
+            assert_eq!(visited, ids);
+            assert_eq!(result.as_ref(), expected.as_slice());
+            assert_eq!(matches!(result, Cow::Borrowed(_)), borrowed && contiguous);
         }
     }
 }

@@ -7,7 +7,7 @@ import XCTest
 
 final class LoomContextInkTests: XCTestCase {
     func testArtworkImageUsesOnlyTheNamedSubtree() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         ZStack(alignment: .topLeading) {
             Rect().fill("#00ff00").frame(width: 240, height: 140)
             ZStack(alignment: .topLeading) {
@@ -326,7 +326,7 @@ final class LoomContextInkTests: XCTestCase {
         var theme = LoomTheme.light
         theme.colors["testAccent"] = accent.cgColor
         let bounds = CGRect(x: 0, y: 0, width: 72, height: 40)
-        let view = LoomView(document: document, theme: theme, frame: bounds, trust: .app, usesContextInk: true)
+        let view = openPage(document: document, theme: theme, frame: bounds, trust: .app, usesContextInk: true)
         for scale: CGFloat in [1, 2] {
             let expected = try pixels(scale: scale) { _ in
                 accent.setFill()
@@ -355,7 +355,7 @@ final class LoomContextInkTests: XCTestCase {
         var theme = LoomTheme.light
         theme.colors["testAccent"] = accent.cgColor
         let bounds = CGRect(x: 0, y: 0, width: 72, height: 40)
-        let view = LoomView(document: document, theme: theme, frame: bounds, trust: .app, usesContextInk: true)
+        let view = openPage(document: document, theme: theme, frame: bounds, trust: .app, usesContextInk: true)
         let font = theme.font(FontSpec(style: "body"))
         let expected = try pixels(scale: 2) { _ in
             NSAttributedString(string: "Hi", attributes: [.font: font, .foregroundColor: accent]).draw(at: CGPoint(x: 4, y: 6))
@@ -771,7 +771,7 @@ final class LoomContextInkTests: XCTestCase {
         var theme = LoomTheme.light
         theme.colors["testAccent"] = accent.cgColor
         let bounds = CGRect(x: 0, y: 0, width: 72, height: 40)
-        let view = LoomView(document: document, theme: theme, frame: bounds, trust: .app, usesContextInk: true)
+        let view = openPage(document: document, theme: theme, frame: bounds, trust: .app, usesContextInk: true)
         let ink = LoomContextInk(document: document)
         ink.prepare(state: [:], size: bounds.size, theme: theme)
         let expected = try pixels(scale: 2) { _ in view.draw(bounds) }
@@ -783,7 +783,7 @@ final class LoomContextInkTests: XCTestCase {
         ink.prepare(state: [:], size: bounds.size, theme: theme, fonts: ["body": wide])
         var wideTheme = theme
         wideTheme.nativeFonts["body"] = wide
-        let wideView = LoomView(document: document, theme: wideTheme, frame: bounds, trust: .app, usesContextInk: true)
+        let wideView = openPage(document: document, theme: wideTheme, frame: bounds, trust: .app, usesContextInk: true)
         let wideExpected = try pixels(scale: 2) { _ in wideView.draw(bounds) }
         XCTAssertNotEqual(wideExpected, expected)
         XCTAssertEqual(try pixels(scale: 2) { context in XCTAssertTrue(ink.draw(in: context, dirtyRect: bounds)) }, wideExpected)

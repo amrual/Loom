@@ -8,7 +8,7 @@ use crate::{
         batch::{Change, Input, TimedInput},
         characters::AsciiCharacters,
         focus::field_id,
-        input_keys::{documented_key, field_key_code, modifier_names, shortcut, shortcut_keys},
+        input_keys::{System, documented_key, field_key_code, modifier_names, shortcut, shortcut_keys},
         keyboard::{COMMAND, CONTROL, KeyResult, OPTION, REPEAT, SHIFT, focused_key},
         widgets::Kind as ControlKind,
     },
@@ -63,7 +63,6 @@ impl Page<'_> {
     fn asks_for_focus(&self, field: u32) -> bool {
         let current = field_id(&self.session, field).ok().flatten();
         self.session.effects().iter().any(|effect| match (self.session.effect_function_name(effect), effect) {
-            (Some("ui.unfocus"), _) => true,
             (Some("ui.focus"), Effect::Action { args, .. }) => {
                 let values = self.session.values();
                 let wanted = args.first().and_then(|&value| match value {
@@ -183,7 +182,9 @@ impl Page<'_> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<bool> {
-        let (mods, count) = modifier_args(flags);
+        let system = self.interaction.as_ref().and_then(|state| state.typing_system);
+        let stands_for_control = flags & CONTROL != 0 && system.is_some_and(|system| system != System::Mac);
+        let (mods, count) = modifier_args(if stands_for_control { flags & !COMMAND } else { flags });
         let mods = &mods[..count];
         let repeated = flags & REPEAT != 0;
         let direct = !repeated;
@@ -439,7 +440,7 @@ impl Page<'_> {
             || super::typing_lines(&self.session, node.kind, props).1;
         let send = key_name == "return"
             && super::sends_with_command(self.session.values(), props).filter(|_| !secret).map_or_else(
-                || flags & (SHIFT | OPTION) == 0 || flags & (CONTROL | COMMAND) != 0,
+                || flags & (SHIFT | OPTION) == 0 || flags & COMMAND != 0,
                 |command| crate::controls::typing::submits_with(command, flags),
             );
         if self.offers_key(key_name, Some(instance), send, flags, surface, host)? {

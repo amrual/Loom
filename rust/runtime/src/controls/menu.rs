@@ -19,6 +19,10 @@ pub struct MenuEntry<'a> {
 }
 
 impl MenuEntry<'_> {
+    pub(super) fn matches_key(&self, key: &str) -> bool {
+        self.selectable() && self.enabled && equal(self.equivalent, key)
+    }
+
     fn selectable(&self) -> bool {
         !self.separator && !self.inert
     }
@@ -60,7 +64,7 @@ pub fn step(
 pub fn equivalent(entries: &[MenuEntry<'_>], key: &str) -> Option<usize> {
     entries
         .iter()
-        .rposition(|e| e.selectable() && e.enabled && e.equivalent == key)
+        .rposition(|e| e.matches_key(key))
 }
 
 fn return_selection(
@@ -334,7 +338,8 @@ impl MenuKeyboard {
             return Ok(MenuAction::Shortcut(shortcut));
         }
         if key.flags & COMMAND == 0 {
-            let punctuation = matches!(key.characters, "-" | "." | "'" | "’") && !self.query.is_empty();
+            let punctuation = !self.query.is_empty()
+                && (key.characters == "’" || matches!(key.characters.as_bytes(), [c] if c.is_ascii_punctuation()));
             let typed = if punctuation {
                 key.characters
             } else if key.name == "space" && !self.query.is_empty() {

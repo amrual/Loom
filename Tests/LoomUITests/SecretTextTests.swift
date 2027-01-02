@@ -17,16 +17,16 @@ final class SecretTextTests: LoomUITestCase {
     on paste(id, text) { pasted = pasted + [text] }
     """
 
-    private func make(_ source: String) throws -> (NSWindow, LoomView) {
+    private func make(_ source: String) throws -> (NSWindow, LoomMacPageView) {
         let doc = try LoomCompiler.compile(source)
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
         window.contentView = view
         return (window, view)
     }
 
-    private func box(_ view: LoomView, _ id: String) throws -> TextBox? {
-        try XCTUnwrap(view.element(id: id)).textLayout as? TextBox
+    private func box(_ view: LoomMacPageView, _ id: String) throws -> TextBox? {
+        view.text.box(try XCTUnwrap(view.element(id: id)), maxWidth: view.bounds.width)
     }
 
     func testTheHostTextLaysOutAndRedrawsWithoutEnteringTheDocument() throws {
@@ -96,9 +96,9 @@ final class SecretTextTests: LoomUITestCase {
         let before = LoomSharedTextBoxes.shared.count
         view.setSecretText("abandon-secret-word", for: "phrase.0")
         view.updateNow()
-        let key = view.textSystem.box(try XCTUnwrap(view.element(id: "word")), maxWidth: 400).key
+        let key = view.text.box(try XCTUnwrap(view.element(id: "word")), maxWidth: 400).key
         XCTAssertTrue(key.secret)
-        XCTAssertTrue(view.textSystem.cachedBoxes(key, \.isEmpty))
+        XCTAssertTrue(view.text.cachedBoxes(key, \.isEmpty))
         XCTAssertEqual(LoomSharedTextBoxes.shared.count, before)
         w.close()
     }
@@ -140,7 +140,11 @@ final class SecretTextTests: LoomUITestCase {
         XCTAssertFalse(items.contains { ($0["text"] as? String)?.contains("abandon") == true })
         XCTAssertNil(view.findTappable("abandon"))
         XCTAssertNil(view.findTappable("3. abandon"))
-        if !NSWorkspace.shared.isVoiceOverEnabled { XCTAssertFalse(try XCTUnwrap(view.spokenTree(at: nil, sensitive: false)).rows.contains { $0.0.node == chip.node && !$0.2.label.isEmpty }) }
+        if !NSWorkspace.shared.isVoiceOverEnabled {
+            let identity = try XCTUnwrap(view.read.elements.first { $0.value === chip }?.key)
+            _ = try XCTUnwrap(view.accessibilityChildren())
+            XCTAssertFalse(view.spokenParts.values.contains { $0.rustItem?.identity == identity && $0.rustInfo?.label.isEmpty == false })
+        }
         w.close()
     }
 }

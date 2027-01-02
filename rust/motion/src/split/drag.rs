@@ -17,7 +17,7 @@ pub struct Drag {
 pub struct Dragged {
     pub is_held: bool,
     pub resizes: bool,
-    pub point: Point,
+    pub x: f64,
 }
 
 #[derive(Debug, Default)]
@@ -45,18 +45,15 @@ impl Split {
         self.columns.handle
     }
 
-    pub fn resize_point(&self, point: Point) -> Point {
-        if !self.list_on_right() {
-            return point;
-        }
-        Point { x: self.host.size.width - point.x, y: point.y }
+    pub fn resize_x(&self, x: f64) -> f64 {
+        if self.list_on_right() { self.host.size.width - x } else { x }
     }
 
-    pub fn resize_cursor(&self, point: Point) -> (bool, bool) {
+    pub fn resize_cursor(&self, x: f64) -> (bool, bool) {
         let offers_cursor = self
             .host
             .column_minimums
-            .is_none_or(|minimums| !self.host.folds && self.host.size.width - point.x > minimums.content);
+            .is_none_or(|minimums| !self.host.folds && self.host.size.width - x > minimums.content);
         let points_left = (self.mode == Mode::Minimized) == self.list_on_right();
         (offers_cursor, points_left)
     }
@@ -77,7 +74,7 @@ impl Split {
         if resizes {
             self.push(Step::BeginResize);
         }
-        Dragged { is_held: true, resizes, point: self.resize_point(point) }
+        Dragged { is_held: true, resizes, x: self.resize_x(point.x) }
     }
 
     pub(super) fn folds_at(&self, x: f64) -> Option<bool> {

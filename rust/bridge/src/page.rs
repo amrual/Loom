@@ -256,6 +256,15 @@ impl LivePage {
         (moving || animating || self.media.playback.held(), due.min(rest))
     }
 
+    fn with_pins_wait(&self, (moving, due): (bool, f64), turns: bool) -> (bool, f64) {
+        let (animating, rest) = self.pins.as_deref().map_or((false, f64::INFINITY), pins::Pins::schedule);
+        if turns {
+            (moving || animating, due.min(rest).min(self.media.playback.release_at()))
+        } else {
+            (moving || animating || self.media.playback.held(), due.min(rest))
+        }
+    }
+
     #[inline(never)]
     fn boxed(mut page: Box<Page<'static>>, surface: Surface, metrics: Measurements, library: std::sync::Arc<library::Library>) -> Box<Self> {
         let code = code::editor(page.session());
@@ -359,7 +368,7 @@ pub fn media_played(id: u64, instance: u32, event: loom_motion::MediaEvent) {
 }
 
 pub use pointer::{window_finger, window_pointer, window_scroll};
-pub use holder::{Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, place_spoken, scroll_places};
+pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, place_spoken, scroll_places};
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
 
@@ -425,6 +434,8 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         rests: flags & 256 != 0,
         host_window_input: flags & 16777216 != 0,
         host_row_tracks: flags & (1 << 25) != 0,
+        forbids_selection: flags & (1 << 29) != 0,
+        guards_private: flags & (1 << 30) != 0,
         fields: fields(value, flags & 128 != 0)?,
         indicator: indicator(value)?,
         row_keep: match row_keep {
@@ -2484,6 +2495,7 @@ fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide) -> Option<
     Some(bytes.first() == Some(&1))
 }
 
+#[cfg(test)]
 pub(crate) fn slide_due(id: u64, now: f64) -> Option<(bool, u64)> {
     let handle = find::<PageHandle>(id)?;
     let guard = handle.try_lock().ok()?;
@@ -2921,73 +2933,6 @@ fn write_pointer(
     (!events.is_empty()).then_some(())
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub(crate) struct SceneClock {
-    time: f64,
-    tick: f64,
-    fixed: f64,
-}
-
-impl SceneClock {
-    pub(crate) fn read(s: &loom_runtime::page::Snapshot<'_, '_>, takes_tick: bool, now: f64) -> Self {
-        let tick = takes_tick.then(|| {
-            if s.session.has_scene() { s.session.scene_clock(true) } else { s.display.drawing()?.take_physics_tick() }
-        });
-        Self {
-            time: s.session.scene_clock(false).unwrap_or(0.),
-            tick: tick.flatten().unwrap_or(0.),
-            fixed: s.session.scene_fixed(now).unwrap_or(0.),
-        }
-    }
-}
-
-pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
-    bytes(|| {
-        let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.try_lock().ok()?;
-        let mut out = frame::Writer(Vec::new());
-        write_pointer(&mut out, &mut guard.as_mut()?.page, phase, x, y)?;
-        Some(out.0)
-    })
-}
-
-pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
-    bytes(|| packet(data?, |request| {
-        let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
-        if matches!(*name, "p2d.keys" | "g3d.keys") {
-            return with_page_snapshot(id, |page| scene_keys::command(page, name, args))?;
-        }
-        with_page_snapshot(id, |snapshot| {
-            if !*action && *name == "p2d.events" {
-                let events = snapshot.display.drawing()?.physics_events(args);
-                let mut writer = frame::Writer(Vec::new());
-                writer.byte(6)?;
-                writer.count(events.len())?;
-                for (name, ids, value) in events {
-                    writer.byte(6)?;
-                    writer.count(1 + ids.len() + usize::from(value.is_some()))?;
-                    writer.byte(5)?;
-                    writer.string(name)?;
-                    for id in ids {
-                        writer.byte(5)?;
-                        writer.string(&id)?;
-                    }
-                    if let Some(v) = value {
-                        writer.byte(4)?;
-                        writer.floats(&[v])?;
-                    }
-                }
-                return Some(writer.0);
-            }
-            snapshot.session.scene_call(name, args, *action, |values, value| {
-                let mut out = frame::Writer(Vec::new());
-                out.value(values, value, 0)?;
-                Some(out.0)
-            }).ok().flatten()
-        }).flatten()
-    }))
-}
 
 pub(crate) fn follow_split(id: u64, split: u64) {
     if let Some(handle) = find::<PageHandle>(id)
@@ -3039,8 +2984,21 @@ pub fn page_wait(id: u64, host_time: f64, turns: bool) -> Option<f64> {
     if live.page.effect_needs_turn(crate::reels::effect_needs_turn) {
         return Some(0.);
     }
-    let (moving, due) = live.with_pins(live.page.schedule_without(turns));
-    Some(if moving || crate::split::moves(live.split) { 0. } else { (due + clock - host_time).max(0.) })
+    let (moving, due) = live.with_pins_wait(live.page.schedule_without(turns), turns);
+    let nav = live.screen_stack.as_ref().is_some_and(|nav| nav.turning());
+    Some(if moving || nav || crate::split::moves(live.split) { 0. } else { (due + clock - host_time).max(0.) })
+}
+
+pub fn settling_edge(id: u64) -> Option<(f64, f64, loom_motion::GlidePlan, f64, bool)> {
+    let handle = find::<PageHandle>(id)?;
+    let guard = handle.try_lock().ok()?;
+    let live = guard.as_ref()?;
+    let (offset, limit, plan, now, sole) = live.page.settling_edge()?;
+    let animating = live.pins.as_deref().is_some_and(|pins| pins.schedule().0)
+        || live.screen_stack.as_ref().is_some_and(|nav| nav.turning())
+        || crate::split::moves(live.split)
+        || live.page.effect_needs_turn(crate::reels::effect_needs_turn);
+    Some((offset, limit, plan, now, sole && !animating))
 }
 
 #[cfg(test)]

@@ -128,9 +128,9 @@ final class InterfaceDirectionTests: HeldMotionTestCase {
 
     func testAnOpenSplitMovesItsListToTheOtherSide() {
         let list = Pane(), chat = Pane(), split = LoomSplit(frame: CGRect(x: 0, y: 0, width: 1000, height: 300))
-        split.setProportion(LoomSplitProportion(min: 650, max: 1250), state: .dual)
-        split.insert(pane: list, proportion: LoomSplitProportion(min: 300, max: 300), at: 0)
-        split.insert(pane: chat, proportion: LoomSplitProportion(min: 380, max: .greatestFiniteMagnitude), at: 1)
+        split.setRange(min: 650, max: 1250, state: .dual)
+        split.insert(pane: list, min: 300, max: 300, at: 0)
+        split.insert(pane: chat, min: 380, at: 1)
         split.layout()
         for (rightToLeft, x) in [(true, CGFloat(700)), (false, 0)] {
             LoomView.setInterfaceRightToLeft(rightToLeft)

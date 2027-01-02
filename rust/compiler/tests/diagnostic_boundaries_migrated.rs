@@ -416,6 +416,8 @@ fn a_control_bound_to_a_state_of_another_type_is_reported() {
     for (view, expected, at) in [
         ("Toggle(isOn: $count)", "expected bool, got int", 18),
         ("Toggle($name)", "expected bool, got string", 12),
+        ("RadioButton(isOn: $count)", "expected bool, got int", 23),
+        ("RadioButton($name)", "expected bool, got string", 17),
         ("TextField(\"Age\", text: $count)", "expected string, got int", 28),
         ("SearchField(\"Find\", text: $open)", "expected string, got bool", 31),
         ("Slider(value: $name)", "expected number, got string", 19),
@@ -428,7 +430,7 @@ fn a_control_bound_to_a_state_of_another_type_is_reported() {
         trust: Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false,
     };
     for view in [
-        "Toggle(isOn: $open)", "Toggle($open)", "Toggle(isOn: $loose)", "Toggle(isOn: $plain)", "Row(on: $open)", "Entry(value: $name)", "Entry(value: $open, kind: \"switch\")",
+        "Toggle(isOn: $open)", "Toggle($open)", "Toggle(isOn: $loose)", "Toggle(isOn: $plain)", "RadioButton(isOn: $open)", "RadioButton($open)", "Row(on: $open)", "Entry(value: $name)", "Entry(value: $open, kind: \"switch\")",
         "TextField(\"Name\", text: $name)", "TextField(\"Name\", text: $loose)", "Slider(value: $count)", "Slider(value: $level)",
     ] {
         assert!(compile(&page(view), &options).is_ok(), "{view}");
@@ -452,4 +454,46 @@ fn nesting_past_the_parser_limit_is_rejected() {
     let depth = 128 + 1;
     let source = format!("Text(str({}1{}))", "(1 + ".repeat(depth), ")".repeat(depth));
     diagnostic(&source);
+}
+
+#[test]
+fn setting_a_field_on_a_list_is_rejected() {
+    let page = |edit: &str| {
+        format!(
+            r#"type Point {{ x: int }}
+state point: Point = [x: 1]
+state numbers: [int] = [1]
+state maybe: [int]? = nil
+state points: [Point] = [[x: 1]]
+state grid: [[Point]] = [[[x: 1]]]
+state namedLists: [string: [Point]] = ["a": [[x: 1]]]
+state dicts: [[string: int]] = [["a": 1]]
+Button("a") {{
+    {edit}
+}}"#
+        )
+    };
+    for (edit, expected) in [
+        ("points.x = 2", "unknown field x on [Point]"),
+        ("numbers.count = 2", "unknown field count on [int]"),
+        ("maybe.x = 2", "unknown field x on [int]?"),
+        ("grid[0].x = 2", "unknown field x on [Point]"),
+        (r#"namedLists["a"].x = 2"#, "unknown field x on [Point]"),
+    ] {
+        let error = diagnostic(&page(edit));
+        assert_eq!((message(&error), line(&error), column(&error)), (expected, 10, 5), "{edit}");
+    }
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    for edit in ["point.x = 2", "points[0].x = 2", "dicts[0].a = 2"] {
+        assert!(compile(&page(edit), &options).is_ok(), "{edit}");
+    }
 }

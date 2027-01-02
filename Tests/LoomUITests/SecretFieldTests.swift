@@ -44,7 +44,7 @@ private final class SecretInput: LoomSecretInput {
 final class SecretFieldTests: LoomUITestCase {
     private var inputs: [SecretInput] = []
 
-    private func make(_ source: String, native: Bool) throws -> (NSWindow, LoomView) {
+    private func make(_ source: String, native: Bool) throws -> (NSWindow, LoomMacPageView) {
         let doc = try LoomCompiler.compile(source)
         var context = LoomUIContext(theme: .light, localize: { $0 })
         if native {
@@ -57,27 +57,22 @@ final class SecretFieldTests: LoomUITestCase {
             }
         }
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
-        let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
+        let view = openPage(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
         window.contentView = view
         view.updateNow()
         return (window, view)
     }
 
-    private func codeField(_ view: LoomView) throws -> CodeFieldLayer {
-        let e = try XCTUnwrap(view.element(id: "code"))
-        return try XCTUnwrap(e.renderObject as? CodeFieldLayer)
+    private func key(_ code: UInt16, _ field: LoomMacPageView, _ characters: String = "") {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: field.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+        field.keyDown(with: event)
     }
 
-    private func key(_ code: UInt16, _ field: CodeFieldLayer, _ characters: String = "") {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: field.view?.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
-        field.responder.keyDown(with: event)
-    }
-
-    private func digit(_ d: Int, _ field: CodeFieldLayer) {
+    private func digit(_ d: Int, _ field: LoomMacPageView) {
         key([29, 18, 19, 20, 21, 23, 22, 26, 28, 25][d], field, "\(d)")
     }
 
-    private func edits(_ view: LoomView) -> [[String: Value]] {
+    private func edits(_ view: LoomMacPageView) -> [[String: Value]] {
         guard case let .list(items)? = view.runtime.value(of: "edits") else { return [] }
         return items.compactMap { item in
             guard case let .record(r) = item else { return nil }
@@ -85,7 +80,7 @@ final class SecretFieldTests: LoomUITestCase {
         }
     }
 
-    private func everyStateValue(_ view: LoomView) -> String {
+    private func everyStateValue(_ view: LoomMacPageView) -> String {
         view.runtime.document.state.map { "\($0.name)=\(String(describing: view.runtime.value(of: $0.name)))" }.joined(separator: "\n")
     }
 
@@ -95,12 +90,11 @@ final class SecretFieldTests: LoomUITestCase {
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
         view.bindSecretField("code", secret)
-        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
-        for d in [1, 2, 3] { digit(d, f) }
+        for d in [1, 2, 3] { digit(d, view) }
         XCTAssertEqual(received, [])
         XCTAssertEqual(secret.text, "123")
-        digit(4, f)
+        digit(4, view)
         XCTAssertEqual(received, ["1234"])
         XCTAssertEqual(secret.text, "1234")
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
@@ -117,10 +111,9 @@ final class SecretFieldTests: LoomUITestCase {
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
         view.bindSecretField("code", secret)
-        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
-        digit(7, f)
-        digit(8, f)
+        digit(7, view)
+        digit(8, view)
         view.runtime.set("locked", .bool(true))
         view.updateNow()
         view.runtime.set("locked", .bool(false))
@@ -128,10 +121,12 @@ final class SecretFieldTests: LoomUITestCase {
         XCTAssertEqual(secret.text, "78")
         secret.clear()
         XCTAssertEqual(secret.text, "")
-        XCTAssertEqual(f.code, "")
+        var cleared = view.session.handle?.observe([.string("codeCells"), .string("code"), .double(CACurrentMediaTime() + 1)])
+        XCTAssertEqual((0..<4).map { _ in cleared?.byte() }, [255, 255, 255, 255])
         XCTAssertEqual(edits(view).count, 2)
         secret.set("4321")
-        XCTAssertEqual(f.code, "4321")
+        var filled = view.session.handle?.observe([.string("codeCells"), .string("code"), .double(CACurrentMediaTime() + 1)])
+        XCTAssertEqual((0..<4).map { _ in filled?.byte() }, [4, 3, 2, 1])
         XCTAssertEqual(received, [])
         secret.submit()
         XCTAssertEqual(received, ["4321"])
@@ -145,12 +140,13 @@ final class SecretFieldTests: LoomUITestCase {
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
         view.bindSecretField("code", secret)
-        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
-        digit(1, f)
+        digit(1, view)
         secret.submit()
         XCTAssertEqual(received, [])
-        XCTAssertEqual(f.focusedCell, 1)
+        view.updateNow()
+        let cells = view.attachmentLayers(id: "code").flatMap { $0.sublayers ?? [] }.filter { $0.cornerRadius == 10 }
+        XCTAssertEqual(cells.firstIndex { $0.borderWidth == 1 }, 1)
         secret.set("1234")
         secret.submit()
         XCTAssertEqual(received, ["1234"])
@@ -163,8 +159,8 @@ final class SecretFieldTests: LoomUITestCase {
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
         view.bindSecretField("code", secret)
-        let f = try codeField(view)
-        f.insert([4, 3, 2, 1])
+        XCTAssertTrue(view.focusField(id: "code"))
+        XCTAssertTrue(view.command("paste:") { "4321" })
         XCTAssertEqual(received, ["4321"])
         XCTAssertEqual(edits(view).map { $0["kind"] }, [.string("paste")])
         XCTAssertEqual(edits(view).map { $0["length"] }, [.int(4)])
@@ -180,8 +176,8 @@ final class SecretFieldTests: LoomUITestCase {
         view.runtime.set("step", .string("pin"))
         view.updateNow()
         XCTAssertFalse(login.isAttached)
-        let pin = try XCTUnwrap(view.element(id: "pin")?.renderObject as? CodeFieldLayer)
-        pin.setSecretText("1234")
+        XCTAssertTrue(view.focusField(id: "pin"))
+        view.insertText("1234", replacementRange: view.selectedRange())
         XCTAssertEqual(view.secretField("pin").text, "1234")
         XCTAssertEqual(login.text, "")
         w.close()
@@ -212,9 +208,8 @@ final class SecretFieldTests: LoomUITestCase {
         let (w, view) = try make(Self.fixture("secret-code"), native: false)
         let secret = LoomSecretField()
         view.bindSecretField("code", secret)
-        let f = try codeField(view)
         XCTAssertTrue(secret.focus())
-        XCTAssertTrue(w.firstResponder === f.responder)
+        XCTAssertTrue(w.firstResponder === view)
         w.close()
     }
 
@@ -225,7 +220,7 @@ final class SecretFieldTests: LoomUITestCase {
         secret.onSubmit = { received.append($0) }
         view.bindSecretField("password", secret)
         let element = try XCTUnwrap(view.element(id: "password"))
-        let input = try XCTUnwrap(view.materializedInput(element) as? SecretInput)
+        let input = try XCTUnwrap(inputs.first { $0.view === view.nativeView(id: element.style.id) })
         input.type("hunter2")
         XCTAssertEqual(secret.text, "hunter2")
         view.runtime.set("locked", .bool(true))
@@ -233,7 +228,7 @@ final class SecretFieldTests: LoomUITestCase {
         view.runtime.set("revealed", .bool(true))
         view.updateNow()
         XCTAssertEqual(secret.text, "hunter2")
-        XCTAssertTrue(view.materializedInput(element) === input)
+        XCTAssertTrue(view.nativeView(id: element.style.id) === input.view)
         XCTAssertEqual(edits(view).map { $0["length"] }, [.int(7)])
         XCTAssertEqual(edits(view).map { $0["kind"] }, [.string("type")])
         XCTAssertTrue(edits(view).allSatisfy { $0["text"] == .null })
@@ -252,7 +247,7 @@ final class SecretFieldTests: LoomUITestCase {
     func testABindingAfterTheControlWasMadeStillAttaches() throws {
         let (w, view) = try make(Self.fixture("secret-text"), native: true)
         let element = try XCTUnwrap(view.element(id: "password"))
-        let input = try XCTUnwrap(view.materializedInput(element) as? SecretInput)
+        let input = try XCTUnwrap(inputs.first { $0.view === view.nativeView(id: element.style.id) })
         input.type("late")
         let secret = LoomSecretField()
         view.bindSecretField("password", secret)
@@ -267,24 +262,26 @@ final class SecretFieldTests: LoomUITestCase {
         secret.onSubmit = { received.append($0) }
         view.bindSecretField("password", secret)
         let element = try XCTUnwrap(view.element(id: "password"))
-        let field = try XCTUnwrap(view.textField(for: element))
-        XCTAssertEqual(field.stringValue, "")
-        field.stringValue = "pa55"
-        view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        XCTAssertTrue(view.focusField(id: element.style.id))
+        var initial = view.editing?.body
+        XCTAssertEqual(initial?.text(), "")
+        view.insertText("pa55", replacementRange: view.selectedRange())
         XCTAssertEqual(edits(view).map { $0["length"] }, [.int(4)])
         XCTAssertFalse(everyStateValue(view).contains("pa55"))
         view.runtime.set("revealed", .bool(true))
         view.updateNow()
-        XCTAssertEqual(field.stringValue, "pa55")
-        let textView = NSTextView()
-        XCTAssertTrue(view.control(field, textView: textView, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        var revealed = view.editing?.body
+        XCTAssertEqual(revealed?.text(), "pa55")
+        XCTAssertTrue(view.command("insertNewline:") { nil })
         XCTAssertEqual(received, ["pa55"])
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
         XCTAssertEqual(secret.text, "pa55")
         secret.set("other")
-        XCTAssertEqual(field.stringValue, "other")
+        var replaced = view.editing?.body
+        XCTAssertEqual(replaced?.text(), "other")
         secret.clear()
-        XCTAssertEqual(field.stringValue, "")
+        var cleared = view.editing?.body
+        XCTAssertEqual(cleared?.text(), "")
         secret.set("again")
         secret.submit()
         XCTAssertEqual(received, ["pa55", "again"])
@@ -324,16 +321,17 @@ final class SecretFieldTests: LoomUITestCase {
             VStack { TextField("Password", text: $password).secure(!revealed).id("password").frame(width: 200, height: 20) }
             """, native: false)
             let element = try XCTUnwrap(view.element(id: "password"))
-            XCTAssertEqual(try XCTUnwrap(view.textField(for: element)).cell is NSSecureTextFieldCell, !startsRevealed)
-            XCTAssertTrue(w.makeFirstResponder(view.textField(for: element)))
+            XCTAssertEqual(element.style.secure, !startsRevealed)
+            XCTAssertTrue(view.focusField(id: element.style.id))
             for revealed in [!startsRevealed, startsRevealed, !startsRevealed] {
                 view.runtime.set("revealed", .bool(revealed))
                 view.updateNow()
-                let field = try XCTUnwrap(view.textField(for: element))
-                XCTAssertEqual(field.cell is NSSecureTextFieldCell, !revealed)
-                XCTAssertEqual(field.stringValue, "hunter2")
-                XCTAssertNotNil(field.currentEditor())
-                XCTAssertEqual(view.subviews.filter { $0 is NSTextField }, [field])
+                let field = try XCTUnwrap(view.element(id: "password"))
+                XCTAssertEqual(field.style.secure, !revealed)
+                var current = view.editing?.body
+                XCTAssertEqual(current?.text(), "hunter2")
+                XCTAssertNotNil(view.editing)
+                XCTAssertEqual(view.subviews.filter { $0 is NSTextField }, [])
             }
             w.close()
         }
@@ -343,32 +341,31 @@ final class SecretFieldTests: LoomUITestCase {
         let (window, view) = try make(Self.fixture("secret-text"), native: false)
         defer { window.close() }
         window.orderFront(nil)
-        let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "password"))) as? NSSecureTextField)
-        XCTAssertTrue(window.makeFirstResponder(field))
-        try XCTUnwrap(field.currentEditor()).insertText("hunter2")
+        let spoken = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.first { $0.accessibilityRole() == .textField })
+        XCTAssertTrue(view.focusField(id: "password"))
+        view.insertText("hunter2", replacementRange: view.selectedRange())
         view.runtime.set("revealed", .bool(true))
         view.updateNow()
-        XCTAssertFalse(field.cell is NSSecureTextFieldCell)
-        XCTAssertEqual(field.accessibilitySubrole(), .secureTextField)
+        XCTAssertFalse(try XCTUnwrap(view.element(id: "password")).style.secure)
+        XCTAssertEqual(spoken.accessibilitySubrole(), .secureTextField)
         view.runtime.set("revealed", .bool(false))
         view.updateNow()
-        XCTAssertTrue(field.cell is NSSecureTextFieldCell)
-        XCTAssertEqual(field.accessibilitySubrole(), .secureTextField)
+        XCTAssertTrue(try XCTUnwrap(view.element(id: "password")).style.secure)
+        XCTAssertEqual(spoken.accessibilitySubrole(), .secureTextField)
     }
 
     func testAFieldWithoutTheModifierKeepsItsBindingAndPayloads() throws {
         let doc = try LoomCompiler.compile(Self.fixture("secret-component"))
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
         window.contentView = view
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "name"))
         XCTAssertEqual(element.style.secretField, "")
-        let field = try XCTUnwrap(view.textField(for: element))
-        field.stringValue = "Ada"
-        view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        XCTAssertTrue(view.focusField(id: element.style.id))
+        view.insertText("Ada", replacementRange: view.selectedRange())
         XCTAssertEqual(view.runtime.value(of: "name"), .string("Ada"))
-        XCTAssertTrue(view.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        XCTAssertTrue(view.command("insertNewline:") { nil })
         XCTAssertEqual(view.runtime.value(of: "submitted"), .list([.string("Ada")]))
         window.close()
     }
@@ -376,19 +373,20 @@ final class SecretFieldTests: LoomUITestCase {
     func testTheEngineFieldKeepsTypedAndPastedTextWithinItsLimit() throws {
         let (w, view) = try make(Self.fixture("field-pin-limit"), native: false)
         let element = try XCTUnwrap(view.element(id: "pin"))
-        let field = try XCTUnwrap(view.textField(for: element))
-        XCTAssertTrue(w.makeFirstResponder(field))
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.insertText("123456", replacementRange: editor.selectedRange())
+        XCTAssertTrue(view.focusField(id: element.style.id))
+        view.insertText("123456", replacementRange: view.selectedRange())
         view.updateNow()
-        XCTAssertEqual(field.stringValue, "1234")
+        var pasted = view.editing?.body
+        XCTAssertEqual(pasted?.text(), "1234")
         XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
-        editor.setSelectedRange(NSRange(location: 1, length: 0))
-        editor.insertText("9", replacementRange: editor.selectedRange())
+        view.doCommand(by: #selector(NSResponder.moveToBeginningOfLine(_:)))
+        view.doCommand(by: #selector(NSResponder.moveRight(_:)))
+        view.insertText("9", replacementRange: view.selectedRange())
         view.updateNow()
-        XCTAssertEqual(field.stringValue, "1234")
+        var afterInsert = view.editing?.body
+        XCTAssertEqual(afterInsert?.text(), "1234")
         XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 0))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 1, length: 0))
         w.close()
     }
 

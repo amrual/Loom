@@ -1,12 +1,6 @@
+import CLoomBridge
 import Foundation
 import LoomCore
-
-private extension LoomMenuNavigation.ReturnKey {
-    init?(_ event: LoomInputEvent) {
-        guard event.eventKind == .keyDown, event.keyCode == 36 || event.keyCode == 76 else { return nil }
-        self.init(event.eventModifiers)
-    }
-}
 
 extension LoomMenuNavigation {
     public static func returnKeyEquivalent(key: String, modifiers: LoomModifierFlags) -> String? {
@@ -19,10 +13,11 @@ extension LoomMenuNavigation {
     }
 }
 
-extension LoomMenuKeyPress {
-    init(_ event: LoomInputEvent) {
-        self.init(key: LoomKeyNames.navigation(event.keyCode), characters: event.characters ?? "", command: event.eventModifiers.contains(.command), isRepeat: event.isARepeat,
-                  returnKey: LoomMenuNavigation.ReturnKey(event), shortcut: LoomMenuNavigation.keyEquivalent(for: event))
+extension LoomMenuStroke {
+    init(_ event: LoomInputEvent, shortcut: Bool = false) {
+        self.init(time: ProcessInfo.processInfo.systemUptime, modifiers: UInt32(truncatingIfNeeded: event.eventModifiers.rawValue),
+                  code: event.keyCode, rtl: LoomPlatformView.interfaceRightToLeft, repeated: event.isARepeat,
+                  shortcut: shortcut, down: event.eventKind == .keyDown)
     }
 }
 

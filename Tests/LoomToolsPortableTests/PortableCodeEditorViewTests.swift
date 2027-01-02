@@ -16,11 +16,11 @@ final class PortableCodeEditorViewTests: XCTestCase {
         editor = LoomCodeEditorView(frame: CGRect(x: 0, y: 0, width: 900, height: 300))
         editor.onChange = { [unowned self] in changes.append($0) }
         window.root.addSubview(editor)
-        send(LoomKeyEntry.focus(true))
+        send(["kind": "focus", "focused": true])
     }
 
     private func send(_ record: Value) { editor.edit(record) }
-    private func type(_ text: String) { for character in text { send(LoomKeyEntry.text("insert", String(character))) } }
+    private func type(_ text: String) { for character in text { send(["kind": "insert", "text": .string(String(character))]) } }
     private func press(_ name: String, _ modifiers: [String] = [], in field: String = "code") {
         editor.view.handle("fieldKey", [.string(name), .string(field), .bool(false), .list(modifiers.map { .string($0) })])
     }
@@ -37,7 +37,7 @@ final class PortableCodeEditorViewTests: XCTestCase {
     private func labels() -> [String] { texts("completions", "label") }
     private func put(_ text: String, at offset: Int, _ language: LoomCodeEditorView.Language = .loom) {
         editor.setText(text, language: language)
-        send(LoomKeyEntry.select(offset..<offset))
+        send(["kind": "select", "start": .int(offset), "end": .int(offset)])
     }
 
     func testTheDocumentCompiles() throws {
@@ -72,9 +72,9 @@ final class PortableCodeEditorViewTests: XCTestCase {
         editor.isEditable = false
         type("x")
         press("delete")
-        send(LoomKeyEntry.command("cut"))
+        send(["kind": "command", "name": "cut", "shift": false])
         editor.insert("y")
-        send(LoomKeyEntry.command("selectAll"))
+        send(["kind": "command", "name": "selectAll", "shift": false])
         XCTAssertEqual(editor.text, "one two")
         XCTAssertEqual(value("selection"), [0, 7])
         XCTAssertTrue(changes.isEmpty)
@@ -95,7 +95,7 @@ final class PortableCodeEditorViewTests: XCTestCase {
     func testClicksPlaceTheCaretAndADragExtendsWords() {
         put("one two three", at: 0)
         let step = Double(LoomCodeEditorView.advance)
-        func point(_ kind: String, _ column: Double, clicks: Int = 1) { send(LoomKeyEntry.pointer(kind, at: CGPoint(x: 6 + column * step, y: 12), clicks: clicks, shift: false, wasFocused: true)) }
+        func point(_ kind: String, _ column: Double, clicks: Int = 1) { send(["kind": .string(kind), "x": .double(6 + column * step), "y": 12, "clicks": .int(clicks), "shift": false, "wasFocused": true]) }
         point("click", 5)
         XCTAssertEqual(value("selection"), [5, 5])
         point("click", 5, clicks: 2)
@@ -167,7 +167,7 @@ final class PortableCodeEditorViewTests: XCTestCase {
         XCTAssertTrue(shortcut(1))
         XCTAssertTrue(shortcut(44))
         XCTAssertEqual(editor.text, "// a")
-        send(LoomKeyEntry.focus(false))
+        send(["kind": "focus", "focused": false])
         XCTAssertFalse(shortcut(1))
         XCTAssertEqual(saves, 1)
     }

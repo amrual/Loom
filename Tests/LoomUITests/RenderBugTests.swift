@@ -5,56 +5,14 @@ import XCTest
 @testable import LoomUI
 
 final class RenderBugTests: XCTestCase {
-    func render(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> (LoomView, NSWindow) {
-        let view = try loomView(source, width: width, height: height, encoded: true)
+    func render(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> (LoomMacPageView, NSWindow) {
+        let view = try openPage(source, width: width, height: height, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }
 
-    func assertLayersFollowLayout(_ view: LoomMacPageView, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
-        var checked = 0
-        func visit(_ e: Element) {
-            if e.style.hidden { return }
-            if let frame = view.renderer.layerFrameInRoot(e) {
-                var expected = view.absoluteFrame(e)
-                if e.kind == .divider || e.kind == .image || e.kind == .spinner { expected = expected.inset(by: e.style.padding) }
-                expected = loomSnapPixels(expected, scale: view.renderer.scale)
-                XCTAssertEqual(frame.minX, expected.minX, accuracy: 0.01, "\(label): \(e.kind) \(e.style.id) x", file: file, line: line)
-                XCTAssertEqual(frame.minY, expected.minY, accuracy: 0.01, "\(label): \(e.kind) \(e.style.id) \(e.style.text.prefix(20)) y", file: file, line: line)
-                XCTAssertEqual(frame.height, expected.height, accuracy: 0.01, "\(label): \(e.kind) \(e.style.id) height", file: file, line: line)
-                checked += 1
-            }
-            e.children.forEach(visit)
-        }
-        visit(view.tree)
-        XCTAssertGreaterThan(checked, 0, label, file: file, line: line)
-    }
-
-    func testPressWithoutGlassReachesTheExternalGlassPress() throws {
-        let (view, window) = try render("""
-        state taps = 0
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 40, height: 40).background("#ff0000").onTap { taps = taps + 1 }.id("button")
-        }.frame(width: 200, height: 200)
-        """)
-        var calls: [(String, Bool, LoomGlassPressMotion)] = []
-        view.externalGlassPress = { element, transform, motion in
-            calls.append((element.style.id, transform != nil, motion))
-            return true
-        }
-        defer { window.close() }
-        for (type, x, motion) in [(NSEvent.EventType.leftMouseDown, 20.0, LoomGlassPressMotion.liftOn), (.leftMouseDragged, 32, .immediate), (.leftMouseUp, 20, .liftOff)] {
-            let count = calls.count
-            send(type, to: view, CGPoint(x: x, y: view.isFlipped ? 20 : 180), at: ProcessInfo.processInfo.systemUptime)
-            XCTAssertEqual(calls.count, count + 1)
-            XCTAssertEqual(calls.last?.0, "button")
-            XCTAssertEqual(calls.last?.1, motion != .liftOff)
-            XCTAssertEqual(calls.last?.2, motion)
-        }
-    }
-
-    func index(_ view: LoomView, _ id: String) throws -> Int {
+    func index(_ view: LoomMacPageView, _ id: String) throws -> Int {
         let l = try XCTUnwrap(view.attachmentLayers(id: id).first, id)
         return try XCTUnwrap(l.superlayer?.sublayers?.firstIndex { $0 === l }, id)
     }
@@ -113,7 +71,7 @@ final class RenderBugTests: XCTestCase {
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         func shape(_ id: String) throws -> CAShapeLayer {
-            try XCTUnwrap((view.element(id: id)?.renderObject as? CALayer)?.sublayers?.compactMap { $0 as? CAShapeLayer }.first, id)
+            try XCTUnwrap((view.attachmentLayer(id: id))?.sublayers?.compactMap { $0 as? CAShapeLayer }.first, id)
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         for (step, wait) in [(1, 0.2), (2, 0.0)] {

@@ -1247,7 +1247,7 @@ mod tests {
         let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
         let view = View {
             size: [100.; 2], scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: false, is_capturing: false,
-            is_active: true, is_key: true, reduces_transparency: true, reduces_motion: false, blurs: false, is_spoken: false,
+            is_active: true, is_key: true, reduces_transparency: true, reduces_motion: false, blurs: false, is_spoken: false, forbids_selection: false,
         };
         let action = |name| crate::NamedBinding { name, kind: FunctionKind::Action, access: Trust::Untrusted, min_arguments: 1, max_arguments: 4, replies: &[] };
         struct Silent;

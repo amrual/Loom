@@ -155,7 +155,9 @@ impl ScrollPosition {
         } else {
             0.
         };
-        swift_min(100., swift_max(0., (fraction * 100.).round()))
+        let low = if self.value >= 0.5 { 1. } else { 0. };
+        let high = if self.furthest - self.value >= 0.5 { 99. } else { 100. };
+        swift_min(high, swift_max(low, (fraction * 100.).round()))
     }
 
     pub fn page_percent(self) -> f64 {

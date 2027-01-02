@@ -1,3 +1,4 @@
+#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -72,3 +73,4 @@ final class LoomScrollPaths: LoomViewPlugin {
 
     private func stopAll() { for id in Array(installed.keys) { stop(id) } }
 }
+#endif

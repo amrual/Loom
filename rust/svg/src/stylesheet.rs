@@ -470,21 +470,26 @@ fn mixed_paint(value: &str, root: &Attributes) -> Option<String> {
     if !space.trim_ascii().eq_ignore_ascii_case("in srgb") {
         return None;
     }
-    let (first, second) = colors.split_once(',')?;
+    let split = end_of(colors.as_bytes(), 0, colors.len(), |b| b == b',');
+    if split >= colors.len() {
+        return None;
+    }
+    let (first, second) = (&colors[..split], &colors[split + 1..]);
     let component = |raw: &str| {
-        let mut words = raw.split_ascii_whitespace();
-        let rgba = color(variable(words.next()?, root)?, None)?.to_be_bytes();
-        let weight = match words.next() {
-            Some(raw) => {
-                let percent = text::finite(raw.strip_suffix('%')?)?;
-                if !(0.0..=100.0).contains(&percent) {
-                    return None;
-                }
-                Some(percent / 100.0)
+        let raw = raw.trim_ascii();
+        let sep = end_of(raw.as_bytes(), 0, raw.len(), is_space);
+        let rgba = color(variable(&raw[..sep], root)?, None)?.to_be_bytes();
+        let rest = raw[sep..].trim_ascii();
+        let weight = if rest.is_empty() {
+            None
+        } else {
+            let percent = text::finite(rest.strip_suffix('%')?)?;
+            if !(0.0..=100.0).contains(&percent) {
+                return None;
             }
-            None => None,
+            Some(percent / 100.0)
         };
-        words.next().is_none().then_some((rgba, weight))
+        Some((rgba, weight))
     };
     let (a, x) = component(first)?;
     let (b, y) = component(second)?;

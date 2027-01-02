@@ -322,6 +322,11 @@ impl Canvas {
         } else {
             Vec::new()
         };
+        let across_f32: Vec<f32> = if gradient.spread == Spread::Conic && by_parts {
+            across.iter().map(|&x| x as f32).collect()
+        } else {
+            Vec::new()
+        };
         let down = |row: i64| {
             let y = inverse.center(columns.start, row)[1] / gradient.size[1] - gradient.start[1];
             match gradient.spread {
@@ -391,10 +396,20 @@ impl Canvas {
                         }
                     }
                     Spread::Conic => {
-                        over_table(out, value, &table, precomputed, all_opaque, Some(lut), |at| {
-                            let angle = (down.atan2(row_across[at]) - turn) / (2.0 * PI);
-                            step(angle - angle.floor())
-                        });
+                        let turn_turns = (turn * (1.0 / (2.0 * PI))).rem_euclid(1.0) as f32;
+                        crate::canvas::over_table_conic(
+                            out,
+                            value,
+                            &table,
+                            precomputed,
+                            all_opaque,
+                            Some(lut),
+                            &across_f32[base..base + out.len()],
+                            row_across,
+                            down,
+                            turn,
+                            turn_turns,
+                        );
                     }
                 }
             } else {

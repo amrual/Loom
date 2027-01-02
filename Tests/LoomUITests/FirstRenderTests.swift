@@ -26,7 +26,7 @@ final class FirstRenderTests: LoomUITestCase {
         return window
     }
 
-    private func texts(_ view: LoomView) -> [CALayer] {
+    private func texts(_ view: LoomMacPageView) -> [CALayer] {
         func ink(_ layer: CALayer) -> CALayer? { layer.contents != nil ? layer : layer.sublayers?.lazy.compactMap(ink).first }
         return (["title"] + (0..<8).map { "row" + String($0) }).compactMap { view.attachmentLayers(id: $0).lazy.compactMap(ink).first }
     }
@@ -36,18 +36,16 @@ final class FirstRenderTests: LoomUITestCase {
     }
 
     func testADeferredViewRendersOnceWithItsHostSettingsAndInsets() throws {
-        let view = LoomView(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400), rendersInitially: false)
+        let view = openPage(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400), rendersInitially: false)
         var updates = 0
         view.onUpdate = { _ in updates += 1 }
-        view.hostedViewsFollowScroll = true
         view.setScrollInsets(top: 50, bottom: 20)
         XCTAssertEqual(updates, 0, "nothing renders before the host asks for the first update")
         XCTAssertEqual(view.metrics.createdLayers, 0)
         view.updateNow()
         XCTAssertEqual(updates, 1)
 
-        let eager = LoomView(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        eager.hostedViewsFollowScroll = true
+        let eager = openPage(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         eager.setScrollInsets(top: 50, bottom: 20)
         eager.updateNow()
         XCTAssertEqual(view.metrics.liveLayers, eager.metrics.liveLayers)
@@ -63,7 +61,7 @@ final class FirstRenderTests: LoomUITestCase {
     }
 
     func testStateSetBeforeTheFirstUpdateLandsInItWithoutALaterPass() throws {
-        let view = LoomView(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400), rendersInitially: false)
+        let view = openPage(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400), rendersInitially: false)
         var updates = 0
         view.onUpdate = { _ in updates += 1 }
         view.runtime.set("title", .string("Changed"))
@@ -91,7 +89,7 @@ final class FirstRenderTests: LoomUITestCase {
         target.setFrameOrigin(screen.visibleFrame.origin)
         let images = FakeImageSource()
         let doc = try LoomCompiler.compile(#"Image("peer:42").frame(width: 36, height: 36).id("avatar")"#)
-        let view = LoomView(document: doc, frame: try XCTUnwrap(target.contentView).bounds, images: images)
+        let view = openPage(document: doc, frame: try XCTUnwrap(target.contentView).bounds, images: images)
         let layer = try XCTUnwrap(view.attachmentLayers(id: "avatar").first { $0.contents != nil })
         let first = try XCTUnwrap(layer.contents)
         XCTAssertEqual(images.loads.map(\.scale), [target.backingScaleFactor])
@@ -105,8 +103,8 @@ final class FirstRenderTests: LoomUITestCase {
 
     func testAdoptingTheHostWindowsBackingAvoidsARerasterOnAttach() throws {
         let target = window(.displayP3)
-        let view = LoomView(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400), rendersInitially: false)
-        view.adoptBacking(of: target)
+        let view = openPage(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400), rendersInitially: false)
+        view.renderer.space = LoomRasterSpace.of(target)
         view.updateNow()
         let space = LoomRasterSpace.of(target)
         let before = texts(view)
@@ -121,11 +119,4 @@ final class FirstRenderTests: LoomUITestCase {
         }
     }
 
-    func testAdoptBackingAfterTheFirstCommitIsIgnored() throws {
-        let view = LoomView(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let spaceBefore = try XCTUnwrap(texts(view).first.flatMap(space))
-        view.adoptBacking(of: window(.displayP3))
-        view.updateNow()
-        XCTAssertTrue(texts(view).first.flatMap(space) === spaceBefore)
-    }
 }

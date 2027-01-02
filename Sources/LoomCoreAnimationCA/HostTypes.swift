@@ -23,7 +23,6 @@ extension NSView: LoomFocusHost {}
 extension NSWindow: LoomHostWindow {
     public var focusTarget: LoomFocusTarget? { firstResponder }
 }
-extension NSView: LoomFollowingView {}
 package extension LoomHostWindow {
     var focusedHost: LoomFocusHost? {
         if let editor = focusTarget as? NSTextView, editor.isFieldEditor { return editor.delegate as? NSView }
@@ -344,70 +343,5 @@ extension CGContext {
         setShouldSubpixelPositionFonts(true)
         setAllowsFontSmoothing(smooth)
         setShouldSmoothFonts(smooth)
-    }
-}
-
-package final class LoomSingleLineEditor {
-    package init() {}
-
-    package var onBecome: (() -> Void)?
-    package var onResign: (() -> Void)?
-    private var attachment: NSKeyValueObservation?
-    private var focus: NSKeyValueObservation?
-    private var active = false
-
-    package func bind(_ input: NSTextView) {
-        attachment = input.observe(\.window, options: [.initial]) { [weak self] editor, _ in
-            guard let self else { return }
-            focus = editor.window?.observe(\.firstResponder, options: [.initial]) { [weak self, weak editor] window, _ in
-                self?.setActive(window.firstResponder === editor)
-            }
-            if editor.window == nil { setActive(false) }
-        }
-    }
-
-    private func setActive(_ value: Bool) {
-        guard value != active else { return }
-        active = value
-        if value { onBecome?() } else { onResign?() }
-    }
-
-    package static func normalize(_ input: NSTextView) {
-        guard !input.hasMarkedText(), let line = LoomSingleLineText(input.string, selection: input.selectedRange()) else { return }
-        input.string = line.text
-        input.setSelectedRange(line.selection)
-    }
-
-    package static func make() -> NSTextView {
-        let input: NSTextView
-        if #available(macOS 13.0, *) {
-            input = NSTextView(usingTextLayoutManager: false)
-        } else {
-            input = NSTextView(frame: .zero)
-        }
-        input.focusRingType = .none
-        input.backgroundColor = .clear
-        input.drawsBackground = false
-        input.isRichText = false
-        input.allowsUndo = false
-        input.isAutomaticTextCompletionEnabled = false
-        input.isContinuousSpellCheckingEnabled = false
-        input.isGrammarCheckingEnabled = false
-        input.isAutomaticSpellingCorrectionEnabled = false
-        input.isAutomaticTextReplacementEnabled = false
-        input.isAutomaticQuoteSubstitutionEnabled = false
-        input.isAutomaticDashSubstitutionEnabled = false
-        if #available(macOS 14.0, *) {
-            input.inlinePredictionType = .no
-        }
-        if #available(macOS 15.0, *) {
-            input.writingToolsBehavior = .none
-        }
-        input.textContainer?.maximumNumberOfLines = 1
-        input.textContainer?.widthTracksTextView = true
-        input.textContainer?.heightTracksTextView = false
-        input.isHorizontallyResizable = false
-        input.isVerticallyResizable = false
-        return input
     }
 }

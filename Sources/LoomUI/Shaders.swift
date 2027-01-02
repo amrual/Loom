@@ -446,11 +446,10 @@ final class LoomShaderSurfacePool {
     static let shared = LoomShaderSurfacePool()
     static let byteLimit = 8 << 20
     static let lifetime: TimeInterval = 1
-    private var idle: [(surface: IOSurface, texture: MTLTexture, space: CGColorSpace, since: TimeInterval)] = []
+    private(set) var idle: [(surface: IOSurface, texture: MTLTexture, space: CGColorSpace, since: TimeInterval)] = []
     private var bytes = 0
     private var draining = false
     private(set) var reuses = 0
-    var count: Int { idle.count }
 
     func take(width: Int, height: Int, space: CGColorSpace) -> (IOSurface, MTLTexture)? {
         guard let i = idle.firstIndex(where: { $0.texture.width == width && $0.texture.height == height && $0.space === space && !$0.surface.isInUse }) else { return nil }
@@ -504,8 +503,6 @@ final class LoomStillShaderCache {
 
     static func cost(_ surface: IOSurface) -> Int { surface.allocationSize }
 
-    var count: Int { entries.count }
-
     func acquire(_ key: Int) -> IOSurface? {
         guard var entry = entries[key] else { return nil }
         if entry.users == 0, let i = idle.firstIndex(of: key) {
@@ -538,12 +535,6 @@ final class LoomStillShaderCache {
             let oldest = idle.removeFirst()
             if let gone = entries.removeValue(forKey: oldest) { idleBytes -= Self.cost(gone.surface) }
         }
-    }
-
-    func drain() {
-        for key in idle { entries[key] = nil }
-        idle.removeAll()
-        idleBytes = 0
     }
 }
 
@@ -601,11 +592,10 @@ final class LoomShaderState {
     private var drawSpace: CGColorSpace = LoomRasterSpace.sRGB
     let stillLayer = LoomShaderStillLayer()
     let frameLayer = LoomShaderStillLayer()
-    private let frames = LoomShaderFrames()
+    let frames = LoomShaderFrames()
     private var retrying = false
     private(set) var skippedFrames = 0
     private(set) var shown = 0
-    var frameSurfaces: [IOSurface] { frames.surfaces.map(\.surface) }
     var still = false
     private(set) var stillKey: Int?
     weak var owner: LoomLayer?
@@ -626,7 +616,7 @@ final class LoomShaderState {
     var nextTick: Double = 0
     var software = false
     private let softwareWork = LoomSoftwarePassWork()
-    private var texture: MTLTexture?
+    private(set) var texture: MTLTexture?
     private var signature: Int?
     private var drawnSize = CGSize.zero
     private var drawnScale: CGFloat = 0
@@ -636,7 +626,6 @@ final class LoomShaderState {
     private var preparedSize: (width: Int, height: Int)?
     var waitsForCapture: Bool { needsCapture }
     var inputs: LoomShaderTextures?
-    var holdsTexture: Bool { texture != nil }
     private(set) var passes: [LoomShaderPass] = []
     private(set) var instances: [LoomShaderInstance]?
     private(set) var place: String?
@@ -798,7 +787,7 @@ final class LoomShaderState {
             if owner.bounds.size != drawnSize || owner.contentsScale != drawnScale { needsDraw = true }
         } else if signature == nil || currentSignature() != signature || (needsDraw && texture == nil) {
             needsCapture = true
-            if firstFrame, draws == 0, !pending(source) {
+            if firstFrame, draws == 0 {
                 prepareCapture(firstFrame: true)
                 return captureIfNeeded()
             }
@@ -810,7 +799,6 @@ final class LoomShaderState {
 
     func captureIfNeeded() {
         guard needsCapture, let owner = owner else { return }
-        if pending(source) { return }
         guard let preparedSize, preparedSize == LoomCaptureCanvasGeometry.pixelSize(boundsSize: owner.bounds.size, scale: owner.contentsScale) else {
             LoomShaders.scheduleCaptures()
             return
@@ -845,11 +833,6 @@ final class LoomShaderState {
             layer.masksToBounds = radius > 0
         }
         if let metalLayer { LoomShaderState.shape(metalLayer, like: frameLayer) }
-    }
-
-    private func pending(_ layer: CALayer) -> Bool {
-        if let text = layer as? TextLayer, text.box != nil, !text.hasGlyphs, text.bounds.width > 0 { return true }
-        return layer.mask.map(pending) == true || layer.sublayers?.contains(where: pending) == true
     }
 
     static var keepsCaptures = false
@@ -1285,16 +1268,13 @@ extension LoomPageLayers {
         let hasTextures = spec.textures != .null, textures = hasTextures ? LoomShaderTextureSpec.list(spec.textures) : nil
         if hasTextures && (!trusted || textures == nil) { return l.endShading() }
         let software = LoomShaders.softwarePasses && !hasTextures && !spec.fill && !spec.animated && LoomSoftwarePassPolicy.supports(name: name, passes: passes)
-        guard !(l is ScrollLayer), !nativeKinds.contains(.rect),
+        guard !nativeKinds.contains(.rect),
               trusted || LoomShaderCode.curated.contains(name) || portableShaders.contains(name),
               software || LoomShaders.isAvailable && !LoomShaders.shared.tripped.contains("\(library ?? 0):\(name)")
                 && LoomShaders.shared.pipeline(name, library: library, instances: instances != nil, place: spec.place) != nil
         else { return l.endShading() }
         let s = l.beginShading()
         if s.software != software { s.software = software; s.dropStill(); s.dropFrames() }
-        #if DEBUG || LOOM_TEST_CLOCK
-        if let clock = (hostView as? LoomView)?.frameClock, clock.manual { s.useManualTime(clock) }
-        #endif
         s.library = library
         let sameHost = s.shaderHost === self
         if s.inputs?.specs != textures || (!sameHost && s.inputs != nil) {

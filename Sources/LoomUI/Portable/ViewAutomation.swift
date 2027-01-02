@@ -1,6 +1,7 @@
 import Foundation
 import LoomCore
 
+#if LOOM_PORTABLE
 extension LoomView {
     @_spi(LoomTools) public func tap(_ element: Element, at local: CGPoint? = nil) {
         runtime.withoutDirectInput { activate(element, at: local) }
@@ -14,9 +15,6 @@ extension LoomView {
 
     private func inspection(_ query: ElementInspectionQuery?) -> [[String: Any]] {
         let host = LoomViewInspection(self)
-        #if os(macOS) && !LOOM_PORTABLE
-        if rustDeferredLayout, let page = rustPage, page.isLive { return host.projectedTree(query ?? .everything, visit: { page.inspect($0, $1) }) }
-        #endif
         return query.map(host.inspectionTree) ?? host.inspectionOfEverything()
     }
 
@@ -28,17 +26,14 @@ extension LoomView {
         LoomElementReach(element, in: bounds) { $0.frame.isEmpty ? self.rect(of: $0) : self.drawnFrameInRoot($0) }
     }
 
-    private static let reachAdvice = LoomElementReach.Advice(outside: "scroll to it with scroll(…) or set width and height in the mock file",
-                                                             clipped: "scroll to it with scroll(…, id:)")
-
     @_spi(LoomTools) public func automationVisible(_ element: Element) -> Bool { reach(element).isVisible }
 
     @_spi(LoomTools) public func automationHiddenReason(_ element: Element) -> String? {
-        reach(element).hiddenReason(Self.reachAdvice)
+        reach(element).hiddenReason(.automation)
     }
 
     @_spi(LoomTools) public func automationTapProblem(_ element: Element) -> String? {
-        reach(element).tapProblem(Self.reachAdvice, responds: isInteractive)
+        reach(element).tapProblem(.automation, responds: isInteractive)
     }
 
     @_spi(LoomTools) public func automationTap(_ element: Element, at local: CGPoint? = nil) -> Bool {
@@ -66,21 +61,22 @@ extension LoomView {
         if let a = action ?? e.style.onTap { runtime.perform(action: a, on: e, arguments: action == nil ? tapPointArguments(e, local) : [], directInput: directInput) }
     }
 }
+#endif
 
 @_spi(LoomTools) public extension LoomPageView {
     func findTappable(_ query: String) -> Element? {
-        if let view = self as? LoomView { return view.findTappable(query) }
         #if os(macOS) && !LOOM_PORTABLE
         return automationElements.flatMap { AutomationInspectionPolicy.findTappable(in: $0, query: query) { $0.isInteractive(nativeKinds: []) } }
         #else
-        return nil
+        return (self as? LoomView)?.findTappable(query)
         #endif
     }
 
     func tap(_ element: Element, at local: CGPoint? = nil) {
-        if let view = self as? LoomView { return view.tap(element, at: local) }
         #if os(macOS) && !LOOM_PORTABLE
         _ = automationTap(element, at: local)
+        #else
+        (self as? LoomView)?.tap(element, at: local)
         #endif
     }
 
@@ -89,11 +85,10 @@ extension LoomView {
     }
 
     func automationVisible(_ element: Element) -> Bool {
-        if let view = self as? LoomView { return view.automationVisible(element) }
         #if os(macOS) && !LOOM_PORTABLE
         return automationReach(element).isVisible
         #else
-        return false
+        return (self as? LoomView)?.automationVisible(element) == true
         #endif
     }
 

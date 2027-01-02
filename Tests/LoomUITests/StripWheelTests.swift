@@ -19,7 +19,7 @@ final class StripWheelTests: XCTestCase {
 
     private let onStrip = CGPoint(x: 150, y: 330)
 
-    private func make() throws -> (LoomView, Element, Element) {
+    private func make() throws -> (LoomMacPageView, Element, Element) {
         let view = try rendered(StripWheelTests.source, width: 300, height: 400)
         let page = try XCTUnwrap(view.firstScroll())
         return (view, page, try XCTUnwrap(view.element(id: "strip")))
@@ -41,15 +41,15 @@ final class StripWheelTests: XCTestCase {
     func testScrollObserversSeeStripScrollsOnlyWhenTheyAskForThem() throws {
         let (view, _, strip) = try make()
         var plain: [String] = []
-        var strips: [String] = []
-        view.addScrollObserver { plain.append($0.style.id) }
-        view.addScrollObserver(strips: true) { strips.append($0.style.id) }
-        view.scroll(strip, byX: 50)
+        var strips: [CGFloat] = []
+        view.followPageScroll { _ in plain.append("page") }
+        view.followScrolls { strips.append(view.element(id: "strip")?.scrollOffset.x ?? .nan) }
+        view.scroll(strip, by: 50)
         XCTAssertEqual(plain, [])
-        XCTAssertEqual(strips, ["strip"])
+        XCTAssertEqual(strips, [50])
         view.scroll(try XCTUnwrap(view.firstScroll()), by: 20)
         XCTAssertEqual(plain.count, 1)
-        XCTAssertEqual(strips.count, 2)
+        XCTAssertEqual(strips, [50, 50])
     }
 
     func testMomentumWithoutALatchStillHonoursTheStripRule() throws {
@@ -63,10 +63,8 @@ final class StripWheelTests: XCTestCase {
         let (view, page, strip) = try make()
         view.scrollWheel(with: wheel(phase: 128), at: onStrip)
         view.scrollWheel(with: wheel(phase: 1), at: onStrip)
-        XCTAssertEqual(view.bufferedStripEvents.count, 2)
+        XCTAssertEqual(page.scrollOffset.y, 0)
         view.scrollWheel(with: wheel(dy: -20, phase: 2), at: onStrip)
-        XCTAssertTrue(view.bufferedStripEvents.isEmpty)
-        XCTAssertTrue(view.releasedStripEvents.isEmpty)
         XCTAssertEqual(strip.scrollOffset.x, 0)
         XCTAssertEqual(page.scrollOffset.y, 20)
     }
@@ -85,14 +83,14 @@ final class StripWheelTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(strip.scrollOffset.x, stretched)
         view.scrollWheel(with: wheel(phase: 4), at: onStrip)
-        XCTAssertNotNil(view.stopStripFrames)
-        view.scroll(strip, byX: 0)
-        XCTAssertNil(view.stopStripFrames)
-        view.scroll(strip, byX: last)
+        XCTAssertLessThan(strip.scrollOffset.x, 0)
+        view.scroll(strip, by: 0)
+        XCTAssertEqual(strip.scrollOffset.x, 0)
+        view.scroll(strip, by: last)
         view.scrollWheel(with: wheel(dx: -80, phase: 1), at: onStrip)
         XCTAssertEqual(strip.scrollOffset.x, last)
         view.scrollElasticity = .none
-        view.scroll(strip, byX: -last)
+        view.scroll(strip, by: -last)
         view.scrollWheel(with: wheel(dx: 80, phase: 1), at: onStrip)
         XCTAssertEqual(strip.scrollOffset.x, 0)
     }

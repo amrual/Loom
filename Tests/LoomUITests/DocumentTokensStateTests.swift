@@ -48,7 +48,7 @@ final class DocumentTokensStateTests: XCTestCase {
         }
         context.libraries = libraries
         let text = source.replacingOccurrences(of: "state kind = \"\"", with: "import probe\nstate kind = \"\" from probe.kind()")
-        let view = LoomView(document: try document(text, libraries: libraries), context: context, frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app, startsSources: false, rendersInitially: false)
+        let view = openPage(document: try document(text, libraries: libraries), context: context, frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app, startsSources: false, rendersInitially: false)
         view.startSources()
         view.updateNow()
         XCTAssertEqual(try fill(view, "surface"), LoomTheme.dark.colorOrNil(.token("background")))

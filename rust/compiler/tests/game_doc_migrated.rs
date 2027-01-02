@@ -38,6 +38,31 @@ fn gids(layer: &Record) -> Vec<u32> {
 }
 
 #[test]
+fn tiled_maps_sort_tile_ids_and_preserve_layer_and_object_data() {
+    let doc = compiled(r#"tilemap m(tiled: """
+        {"width":2,"height":2,"tilewidth":16,"tileheight":16,
+         "layers":[{"type":"tilelayer","name":"ground","data":[1,2,0,5],"opacity":0.75,"offsetx":1,"offsety":2},
+                   {"type":"objectgroup","objects":[{"id":3,"name":"spawn","type":"player","x":10,"y":20,"width":16,"height":16,"properties":[{"name":"role","value":"hero"}]}]}],
+         "tilesets":[{"firstgid":1,"image":"sheet.png","imagewidth":64,"imageheight":64,"tilewidth":16,"tileheight":16,"columns":4,"tilecount":16,
+                      "tiles":[{"id":9,"type":"solid","properties":[{"name":"trigger","value":"exit"}]},
+                               {"id":2,"type":"oneWay","objectgroup":{"objects":[{"polygon":[{"x":0,"y":0},{"x":16,"y":0},{"x":16,"y":16}]}]}},
+                               {"id":5,"properties":[{"name":"trigger","value":"coin"}]}]}]}
+        """)
+        Tilemap("m")"#).unwrap();
+    let map = get_record(game_props(&doc)[0], "map");
+    assert_eq!([integer(map, "w"), integer(map, "h")], [2, 2]);
+    let [set] = get_list(map, "tilesets") else { panic!() };
+    let tiles: Vec<_> = get_list(set.as_record().unwrap(), "tiles").iter().map(|tile| tile.as_list().unwrap()).collect();
+    assert_eq!(tiles.iter().map(|tile| tile[0].as_int().unwrap()).collect::<Vec<_>>(), [2, 5, 9]);
+    assert_eq!(tiles[2][2].as_str(), Some("exit"));
+    assert_eq!(tiles[0][3].as_list().unwrap().len(), 1);
+    let [layer] = get_list(map, "layers") else { panic!() };
+    assert_eq!(layer.as_record().unwrap().get("gids").unwrap().as_str(), Some("AQEBAgEAAQU="));
+    let object = get_list(map, "objects")[0].as_record().unwrap();
+    assert_eq!(get_record(object, "props").get("role").unwrap().as_str(), Some("hero"));
+}
+
+#[test]
 fn tilemap_rows_preserve_blank_lines_and_markers_with_crlf() {
     let source = r##"tilemap level(tileset: "tiles.png", tile: [8, 8], columns: 1, legend: ["#": 0], markers: ["P": "player"], data: """
 #.

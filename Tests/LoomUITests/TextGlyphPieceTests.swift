@@ -15,12 +15,10 @@ final class TextGlyphPieceTests: XCTestCase {
     ]
 
     private func render(_ source: String, theme: LoomTheme, scale: CGFloat = 2) throws -> [UInt8] {
-        let view = try loomView(source, width: 440, height: 90, theme: theme, encoded: true)
+        let view = try openPage(source, width: 440, height: 90, theme: theme, encoded: true)
         view.wantsLayer = true
         view.layer?.contentsScale = scale
-        view.setDeveloperRasterScale(scale)
-        view.updateNow()
-        TextRasterizer.shared.waitForPending()
+        _ = view.prepareScale(.init(percent: 100, backing: scale))
         view.updateNow()
         return [UInt8](try picture(of: XCTUnwrap(view.layer), view.bounds, scale: scale))
     }

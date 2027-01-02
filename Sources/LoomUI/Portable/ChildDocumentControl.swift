@@ -59,12 +59,14 @@ protocol LoomChildHost: AnyObject {
     func childDocumentControl(of element: Element) -> LoomChildDocumentControl?
 }
 
+#if LOOM_PORTABLE
 extension LoomView: LoomChildHost {
     public func childView(id: String) -> (any LoomPageView)? {
         let matches = childSlots.filter { $0.style.id == id }
         return matches.count == 1 ? childDocumentControl(of: matches[0])?.child : nil
     }
 }
+#endif
 
 extension LoomChildHost {
     func makeChildDocumentControl(_ e: Element, measuring target: Element? = nil) -> LoomChildDocumentControl? {
@@ -72,7 +74,8 @@ extension LoomChildHost {
         if let target, let child = childDocumentControl(of: target) ?? pendingChildViews.control(for: target) { return child }
         if target == nil, let pending = pendingChildViews.take(for: e) { return pending }
         let state = e.style.embedState
-        let child = LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: state), state: state, spec: spec)
+        guard let view = spec.makeView(parentTrust: trust, theme: theme, state: state) else { return nil }
+        let child = LoomChildDocumentControl(child: view, state: state, spec: spec)
         if let target { pendingChildViews.hold(child, for: target) }
         return child
     }

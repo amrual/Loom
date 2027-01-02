@@ -1,6 +1,7 @@
 import Foundation
 import LoomCore
 
+#if LOOM_PORTABLE
 extension LoomView {
     @discardableResult
     func openMenu(_ e: Element, event: LoomPlatformEvent, local: CGPoint? = nil, segment: Int = -1) -> Bool {
@@ -16,3 +17,4 @@ extension LoomView {
         return onHostSecondaryPointer?(event, point) == true || openContextMenu(event, at: point)
     }
 }
+#endif

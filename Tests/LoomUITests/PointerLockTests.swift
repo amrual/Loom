@@ -30,20 +30,20 @@ private final class PointerLockWindow: NSWindow {
 final class PointerLockTests: LoomUITestCase {
     private var locks = 0
     private var unlocks = 0
-    private var savedCapture = LoomView.pointerCapture
-    private var savedActive = LoomView.appIsActive
-    private var savedEventWindow = LoomView.eventWindow
+    private var savedCapture = LoomPlatformView.pointerCapture
+    private var savedActive = LoomPlatformView.appIsActive
+    private var savedEventWindow = LoomPlatformView.eventWindow
     private var pages: [Page] = []
 
     override func setUp() {
         super.setUp()
         _ = NSApplication.shared
-        savedCapture = LoomView.pointerCapture
-        savedActive = LoomView.appIsActive
-        savedEventWindow = LoomView.eventWindow
-        LoomView.pointerCapture = LoomPointerCapture(lock: { [weak self] in self?.locks += 1 }, unlock: { [weak self] in self?.unlocks += 1 })
-        LoomView.appIsActive = { true }
-        LoomView.eventWindow = { [weak self] event in
+        savedCapture = LoomPlatformView.pointerCapture
+        savedActive = LoomPlatformView.appIsActive
+        savedEventWindow = LoomPlatformView.eventWindow
+        LoomPlatformView.pointerCapture = LoomPointerCapture(lock: { [weak self] in self?.locks += 1 }, unlock: { [weak self] in self?.unlocks += 1 })
+        LoomPlatformView.appIsActive = { true }
+        LoomPlatformView.eventWindow = { [weak self] event in
             if let window = event.eventWindow { return window }
             guard let ns = event as? NSEvent, ns.windowNumber > 0 else { return nil }
             return self?.windows.first { $0.windowNumber == ns.windowNumber }
@@ -51,12 +51,12 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     override func tearDown() {
-        LoomView.releaseActivePointerLock()
+        LoomPlatformView.releaseActivePointerLock()
         pages.forEach { $0.close() }
         pages = []
-        LoomView.pointerCapture = savedCapture
-        LoomView.appIsActive = savedActive
-        LoomView.eventWindow = savedEventWindow
+        LoomPlatformView.pointerCapture = savedCapture
+        LoomPlatformView.appIsActive = savedActive
+        LoomPlatformView.eventWindow = savedEventWindow
         XCTAssertEqual(locks, unlocks)
         super.tearDown()
     }
@@ -90,17 +90,6 @@ final class PointerLockTests: LoomUITestCase {
         Button("Pause") { taps += 100 }.frame(width: 60, height: 24).id("pause")
     }
     """
-
-    private func makeView(_ text: String? = nil) throws -> (LoomView, PointerLockWindow) {
-        let doc = try Document(data: LoomCompiler.compile(text ?? source, trust: .untrusted).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .untrusted)
-        view.routesKeys = true
-        view.inputCaptureHint = "Press Esc to exit"
-        let window = PointerLockWindow(view)
-        windows.append(window)
-        view.updateNow()
-        return (view, window)
-    }
 
     private func makeDirectView(_ text: String? = nil) throws -> (LoomMacPageView, PointerLockWindow) {
         let doc = try Document(data: LoomCompiler.compile(text ?? source, trust: .untrusted).encoded())
@@ -153,15 +142,8 @@ final class PointerLockTests: LoomUITestCase {
         return (view, window)
     }
 
-    private func lockedView() throws -> (LoomView, PointerLockWindow) {
-        let (view, window) = try makeView()
-        try click(view)
-        XCTAssertTrue(view.pointerLocked)
-        return (view, window)
-    }
-
     func testAClickLocksThePointerAndMovesArriveCoalescedOncePerFrame() throws {
-        let (view, window) = try makeView()
+        let (view, window) = try makeDirectView()
         window.acceptsMouseMovedEvents = false
         try click(view)
         XCTAssertTrue(view.pointerLocked)
@@ -196,7 +178,7 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testTheCaptureHintDrawsItsTextUprightInTheMiddle() throws {
-        let (view, _) = try lockedView()
+        let (view, _) = try lockedDirectView()
         let pill = try XCTUnwrap(view.captureHintPill?.layer), label = try XCTUnwrap(pill.sublayers?.first)
         let ink = view.theme.color(nil, default: "background"), scale = label.contentsScale
         let caption = LoomCoreTextBackend.Label(try XCTUnwrap(view.inputCaptureHint), font: LoomFont.systemFont(ofSize: 12, weight: .medium), color: ink)
@@ -221,7 +203,7 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testThePointerIsNeverLockedWithoutAUserClickInAKeyActiveWindow() throws {
-        let (view, window) = try makeView()
+        let (view, window) = try makeDirectView()
         _ = view.handle("poke")
         view.updateNow()
         XCTAssertEqual(number(view, "lookX"), 1, accuracy: 0.001)
@@ -232,10 +214,10 @@ final class PointerLockTests: LoomUITestCase {
         XCTAssertFalse(view.pointerLocked)
         window.key = true
 
-        LoomView.appIsActive = { false }
+        LoomPlatformView.appIsActive = { false }
         try click(view)
         XCTAssertFalse(view.pointerLocked)
-        LoomView.appIsActive = { true }
+        LoomPlatformView.appIsActive = { true }
 
         try click(view, modifiers: .control)
         try click(view, modifiers: .command)
@@ -270,7 +252,7 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testEscapeReleasesTheLockAndStillReachesTheDocument() throws {
-        let (view, window) = try lockedView()
+        let (view, window) = try lockedDirectView()
         view.keyDown(with: try key(53, "\u{1b}", window: window))
         XCTAssertFalse(view.pointerLocked)
         XCTAssertEqual(unlocks, 1)
@@ -290,7 +272,7 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testSystemShortcutsAndMenuClicksReleaseTheLock() throws {
-        let (view, window) = try lockedView()
+        let (view, window) = try lockedDirectView()
         view.pointerLockMonitor(try key(0, "a", window: window))
         XCTAssertTrue(view.pointerLocked)
         view.pointerLockMonitor(try key(48, "\t", modifiers: .command, window: window))
@@ -313,7 +295,7 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testFocusAndWindowChangesReleaseTheLock() throws {
-        let (view, window) = try lockedView()
+        let (view, window) = try lockedDirectView()
         window.makeFirstResponder(nil)
         XCTAssertFalse(view.pointerLocked)
         XCTAssertFalse(view.inputCaptureHintShown)
@@ -354,7 +336,7 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testLeavingTheWindowHidingPausingOrLosingTheViewReleasesTheLock() throws {
-        let (view, window) = try lockedView()
+        let (view, window) = try lockedDirectView()
         view.isHidden = true
         XCTAssertFalse(view.pointerLocked)
         view.isHidden = false
@@ -382,7 +364,7 @@ final class PointerLockTests: LoomUITestCase {
         view.updateNow()
 
         try click(view)
-        LoomView.releaseActivePointerLock()
+        LoomPlatformView.releaseActivePointerLock()
         XCTAssertFalse(view.pointerLocked)
 
         try click(view)
@@ -392,18 +374,18 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testOnlyOneViewHoldsTheLock() throws {
-        let (first, _) = try lockedView()
-        let (second, _) = try lockedView()
+        let (first, _) = try lockedDirectView()
+        let (second, _) = try lockedDirectView()
         XCTAssertFalse(first.pointerLocked)
         XCTAssertTrue(second.pointerLocked)
         XCTAssertEqual(unlocks, 1)
     }
 
     func testADroppedLockRestoresTheCursor() throws {
-        let view = try loomView("state n = 0\nRect().onLook { n += 1 }", width: 10, height: 10, encoded: true)
+        let view = try openPage("state n = 0\nRect().onLook { n += 1 }", width: 10, height: 10, encoded: true)
         let window = makeWindow(frame: view.frame)
         defer { window.close() }
-        var lock: LoomPointerLock? = LoomPointerLock(element: view.runtime.root, point: .zero, window: window, capture: LoomView.pointerCapture)
+        var lock: LoomPointerLock? = LoomPointerLock(element: view.runtime.root, point: .zero, window: window, capture: LoomPlatformView.pointerCapture)
         XCTAssertNotNil(lock)
         XCTAssertEqual(locks, 1)
         lock = nil
@@ -411,7 +393,7 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testGesturesWhileLockedGoToTheDocumentAtTheLockPoint() throws {
-        let (view, _) = try lockedView()
+        let (view, _) = try lockedDirectView()
         XCTAssertTrue(view.capturesGesture(try gesture(-4, phase: 1)))
         XCTAssertTrue(view.routeCapturedPointer(try gesture(-4, phase: 1)))
         view.scrollWheel(with: try gesture(-6, phase: 2))
@@ -421,13 +403,13 @@ final class PointerLockTests: LoomUITestCase {
     }
 
     func testGestureCaptureDependsOnAHandlerUnderThePointer() throws {
-        let (view, _) = try makeView()
+        let (view, _) = try makeDirectView()
         XCTAssertTrue(view.capturesGesture(.scroll, at: CGPoint(x: 150, y: 120)))
         XCTAssertFalse(view.capturesGesture(.magnify, at: CGPoint(x: 150, y: 120)))
         XCTAssertFalse(view.capturesGesture(.scroll, at: CGPoint(x: 150, y: 400)))
-        let (swipe, _) = try makeView("state n = 0\nRect().frame(width: 300, height: 200).onSwipe { n += direction }")
+        let (swipe, _) = try makeDirectView("state n = 0\nRect().frame(width: 300, height: 200).onSwipe { n += direction }")
         XCTAssertTrue(swipe.capturesGesture(.scroll, at: CGPoint(x: 150, y: 120)))
-        let (plain, _) = try makeView("state n = 0\nRect().frame(width: 300, height: 200).onTap { n += 1 }")
+        let (plain, _) = try makeDirectView("state n = 0\nRect().frame(width: 300, height: 200).onTap { n += 1 }")
         XCTAssertFalse(plain.capturesGesture(.scroll, at: CGPoint(x: 150, y: 120)))
         XCTAssertFalse(plain.capturesGesture(try gesture(3, phase: 1)))
     }
@@ -502,10 +484,10 @@ final class PointerLockTests: LoomUITestCase {
         XCTAssertFalse(view.pointerLocked)
         window.key = true
 
-        LoomView.appIsActive = { false }
+        LoomPlatformView.appIsActive = { false }
         try click(view)
         XCTAssertFalse(view.pointerLocked)
-        LoomView.appIsActive = { true }
+        LoomPlatformView.appIsActive = { true }
 
         try click(view, modifiers: .control)
         try click(view, modifiers: .command)
@@ -662,7 +644,7 @@ final class PointerLockTests: LoomUITestCase {
         view.updateNow()
 
         try click(view)
-        let (other, _) = try lockedView()
+        let (other, _) = try lockedDirectView()
         XCTAssertFalse(view.pointerLocked)
         XCTAssertTrue(other.pointerLocked)
 
@@ -670,7 +652,7 @@ final class PointerLockTests: LoomUITestCase {
         XCTAssertTrue(view.pointerLocked)
         XCTAssertFalse(other.pointerLocked)
 
-        LoomView.releaseActivePointerLock()
+        LoomPlatformView.releaseActivePointerLock()
         XCTAssertFalse(view.pointerLocked)
 
         try click(view)

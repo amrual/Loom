@@ -46,7 +46,9 @@ final class AgentToolsTests: XCTestCase {
     }
 
     private func host(_ repo: URL, overrides: String = "overrides", signer: LoomOverrideSigner? = nil, themes: @escaping () -> [(name: String, theme: LoomTheme)] = { [] }) -> LoomDirectoryHost {
-        let screens = LoomPortableCheck.repositoryScreens(root: repo)
+        let folder = repo.appendingPathComponent(screenPath("shop.home")).deletingLastPathComponent()
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let screens = Dictionary(uniqueKeysWithValues: files.filter { $0.pathExtension == "loom" }.map { ($0.deletingPathExtension().lastPathComponent, $0) })
         let strings = LoomPortableCheck.loadStrings(repo.appendingPathComponent("en.strings"))
         var context = LoomUIContext(theme: .light, localize: { strings[$0] ?? $0 })
         context.libraries = LoomPortableCheck.buildRegistry(profile: profile, libraries: [])

@@ -5,15 +5,15 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class KeyRoutingTests: XCTestCase {
-    func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomView {
+    func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomMacPageView {
         return try rendered(source, width: width, height: height)
     }
 
-    func slot(_ view: LoomView, _ name: String) -> Value {
+    func slot(_ view: LoomMacPageView, _ name: String) -> Value {
         view.runtime.value(of: name) ?? .null
     }
 
-    func field(_ view: LoomView, _ name: String, _ key: String) -> Double? {
+    func field(_ view: LoomMacPageView, _ name: String, _ key: String) -> Double? {
         guard case let .record(r) = slot(view, name) else { return nil }
         return r[key]?.asDouble
     }
@@ -145,7 +145,7 @@ final class KeyRoutingTests: XCTestCase {
         on key(name) { log.append(name) }
         """)
         for ink in [false, true] {
-            let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 600, height: 600), trust: .app, usesContextInk: ink)
+            let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 600, height: 600), trust: .app, usesContextInk: ink)
             view.updateNow()
             view.routesKeys = true
             XCTAssertTrue(view.automationKey("tab"))
@@ -155,8 +155,8 @@ final class KeyRoutingTests: XCTestCase {
 
             view.setFrameSize(CGSize(width: 400, height: 600))
             view.updateNow()
-            XCTAssertNil(view.focused)
-            XCTAssertTrue(view.focusRing.isHidden)
+            XCTAssertNil(view.session.handle?.observe([.string("tabRing")]))
+            XCTAssertTrue(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.allSatisfy { !$0.isAccessibilityFocused() } == true)
             for key in ["return", "tab", "space"] {
                 XCTAssertTrue(view.automationKey(key), key)
             }
@@ -180,8 +180,8 @@ final class KeyRoutingTests: XCTestCase {
         XCTAssertTrue(view.automationKey("tab"))
         XCTAssertTrue(view.automationKey("space"))
         view.updateNow()
-        XCTAssertNil(view.focused)
-        XCTAssertTrue(view.focusRing.isHidden)
+        XCTAssertNil(view.session.handle?.observe([.string("tabRing")]))
+        XCTAssertTrue(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.allSatisfy { !$0.isAccessibilityFocused() } == true)
 
         XCTAssertTrue(view.automationKey("return"))
         XCTAssertTrue(view.automationKey("tab"))
@@ -200,7 +200,7 @@ final class KeyRoutingTests: XCTestCase {
             XCTAssertTrue(view.automationKey("tab"))
             XCTAssertTrue(view.automationKey("space"))
             view.updateNow()
-            XCTAssertNil(view.focused, hidden)
+            XCTAssertNil(view.session.handle?.observe([.string("tabRing")]), hidden)
             XCTAssertTrue(view.automationKey("space"))
             view.updateNow()
             XCTAssertEqual(slot(view, "sent"), .int(1), hidden)
@@ -211,17 +211,17 @@ final class KeyRoutingTests: XCTestCase {
 final class ShortcutKeyRoutingTests: XCTestCase {
     private var marks: [Bool] = []
 
-    private func make(_ source: String) throws -> (NSWindow, LoomView) {
+    private func make(_ source: String) throws -> (NSWindow, LoomMacPageView) {
         let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Test probe.", functions: [
             LoomFunction("mark", ["name"], parameterTypes: ["string"], kind: .action, access: .user, summary: "Records whether a direct input is being handled.")
         ])])
-        weak var holder: LoomView?
+        weak var holder: LoomMacPageView?
         libraries.implementAction("probe.mark") { [weak self] _, _ in self?.marks.append(holder?.runtime.isHandlingDirectInput == true) }
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = libraries
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         addTeardownBlock { window.close() }
-        let view = LoomView(document: try LoomCompiler.compile(source, libraries: libraries), context: context,
+        let view = openPage(document: try LoomCompiler.compile(source, libraries: libraries), context: context,
                             frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .user)
         holder = view
         window.contentView = view
@@ -229,7 +229,7 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         return (window, view)
     }
 
-    private func slot(_ view: LoomView, _ name: String) -> Value { view.runtime.value(of: name) ?? .null }
+    private func slot(_ view: LoomMacPageView, _ name: String) -> Value { view.runtime.value(of: name) ?? .null }
 
     private let shortcuts = """
     import probe
@@ -248,7 +248,7 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         XCTAssertEqual(marks, [])
 
         view.routesShortcutKeys = true
-        view.focus(nil)
+        _ = view.automationKey("escape")
         for name in ["ctrl+k", "cmd+l", "ctrl+1", "tab", "shift+tab", "option+k", "k"] { XCTAssertTrue(view.automationKey(name), name) }
         view.updateNow()
         XCTAssertEqual(slot(view, "log"), .list(["k+ctrl", "l+cmd", "1+ctrl", "tab", "tab+shift"].map { .string($0) }))
@@ -264,27 +264,22 @@ final class ShortcutKeyRoutingTests: XCTestCase {
     on fieldKey(name, id, send, mods) { log.append(name + ":" + id); probe.mark(name) }
     """
 
-    private func field(_ view: LoomView, _ id: String) throws -> NSTextField {
-        try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: id))))
-    }
-
     func testFieldKeysReachTheDocumentOnlyWithTheSwitch() throws {
         let (_, view) = try make(prompt)
-        let input = try field(view, "prompt")
-        let editor = NSTextView()
+        XCTAssertTrue(view.focusField(id: "prompt"))
         view.routesKeys = true
-        XCTAssertFalse(view.control(input, textView: editor, doCommandBy: #selector(NSResponder.moveUp(_:))))
-        XCTAssertFalse(view.control(input, textView: editor, doCommandBy: #selector(NSResponder.insertTab(_:))))
+        XCTAssertFalse(view.command(NSStringFromSelector(#selector(NSResponder.moveUp(_:)))) { nil })
+        XCTAssertFalse(view.command(NSStringFromSelector(#selector(NSResponder.insertTab(_:)))) { nil })
         view.updateNow()
         XCTAssertEqual(slot(view, "log"), .list([]))
 
         view.routesShortcutKeys = true
         for selector in [#selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertTab(_:)),
                          #selector(NSResponder.insertBacktab(_:)), #selector(NSResponder.cancelOperation(_:))] {
-            XCTAssertTrue(view.control(input, textView: editor, doCommandBy: selector), "\(selector)")
+            XCTAssertTrue(view.command(NSStringFromSelector(selector)) { nil }, "\(selector)")
         }
-        XCTAssertFalse(view.control(input, textView: editor, doCommandBy: #selector(NSResponder.moveLeft(_:))), "editing keys stay with the field")
-        XCTAssertTrue(view.control(input, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        XCTAssertFalse(view.command(NSStringFromSelector(#selector(NSResponder.moveLeft(_:)))) { nil }, "editing keys stay with the field")
+        XCTAssertTrue(view.command(NSStringFromSelector(#selector(NSResponder.insertNewline(_:)))) { nil })
         view.updateNow()
         XCTAssertEqual(slot(view, "log"), .list(["up:prompt", "down:prompt", "tab:prompt", "tab:prompt", "escape:prompt"].map { .string($0) }))
         XCTAssertEqual(slot(view, "submitted").asInt, 1)
@@ -298,15 +293,16 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         on fieldKey(name, id) { if name == "up" { line = "history" } else { line = line + " status" } }
         """)
         view.routesShortcutKeys = true
-        let input = try field(view, "prompt")
-        XCTAssertTrue(window.makeFirstResponder(input))
-        let editor = try XCTUnwrap(input.currentEditor() as? NSTextView)
-        editor.doCommand(by: #selector(NSResponder.moveUp(_:)))
-        XCTAssertEqual(editor.string, "history")
-        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
-        XCTAssertEqual(editor.string, "history status")
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 14, length: 0))
-        editor.insertText("!", replacementRange: editor.selectedRange())
+        XCTAssertTrue(view.focusField(id: "prompt"))
+        XCTAssertTrue(window.firstResponder === view)
+        view.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        var history = view.editing?.body
+        XCTAssertEqual(history?.text(), "history")
+        view.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        var completed = view.editing?.body
+        XCTAssertEqual(completed?.text(), "history status")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 14, length: 0))
+        view.insertText("!", replacementRange: view.selectedRange())
         XCTAssertEqual(slot(view, "line"), .string("history status!"))
     }
 
@@ -315,15 +311,15 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         state line = "li"
         VStack { TextField("Command", text: $line).frame(width: 200, height: 22).id("prompt") }
         """)
-        let input = try field(view, "prompt")
-        XCTAssertTrue(window.makeFirstResponder(input))
-        let editor = try XCTUnwrap(input.currentEditor() as? NSTextView)
-        editor.insertText("st", replacementRange: NSRange(location: 2, length: 0))
+        XCTAssertTrue(view.focusField(id: "prompt"))
+        XCTAssertTrue(window.firstResponder === view)
+        view.insertText("st", replacementRange: NSRange(location: 2, length: 0))
         view.updateNow()
         view.runtime.set("line", .string(""))
         view.updateNow()
-        XCTAssertEqual(editor.string, "")
-        editor.insertText("!", replacementRange: editor.selectedRange())
+        var cleared = view.editing?.body
+        XCTAssertEqual(cleared?.text(), "")
+        view.insertText("!", replacementRange: view.selectedRange())
         XCTAssertEqual(slot(view, "line"), .string("!"))
     }
 
@@ -338,27 +334,29 @@ final class ShortcutKeyRoutingTests: XCTestCase {
                 .onRemove { removed += 1 }
         }
         """)
-        let input = try field(view, "prompt")
-        XCTAssertTrue(window.makeFirstResponder(input))
-        let editor = try XCTUnwrap(input.currentEditor() as? NSTextView)
-        editor.insertText("5", replacementRange: NSRange(location: 1, length: 0))
-        XCTAssertEqual(editor.string, "951 7123")
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+        XCTAssertTrue(view.focusField(id: "prompt"))
+        XCTAssertTrue(window.firstResponder === view)
+        view.insertText("5", replacementRange: NSRange(location: 1, length: 0))
+        var inserted = view.editing?.body
+        XCTAssertEqual(inserted?.text(), "951 7123")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 2, length: 0))
         view.updateNow()
-        XCTAssertEqual(editor.string, "951 7123")
-        editor.setSelectedRange(NSRange(location: 8, length: 0))
-        editor.insertText("4", replacementRange: editor.selectedRange())
-        XCTAssertEqual(editor.string, "951 71234")
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 9, length: 0))
+        var flushed = view.editing?.body
+        XCTAssertEqual(flushed?.text(), "951 7123")
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        view.insertText("4", replacementRange: view.selectedRange())
+        var appended = view.editing?.body
+        XCTAssertEqual(appended?.text(), "951 71234")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 9, length: 0))
         XCTAssertEqual(slot(view, "removed"), .int(0))
         XCTAssertTrue(window.makeFirstResponder(nil))
         XCTAssertTrue(view.focusField(id: "prompt"))
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 9, length: 0), "focusing a field selects nothing")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 9, length: 0), "focusing a field selects nothing")
         view.textFieldInset = 0
         view.runtime.set("phone", .string(""))
         view.updateNow()
-        XCTAssertEqual(input.frame.width, 200)
-        editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        XCTAssertEqual(view.pageRect(id: "prompt")?.width, 200)
+        view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
         XCTAssertEqual(slot(view, "removed"), .int(1))
     }
 
@@ -368,12 +366,12 @@ final class ShortcutKeyRoutingTests: XCTestCase {
                              characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
         }
         let deleteToEnd = LoomFieldCommand.read(NSStringFromSelector(#selector(NSResponder.deleteToEndOfParagraph(_:)))).key
-        XCTAssertEqual(LoomView.fieldKeyName(deleteToEnd, event: event("k", .control)), "k")
-        XCTAssertEqual(LoomView.fieldKeyName(LoomFieldCommand.read("noop:").key, event: event("l", .command, code: 37)), "l")
-        XCTAssertNil(LoomView.fieldKeyName(deleteToEnd, event: event("k", .option)))
-        XCTAssertNil(LoomView.fieldKeyName(deleteToEnd, event: nil))
-        XCTAssertNil(LoomView.fieldKeyName(LoomFieldCommand.read("noop:").key, event: event("é", .control)))
-        XCTAssertEqual(LoomView.fieldKeyName(LoomFieldCommand.read(NSStringFromSelector(#selector(NSResponder.complete(_:)))).key, event: event("\u{1b}", [], code: 53)), "escape")
+        XCTAssertEqual(deleteToEnd ?? event("k", .control).shortcutName, "k")
+        XCTAssertEqual(LoomFieldCommand.read("noop:").key ?? event("l", .command, code: 37).shortcutName, "l")
+        XCTAssertNil(deleteToEnd ?? event("k", .option).shortcutName)
+        XCTAssertNil(deleteToEnd)
+        XCTAssertNil(LoomFieldCommand.read("noop:").key ?? event("é", .control).shortcutName)
+        XCTAssertEqual(LoomFieldCommand.read(NSStringFromSelector(#selector(NSResponder.complete(_:)))).key ?? event("\u{1b}", [], code: 53).shortcutName, "escape")
     }
 
     func testSecretFieldsNeverRouteKeys() throws {
@@ -385,8 +383,8 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         """)
         view.routesKeys = true
         view.routesShortcutKeys = true
-        let input = try field(view, "password")
-        XCTAssertFalse(view.control(input, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveUp(_:))))
+        XCTAssertTrue(view.focusField(id: "password"))
+        XCTAssertFalse(view.command(NSStringFromSelector(#selector(NSResponder.moveUp(_:)))) { nil })
         view.updateNow()
         XCTAssertEqual(slot(view, "log"), .list([]))
     }
@@ -400,10 +398,10 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         on fieldKey(name, id) { log.append(name + ":" + id) }
         """)
         func press(_ id: String) throws {
-            let editor = try XCTUnwrap(view.textInputResponder(id: id) as? NSTextView)
-            XCTAssertTrue(window.makeFirstResponder(editor))
+            XCTAssertTrue(view.focusField(id: id))
+            XCTAssertTrue(window.firstResponder === view)
             for selector in [#selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertTab(_:)), #selector(NSResponder.moveLeft(_:))] {
-                editor.doCommand(by: selector)
+                view.doCommand(by: selector)
             }
             view.updateNow()
         }

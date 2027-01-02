@@ -44,8 +44,8 @@ final class ShieldDraggingInfo: NSObject, NSDraggingInfo {
 }
 
 final class DropShieldTests: LoomUITestCase {
-    private func makeView(_ source: String) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 200, trust: .app)
+    private func makeView(_ source: String) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 200, trust: .app)
         view.backgroundToken = "clear"
         view.media = { _, _ in DroppableField() }
         keepWindow(view, deferred: true)
@@ -59,38 +59,37 @@ final class DropShieldTests: LoomUITestCase {
         return raised ? source : source.replacingOccurrences(of: ".aboveNatives()", with: "")
     }
 
-    private func drag(_ view: LoomView, _ point: CGPoint) -> ShieldDraggingInfo {
+    private func drag(_ view: LoomMacPageView, _ point: CGPoint) -> ShieldDraggingInfo {
         ShieldDraggingInfo(files: ["/tmp/a.jpg", "/tmp/b.mov"], location: view.convert(point, to: nil), window: view.window)
     }
 
     func testARaisedDropTargetPutsAShieldOverTheNativeViewsInItsFrame() throws {
         let view = try makeView(scene(raised: true))
-        let shield = try XCTUnwrap(view.dropShield)
-        XCTAssertTrue(view.subviews.last === shield)
-        XCTAssertEqual(shield.frame, CGRect(x: 10, y: 0, width: 260, height: 190))
-        XCTAssertTrue(shield.registeredDraggedTypes.contains(.fileURL))
-        XCTAssertFalse(shield.registeredDraggedTypes.contains(.string), "a text drag over the field still reaches the field")
-        let field = try XCTUnwrap(view.subviews.first { $0 is NSTextView })
-        XCTAssertLessThan(try XCTUnwrap(view.subviews.firstIndex(of: field)), try XCTUnwrap(view.subviews.firstIndex(of: shield)))
-        XCTAssertNil(shield.hitTest(NSPoint(x: 50, y: 150)))
+        XCTAssertEqual(view.pageRect(id: "zone"), CGRect(x: 10, y: 0, width: 260, height: 190))
+        XCTAssertTrue(view.registeredDraggedTypes.contains(.fileURL))
+        let point = CGPoint(x: 50, y: 150)
+        let field = try XCTUnwrap(view.nativeView(id: "field") as? NSTextView)
+        XCTAssertTrue(field.registeredDraggedTypes.contains(.string))
+        XCTAssertTrue(view.hitTest(view.convert(point, to: view.superview)) === field)
     }
 
     func testADropTargetThatIsNotRaisedLeavesNativeViewsTheirDrags() throws {
         let view = try makeView(scene(raised: false))
-        XCTAssertNil(view.dropShield)
+        let field = try XCTUnwrap(view.nativeView(id: "field"))
+        XCTAssertTrue(field.registeredDraggedTypes.contains(.fileURL))
+        XCTAssertTrue(view.hitTest(view.convert(CGPoint(x: 50, y: 150), to: view.superview)) === field)
     }
 
     func testTheShieldHandsDragsOverANativeViewToTheDocument() throws {
         let view = try makeView(scene(raised: true))
-        let shield = try XCTUnwrap(view.dropShield)
         let overField = CGPoint(x: 60, y: 150)
-        XCTAssertEqual(shield.draggingEntered(drag(view, overField)), .copy)
+        XCTAssertEqual(view.draggingEntered(drag(view, overField)), .copy)
         XCTAssertEqual(view.runtime.value(of: "count"), .int(2))
         let card = view.rect(of: try XCTUnwrap(view.element(id: "card")))
         let drop = drag(view, CGPoint(x: card.midX, y: card.midY))
-        XCTAssertEqual(shield.draggingUpdated(drop), .copy)
-        XCTAssertTrue(shield.prepareForDragOperation(drop))
-        XCTAssertTrue(shield.performDragOperation(drop))
+        XCTAssertEqual(view.draggingUpdated(drop), .copy)
+        XCTAssertTrue(view.prepareForDragOperation(drop))
+        XCTAssertTrue(view.performDragOperation(drop))
         XCTAssertEqual(view.runtime.value(of: "dropped"), .list([.string("/tmp/a.jpg"), .string("/tmp/b.mov")]))
         XCTAssertEqual(view.runtime.value(of: "count"), .int(-1))
     }
@@ -108,11 +107,11 @@ final class DropShieldTests: LoomUITestCase {
 
     func testTheShieldGoesAwayWithItsDropTarget() throws {
         let view = try makeView(scene(raised: true))
-        let shield = try XCTUnwrap(view.dropShield)
+        XCTAssertNotNil(view.pageRect(id: "zone"))
         view.runtime.set("shielded", .bool(false))
         view.updateNow()
-        XCTAssertNil(view.dropShield)
-        XCTAssertNil(shield.superview)
-        XCTAssertTrue(shield.registeredDraggedTypes.isEmpty)
+        XCTAssertNil(view.pageRect(id: "zone"))
+        XCTAssertEqual(view.draggingEntered(drag(view, CGPoint(x: 50, y: 150))), [])
+        XCTAssertEqual(view.runtime.value(of: "count"), .int(-1))
     }
 }

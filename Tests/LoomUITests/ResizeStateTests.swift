@@ -1,3 +1,4 @@
+import CLoomMacDisplay
 import AppKit
 import XCTest
 @testable import LoomCompiler
@@ -5,12 +6,12 @@ import XCTest
 @testable import LoomUI
 
 final class ResizeStateTests: XCTestCase {
-    private func makeView(_ source: String) throws -> LoomView {
-        LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+    private func makeView(_ source: String) throws -> LoomMacPageView {
+        openPage(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
     }
 
-    private func renderedText(_ view: LoomView) -> String? {
-        (view.element(id: "size")?.renderObject as? TextLayer)?.box?.key.text
+    private func renderedText(_ view: LoomMacPageView) -> String? {
+        view.attachmentLayers(id: "size").lazy.compactMap(LoomMacKeptPaint).compactMap { ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 }.first?.key.text
     }
 
     func testGeometryRemovingTheFocusedFieldPublishesTheNewFocus() throws {

@@ -4,6 +4,7 @@ import LoomGeometry
 public final class LoomHostLayout {
     public private(set) var placeCount = 0, arrangeCount = 0, listWalks = 0
     package var presentsPlacement = false
+    package var placementReducesMotion: Bool?
     package var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     var leftPlaces: [(element: Element, frame: CGRect)]?
     package weak var hostedSession: LoomRustSession?
@@ -31,9 +32,9 @@ public final class LoomHostLayout {
     package func proposedSize(_ page: LoomRustSession, _ limit: CGSize, rows: Bool = false) -> CGSize {
         guard limit.width >= 0, limit.height >= 0, page.prepareLayout(self) else { return .zero }
         defer { page.measuring = nil }
-        let details = rows && page.owner == nil && hostedSession !== page
+        let details = rows && hostedSession !== page
         var request: [Value] = [.string(details ? "measureHost" : "measure"), .double(limit.width.isFinite ? limit.width : -1), .double(limit.height.isFinite ? limit.height : -1)]
-        if page.owner == nil { request += [.int(page.layoutRevision &+ mediaGeneration), .double(scale / interfaceScale), .double(interfaceScale), .bool(rightToLeft)] }
+        request += [.int(page.layoutRevision &+ mediaGeneration), .double(scale / interfaceScale), .double(interfaceScale), .bool(rightToLeft)]
         guard var reader = page.handle?.observe(request), let size = reader.size() else { return .zero }
         if details {
             guard let count = reader.count() else { return .zero }
@@ -50,7 +51,8 @@ public final class LoomHostLayout {
     public func placePage(_ runtime: LoomRustSession, in size: CGSize, realizedRowsOnly: Bool = false, keeping: [Element] = [], later: Bool = false, step: Int = 0, margin: CGFloat? = nil, rowKeep: CGFloat? = nil, curve: LoomCurve? = nil) -> Bool {
         guard runtime.prepareLayout(self) else { return false }
         defer { runtime.measuring = nil }
-        let flags = (rightToLeft ? 2 : 0) | (presentsPlacement ? 0 : 8192)
+        let reduced = placementReducesMotion.map { (1 << 29) | ($0 ? 4 : 0) } ?? 0
+        let flags = (rightToLeft ? 2 : 0) | (presentsPlacement ? 0 : 8192) | reduced
         var surface: [Value] = [.double(size.width), .double(size.height), .double(runtime.pageTime), .double(interfaceScale), .double(scale / interfaceScale), .int(flags), rowKeep.map { .double(Double($0)) } ?? .null, .int(runtime.layoutRevision &+ mediaGeneration)]
         var rows: [Value] = []
         var deferRetirement = false

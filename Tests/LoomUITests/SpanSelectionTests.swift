@@ -64,78 +64,74 @@ final class SpanSelectionTests: XCTestCase {
         state body = []
         Text(spans: body).font(size: 13).selectable().id("body")
         """)
-        let view = LoomView(document: document, initialState: ["body": spans], frame: CGRect(origin: .zero, size: layout.size), trust: .app, hostTextRegistry: registry)
-        view.updateNow()
+        var menu: LoomTextMenu?
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.platform.textMenu = { _, request in menu = request }
+        let view = openPage(document: document, context: context, initialState: ["body": spans], frame: CGRect(origin: .zero, size: layout.size), trust: .app, hostTextRegistry: registry)
         let element = try XCTUnwrap(view.element(id: "body"))
-        let box = try XCTUnwrap(view.textBox(element))
+        let box = view.text.box(element, maxWidth: element.frame.width)
         XCTAssertEqual(box.quotes.count, 1)
         let header = try XCTUnwrap(box.quotes.first?.headerFrame)
-        let origin = view.rect(of: element).origin
+        let origin = element.frame.origin
         let headerPoint = CGPoint(x: header.midX + origin.x, y: header.midY + origin.y)
-        XCTAssertEqual(view.textLink(at: headerPoint)?.target, "header")
-        XCTAssertEqual(view.textLink(at: headerPoint)?.frame, header.offsetBy(dx: origin.x, dy: origin.y))
-        view.nativeParagraphText = LoomCoreTextBackend.Label(rich.string, font: .systemFont(ofSize: 13))
-        XCTAssertEqual(view.nativeParagraphLink(at: headerPoint)?.target, "header")
-        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: headerPoint, modifierFlags: [], timestamp: 0,
-                                                     windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-        var menu: LoomTextMenu?
-        view.textMenu = { _, request in menu = request }
-        XCTAssertTrue(view.openContextMenu(event, at: headerPoint))
+        XCTAssertEqual(view.link(at: headerPoint)?.target, "header")
+        XCTAssertEqual(view.link(at: headerPoint)?.frame, header.offsetBy(dx: origin.x, dy: origin.y))
+        XCTAssertTrue(view.opensMenu(event(view, .rightMouseDown, headerPoint)))
         XCTAssertEqual(menu?.link, "header")
         XCTAssertEqual(menu?.linkText, "Reference")
         XCTAssertEqual(menu?.text, "Reference")
         XCTAssertNil(menu?.selectionRange)
-        XCTAssertNil(view.selectedText)
+        XCTAssertNil(view.selectedPageText)
         let fragments = box.rects(for: box.links.map(\.range))
         XCTAssertGreaterThan(fragments.count, 1)
         for fragment in fragments where fragment.width > 0 {
             let point = CGPoint(x: fragment.midX + origin.x, y: fragment.midY + origin.y)
-            let hit = try XCTUnwrap(view.textLink(at: point))
+            let hit = try XCTUnwrap(view.link(at: point))
             XCTAssertEqual(hit.target, "article")
             XCTAssertTrue(hit.frame.contains(point))
-            XCTAssertEqual(view.nativeParagraphLink(at: point)?.frame, hit.frame)
         }
         let range = NSRange(location: 3, length: 9)
-        view.setTextSelection(element, range)
-        XCTAssertEqual(view.selectedSpans, rich.slice(range))
-        XCTAssertEqual(view.selectedSpans?.quotes.first?.range, NSRange(location: 0, length: 9))
-        view.permitsTextSelection = { false }
-        XCTAssertNil(view.selectedSpans)
+        let pieces = box.rects(for: [range])
+        let first = try XCTUnwrap(pieces.first), last = try XCTUnwrap(pieces.last)
+        let start = CGPoint(x: origin.x + first.minX + 1, y: origin.y + first.midY)
+        let end = CGPoint(x: origin.x + last.maxX - 1, y: origin.y + last.midY)
+        view.mouseDown(with: event(view, .leftMouseDown, start))
+        view.mouseDragged(with: event(view, .leftMouseDragged, end))
+        view.mouseUp(with: event(view, .leftMouseUp, end))
+        let selected = try XCTUnwrap(view.selectedPageText)
+        XCTAssertEqual(selected.range, range)
+        XCTAssertEqual(selected.text, "Read more")
+        XCTAssertEqual(box.selectedSpans(selected.range), rich.slice(range))
+        XCTAssertEqual(box.selectedSpans(selected.range)?.quotes.first?.range, NSRange(location: 0, length: 9))
+        view.clearTextSelection(inID: "body")
+        XCTAssertNil(view.selectedPageText)
     }
 
     func testDoubleClickDragKeepsTheDraggedWordsOnMouseUp() throws {
-        let view = try rendered("""
-        Text("alpha bravo gamma").font(size: 14).selectable().id("body")
-        """, width: 300, height: 40)
+        let view = try rendered(#"Text("alpha bravo gamma").font(size: 14).selectable().id("body")"#, width: 300, height: 40)
         let element = try XCTUnwrap(view.element(id: "body"))
-        let box = try XCTUnwrap(view.textBox(element))
-        let frame = view.rect(of: element)
-        func mouse(_ type: NSEvent.EventType, at index: Int) throws -> NSEvent {
-            let x = frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], index, nil) + 1
-            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: x, y: frame.midY), to: nil), modifierFlags: [], timestamp: 0,
-                                                    windowNumber: 0, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+        let box = view.text.box(element, maxWidth: element.frame.width)
+        func mouse(_ type: NSEvent.EventType, at index: Int) -> NSEvent {
+            let x = element.frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], index, nil) + 1
+            return event(view, type, CGPoint(x: x, y: element.frame.midY), clicks: 2)
         }
-        view.mouseDown(with: try mouse(.leftMouseDown, at: 1))
-        view.mouseDragged(with: try mouse(.leftMouseDragged, at: 14))
-        XCTAssertEqual(view.selectedText, "alpha bravo gamma")
-        view.mouseUp(with: try mouse(.leftMouseUp, at: 14))
-        XCTAssertEqual(view.selectedText, "alpha bravo gamma")
+        view.mouseDown(with: mouse(.leftMouseDown, at: 1))
+        view.mouseDragged(with: mouse(.leftMouseDragged, at: 14))
+        XCTAssertEqual(view.selectedPageText?.text, "alpha bravo gamma")
+        view.mouseUp(with: mouse(.leftMouseUp, at: 14))
+        XCTAssertEqual(view.selectedPageText?.text, "alpha bravo gamma")
     }
 
     func testDoubleClickSelectsAWholeEmoji() throws {
         for (text, emoji) in [("I ❤️ it", "❤️"), ("a 👨‍👩‍👧 b", "👨‍👩‍👧"), ("ok ☺️", "☺️")] {
             let view = try rendered("Text(\"\(text)\").font(size: 14).selectable().id(\"body\")", width: 300, height: 40)
             let element = try XCTUnwrap(view.element(id: "body"))
-            let box = try XCTUnwrap(view.textBox(element))
-            let frame = view.rect(of: element)
+            let box = view.text.box(element, maxWidth: element.frame.width)
             let span = try XCTUnwrap(box.visualSpans(box.string.range(of: emoji), in: box.lines[0]).first)
-            let point = CGPoint(x: frame.minX + box.origins[0].x + (span.lowerBound + span.upperBound) / 2, y: frame.midY)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                                                             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
-                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-            }
-            XCTAssertEqual(view.selectedText.map { Array($0.unicodeScalars) }, Array(emoji.unicodeScalars), text)
+            let point = CGPoint(x: element.frame.minX + box.origins[0].x + (span.lowerBound + span.upperBound) / 2, y: element.frame.midY)
+            view.mouseDown(with: event(view, .leftMouseDown, point, clicks: 2))
+            view.mouseUp(with: event(view, .leftMouseUp, point, clicks: 2))
+            XCTAssertEqual(view.selectedPageText.map { Array($0.text.unicodeScalars) }, Array(emoji.unicodeScalars), text)
         }
     }
 }

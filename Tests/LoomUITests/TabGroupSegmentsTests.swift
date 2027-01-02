@@ -4,8 +4,8 @@ import XCTest
 @testable import LoomUI
 
 final class TabGroupSegmentsTests: XCTestCase {
-    private func mount(_ source: String, width: CGFloat = 600, height: CGFloat = 200) throws -> LoomView {
-        let view = try loomView(source, width: width, height: height)
+    private func mount(_ source: String, width: CGFloat = 600, height: CGFloat = 200) throws -> LoomMacPageView {
+        let view = try openPage(source, width: width, height: height)
         let window = makeWindow(view)
         view.updateNow()
         addTeardownBlock {
@@ -14,7 +14,7 @@ final class TabGroupSegmentsTests: XCTestCase {
         }
         return view
     }
-    private func makeView(overlapping: Bool, hidden: Bool = false) throws -> LoomView {
+    private func makeView(overlapping: Bool, hidden: Bool = false) throws -> LoomMacPageView {
         let titles = overlapping
             ? #"[["id": "a", "title": "One"], ["id": "b", "title": "Two"], ["id": "c", "title": "Three"]]"#
             : #"["One", "Two", "Three"]"#
@@ -33,12 +33,12 @@ final class TabGroupSegmentsTests: XCTestCase {
         """)
     }
 
-    private func group(_ view: LoomView) throws -> NSAccessibilityElement {
+    private func group(_ view: LoomMacPageView) throws -> NSAccessibilityElement {
         try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }.first { $0.accessibilityRole() == .tabGroup })
     }
 
-    private func tabs(_ view: LoomView) throws -> [LoomSegmentAccessibilityItem] {
-        try XCTUnwrap(group(view).accessibilityChildren()).compactMap { $0 as? LoomSegmentAccessibilityItem }
+    private func tabs(_ view: LoomMacPageView) throws -> [LoomAccessibilityElement] {
+        try XCTUnwrap(group(view).accessibilityChildren()).compactMap { $0 as? LoomAccessibilityElement }.filter { $0.segment != nil }
     }
 
     private func assertExpanded(overlapping: Bool) throws {
@@ -96,7 +96,7 @@ final class TabGroupSegmentsTests: XCTestCase {
         for overlapping in [true, false] {
             let view = try makeView(overlapping: overlapping)
             let top = try XCTUnwrap(view.accessibilityChildren())
-            XCTAssertEqual(top.compactMap { $0 as? LoomSegmentAccessibilityItem }.count, 0)
+            XCTAssertEqual(top.compactMap { $0 as? LoomAccessibilityElement }.filter { $0.segment != nil }.count, 0)
             XCTAssertEqual(top.compactMap { $0 as? NSAccessibilityElement }.filter { $0.accessibilityRole() == .tabGroup }.count, 1)
         }
     }
@@ -113,33 +113,31 @@ final class TabGroupSegmentsTests: XCTestCase {
         let tabGroup = try group(view)
         let children = try XCTUnwrap(tabGroup.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement })
         XCTAssertEqual(children.map { $0.accessibilityLabel() }, ["a", "b"])
-        XCTAssertEqual(children.compactMap { $0 as? LoomSegmentAccessibilityItem }.count, 0)
+        XCTAssertEqual(children.compactMap { $0 as? LoomAccessibilityElement }.filter { $0.segment != nil }.count, 0)
     }
 
-    private func checkSlide(_ view: LoomView, segment index: Int, echo: () -> Void = {}) throws -> CGRect {
-        let page = try XCTUnwrap(view.rustPage)
+    private func checkSlide(_ view: LoomMacPageView, segment index: Int, echo: () -> Void = {}) throws -> CGRect {
         let element = try XCTUnwrap(view.element(id: "s"))
         let now = Date().timeIntervalSince1970
-        page.clock = { now }
-        page.reducesMotion = false
-        click(view, try XCTUnwrap(page.segmentCenter(element, index: index)).point)
+        view.reducedMotion = false
+        let slot = try XCTUnwrap(segmentSelection(view, "s").slots.dropFirst(index).first)
+        click(view, CGPoint(x: element.frame.minX + slot.midX, y: element.frame.minY + slot.midY))
         let start = try segmentSelection(view, "s")
-        let target = try XCTUnwrap(view.segmentFrames(id: "s").dropFirst(index).first)
+        let target = try XCTUnwrap((try segmentSelection(view, "s")).slots.dropFirst(index).first)
         XCTAssertEqual(start.index, index)
         XCTAssertTrue(start.moving)
         echo()
         view.updateNow()
         XCTAssertEqual(try segmentSelection(view, "s").frame, start.frame)
-        page.clock = { now + 0.05 }
-        page.backingChanged()
-        page.sync(.motion)
+        _ = view.display.advance(to: now + 0.05)
+        view.needsLayout = true
         let slide = try segmentSelection(view, "s")
         let frame = try XCTUnwrap(slide.frame)
         XCTAssertEqual(slide.index, index)
         XCTAssertTrue(slide.moving, "the echoed selection must not cut the slide short")
         XCTAssertGreaterThan(frame.midX, try XCTUnwrap(start.frame).midX)
         XCTAssertLessThan(frame.midX, target.midX)
-        XCTAssertEqual(view.segmentFrames(id: "s").dropFirst(index).first, target)
+        XCTAssertEqual((try segmentSelection(view, "s")).slots.dropFirst(index).first, target)
         return target
     }
 
@@ -174,7 +172,7 @@ final class TabGroupSegmentsTests: XCTestCase {
         view.updateNow()
         let moved = try segmentSelection(view, "s")
         XCTAssertNotEqual(moved.frame, target)
-        XCTAssertEqual(moved.frame, try XCTUnwrap(view.segmentFrames(id: "s").last))
+        XCTAssertEqual(moved.frame, try XCTUnwrap((try segmentSelection(view, "s")).slots.last))
         XCTAssertFalse(moved.moving, "a selection that moves without a pick still jumps")
     }
 }

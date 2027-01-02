@@ -19,11 +19,6 @@ extension XCTestCase {
     }
 }
 
-extension LoomView {
-    func heard(_ e: Element) throws -> LoomAccessibilityInfo {
-        try XCTUnwrap(spokenTree(at: nil, sensitive: readsSensitive)?.rows.first { $0.0.node == e.node && $0.0.kind == e.kind }?.2)
-    }
-}
 
 class LoomUITestCase: XCTestCase {
     var windows: [NSWindow] = []
@@ -45,12 +40,6 @@ class LoomUITestCase: XCTestCase {
         return windows[windows.count - 1]
     }
 
-    @discardableResult
-    func shown(_ view: LoomView) -> LoomView {
-        keepWindow(view)
-        view.updateNow()
-        return view
-    }
 }
 
 func makeWindow(_ view: NSView? = nil, frame: NSRect? = nil, style: NSWindow.StyleMask = .borderless, deferred: Bool = false) -> NSWindow {
@@ -66,25 +55,7 @@ extension NSWindow {
 }
 
 extension LoomUITestCase {
-    func hostedView(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        keepWindow(view)
-        view.updateNow()
-        return view
-    }
-
-    func hostedView(_ source: String, configure: (LoomView) -> Void = { _ in }, media: @escaping LoomNativeControlFactory) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
-        configure(view)
-        view.media = media
-        keepWindow(view, deferred: true)
-        view.updateNow()
-        return view
-    }
-
-    func host(_ view: LoomView) {
+    func host(_ view: LoomMacPageView) {
         keepWindow(view)
     }
 }
@@ -138,21 +109,40 @@ class VisibleWindowTestCase: OneWindowTestCase {
 
     override func setUp() {
         super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
+        ignoredOcclusion = LoomFrameClock.assumeVisible
+        LoomFrameClock.assumeVisible = true
     }
 
     override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
+        LoomFrameClock.assumeVisible = ignoredOcclusion
         super.tearDown()
     }
 }
 
 class PagerSwipeTestCase: VisibleWindowTestCase {
-    func make(_ source: String, native: Bool = true, media: LoomNativeControlFactory? = nil, shown: Bool = false, rtl: Bool = false) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330), media: media)
+    static let source = """
+    state page = 0
+    state pos = 0.0
+    state anim = false
+    state positions = []
+    VStack(spacing: 0) {
+        Segments(titles: ["One", "Two", "Three"], selected: page, position: pos, compact: true).frame(width: 300, height: 30).id("tabs")
+        Pager(selection: $page) {
+            ScrollView { VStack(spacing: 0) { for i in range(30) { Text("a\\(i)").frame(height: 40) } } }.id("p0")
+            ScrollView { VStack(spacing: 0) { for i in range(30) { Text("b\\(i)").frame(height: 40) } } }.id("p1")
+            ScrollView { VStack(spacing: 0) { for i in range(30) { Text("c\\(i)").frame(height: 40) } } }.id("p2")
+        }.onPage {
+            pos = position
+            anim = animated
+            positions.append(position)
+        }.fillWidth().fillHeight().id("pager")
+    }
+    on key(name) { if name == "tab" { page = (page + 1) % 3 } }
+    """
+
+    func make(_ source: String, native: Bool = true, media: LoomNativeControlFactory? = nil, shown: Bool = false, rtl: Bool = false) throws -> LoomMacPageView {
+        let view = openPage(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330), media: media)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
-        view.hostedViewsFollowScroll = native
         let window = makeWindow(view)
         self.window = window
         if shown { window.orderFrontRegardless() }
@@ -168,7 +158,7 @@ class PagerSwipeTestCase: VisibleWindowTestCase {
         fingerWheel(dx, dy: dy, phase: phase, momentum: momentum, at: Self.clock + ms * 1_000_000)
     }
 
-    func swipe(_ view: LoomView, at p: CGPoint, dx: CGFloat = -60, finish: Bool = true) {
+    func swipe(_ view: LoomMacPageView, at p: CGPoint, dx: CGFloat = -60, finish: Bool = true) {
         var steps: [(CGFloat, Int64, UInt64)] = [(0, Self.began, 0), (dx, Self.changed, 16), (dx, Self.changed, 32), (dx, Self.changed, 48)]
         if finish { steps.append((0, Self.ended, 600)) }
         for (delta, phase, ms) in steps { view.scrollWheel(with: wheel(dx: delta, phase: phase, ms: ms), at: p) }
@@ -187,15 +177,15 @@ extension LoomRustSession {
     }
 }
 
-func paintRows(_ view: LoomView, _ list: Element) throws -> Range<Int> {
-    view.rustPage?.flushPendingSync()
-    var r = try XCTUnwrap(view.runtime.pageSession?.handle?.observe([.string("paintRows"), .int(Int(list.node))]))
+func paintRows(_ view: LoomMacPageView, _ list: Element) throws -> Range<Int> {
+    view.updateNow()
+    var r = try XCTUnwrap(view.session.handle?.observe([.string("paintRows"), .int(Int(list.node))]))
     return try XCTUnwrap(r.count())..<XCTUnwrap(r.count())
 }
 
-func adoptPlacedRows(_ view: LoomView) -> Bool {
-    view.rustPage?.flushPendingSync()
-    return view.runtime.pageSession?.adoptFrames(view.runtime, placed: true) == true
+func adoptPlacedRows(_ view: LoomMacPageView) -> Bool {
+    view.updateNow()
+    return view.readElements() != nil
 }
 
 func set(_ view: any LoomPageView, _ name: String, _ value: Value) {
@@ -210,10 +200,6 @@ func picture(of layer: CALayer, _ frame: CGRect, scale: CGFloat = 2, bytesPerRow
     context.scaleBy(x: scale, y: -scale)
     layer.render(in: context)
     return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
-}
-
-func pixels(_ view: LoomView) throws -> Data {
-    try picture(of: view.renderer.root, view.bounds)
 }
 
 func coreAnimationImage(of layer: CALayer) throws -> NSBitmapImageRep {
@@ -255,49 +241,6 @@ func send(_ type: NSEvent.EventType, to view: LoomPlatformView, _ p: CGPoint, cl
     }
 }
 
-func startGlide(_ view: LoomView, _ scroll: Element, velocity: CGFloat) throws -> Bool {
-    let frame = 1.0 / 120, previous = view.layerScrollMotion.now, from = scroll.scrollPosition
-    var clock = CACurrentMediaTime() - 12 * frame
-    view.layerScrollMotion.now = { clock }
-    defer { view.layerScrollMotion.now = previous }
-    for phase in [128, 1] + Array(repeating: 2, count: 9) + [4] as [Int64] {
-        let dy = phase == 1 || phase == 2 ? -velocity * CGFloat(frame) : 0
-        if phase == 4 { placeScroll(view, scroll, from) }
-        _ = view.layerScrollMotion.wheel(try event(dy, phase: phase, at: clock), at: CGPoint(x: 100, y: 100), scrolling: scroll)
-        view.layerScrollMotion.tick(frame)
-        clock += frame
-    }
-    return view.isGliding(scroll)
-}
-
-func placeScroll(_ view: LoomView, _ e: Element, _ y: CGFloat) {
-    if y < 0 || y > e.maxScrollOffset { e.elasticOffsets = true }
-    view.releaseHeldPositionForNavigation(e)
-    e.settleScroll(at: y)
-    view.scrollMotionStep = true
-    view.applyScroll(e)
-    view.scrollMotionStep = false
-}
-
-func fling(_ view: LoomView, step: CGFloat) throws {
-    let frame = 1.0 / 120
-    var clock = CACurrentMediaTime()
-    view.layerScrollMotion.now = { clock }
-    func send(_ dy: CGFloat, _ phase: Int64) throws {
-        view.scrollWheel(with: try event(dy, phase: phase, at: clock), at: CGPoint(x: 100, y: 100))
-        view.layerScrollMotion.tick(frame)
-        clock += frame
-    }
-    try send(0, 128)
-    try send(step, 1)
-    for _ in 0 ..< 9 { try send(step, 2) }
-    try send(0, 4)
-    for _ in 0 ..< 3 {
-        clock += frame
-        view.layerScrollMotion.tick(frame)
-    }
-}
-
 func bytes(_ image: CGImage) -> [UInt8] {
     let w = image.width, h = image.height
     var out = [UInt8](repeating: 0, count: w * h * 4)
@@ -307,18 +250,13 @@ func bytes(_ image: CGImage) -> [UInt8] {
     return out
 }
 
-func loomView(_ source: String, width: CGFloat, height: CGFloat, theme: LoomTheme = .light, state: [String: Value] = [:], images: LoomImageSource? = nil, trust: LoomTrust = .untrusted, encoded: Bool = false) throws -> LoomView {
-    let document = try LoomCompiler.compile(source)
-    return LoomView(document: encoded ? try Document(data: document.encoded()) : document, theme: theme, initialState: state, frame: NSRect(x: 0, y: 0, width: width, height: height), images: images, trust: trust)
-}
-
-func rendered(_ source: String, width: CGFloat, height: CGFloat, theme: LoomTheme = .light, state: [String: Value] = [:], images: LoomImageSource? = nil, trust: LoomTrust = .untrusted, encoded: Bool = false) throws -> LoomView {
-    let view = try loomView(source, width: width, height: height, theme: theme, state: state, images: images, trust: trust, encoded: encoded)
+func rendered(_ source: String, width: CGFloat, height: CGFloat, theme: LoomTheme = .light, state: [String: Value] = [:], images: LoomImageSource? = nil, trust: LoomTrust = .untrusted, encoded: Bool = false) throws -> LoomMacPageView {
+    let view = try openPage(source, width: width, height: height, theme: theme, state: state, images: images, trust: trust, encoded: encoded)
     view.updateNow()
     return view
 }
 
-func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomView { try rendered(source, width: width, height: height) }
+func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomMacPageView { try rendered(source, width: width, height: height) }
 
 extension LoomShaderState {
     func picture(over content: MTLTexture? = nil, time: Float = 0) throws -> CGImage {
@@ -379,26 +317,12 @@ class FlippedContainer: NSView {
     override var isFlipped: Bool { true }
 }
 
-extension LoomView {
-    func mountedLayer(_ id: String) -> LoomLayer? {
-        guard let page = rustPage, page.isLive else { return element(id: id)?.renderObject as? LoomLayer }
-        return page.layers(id: id).lazy.compactMap(loomLayer).first
-    }
-}
-
 func loomLayer(in layer: CALayer) -> LoomLayer? {
     sequence(first: layer) { $0.sublayers?.first }.first { $0 is LoomLayer } as? LoomLayer
 }
 
-func layer(_ view: LoomView, _ id: String) throws -> LoomLayer { try XCTUnwrap(view.mountedLayer(id)) }
-
 func slot(_ view: any LoomPageView, _ name: String) -> Value {
     view.runtime.value(of: name) ?? .null
-}
-
-func field(_ view: any LoomPageView, _ name: String, _ key: String) -> Double? {
-    guard case let .record(r) = slot(view, name) else { return nil }
-    return r[key]?.asDouble
 }
 
 func click(_ point: CGPoint, _ w: NSWindow) {
@@ -439,7 +363,7 @@ func wheel(dy: Int32 = 0, dx: Int32 = 0, phase: Int64 = 0, momentum: Int64 = 0, 
 }
 
 func fingerWheel(_ finger: CGFloat, dy: Int32 = 0, phase: Int64, momentum: Int64 = 0, at nanoseconds: UInt64) -> NSEvent {
-    wheel(dy: dy, dx: Int32(LoomView.isScrollInverted ? finger : -finger), phase: phase, momentum: momentum, at: (Double(nanoseconds) + 0.5) / 1e9)
+    wheel(dy: dy, dx: Int32(LoomPlatformView.isScrollInverted ? finger : -finger), phase: phase, momentum: momentum, at: (Double(nanoseconds) + 0.5) / 1e9)
 }
 
 func gesture(_ dy: Int32, phase: Int64 = 2, momentum: Int64 = 0) throws -> NSEvent { wheel(dy: dy, phase: phase, momentum: momentum) }
@@ -464,16 +388,12 @@ func pixels(_ image: CGImage) -> [UInt8] {
     return [UInt8](data)
 }
 
-func natives(_ view: LoomView) -> [NSView] {
-    view.natives.values.map { $0.view }.sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
-}
-
 func event(_ dy: CGFloat, dx: CGFloat = 0, phase: Int64, momentum: Int64 = 0, scrollCount: Int64 = 0, continuous: Bool = true, at time: Double) throws -> NSEvent {
     wheel(dy: Int32(dy.rounded()), dx: Int32(dx.rounded()), phase: phase, momentum: momentum, scrollCount: scrollCount, lines: !continuous, at: time)
 }
 
 func swipe(_ sections: LoomSections, _ phase: Int64, finger: Int32) throws -> Bool {
-    sections.handleScrollEvent(wheel(dx: LoomView.isScrollInverted ? finger : -finger, phase: phase))
+    sections.handleScrollEvent(wheel(dx: LoomPlatformView.isScrollInverted ? finger : -finger, phase: phase))
 }
 
 class FramedBox: LoomHostFramedControl {
@@ -491,43 +411,27 @@ func settle() {
     for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 }
 
-func element(_ view: LoomView, id: String) -> Element { view.runtime.root.descendant(id: id)! }
-
-func layer(_ view: LoomView, id: String) throws -> LoomLayer {
-    if view.rustPage?.isLive == true { return try layer(view, id) }
-    return try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer)
-}
-
-func text(_ view: LoomView) -> Element? {
-    var out: Element?
-    view.runtime.root.forEachDescendant { if $0.kind == .text, out == nil { out = $0 } }
-    return out
-}
-
-func texts(_ view: LoomView) -> [String] {
-    view.runtime.restoreDeferredFlush()
-    var out: [String] = []
-    view.runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
-    return out
-}
-
-func segmentInteraction(_ view: LoomView, _ id: String = "tabs") throws -> (tracking: Bool, lifted: Bool, offset: Double, limit: Double) {
-    let page = try XCTUnwrap(view.rustPage)
-    page.flushPendingSync()
+func segmentInteraction(_ view: LoomMacPageView, _ id: String = "tabs") throws -> (tracking: Bool, lifted: Bool, offset: Double, limit: Double) {
+    view.updateNow()
+    let page = try XCTUnwrap(view.session.handle)
     var state = try XCTUnwrap(page.observe([.string("segmentInteraction"), .string(id)]))
     return try (XCTUnwrap(state.byte()) != 0, XCTUnwrap(state.byte()) != 0, XCTUnwrap(state.double()), XCTUnwrap(state.double()))
 }
 
-func segmentSelection(_ view: LoomView, _ id: String = "tabs") throws -> (index: Int?, frame: CGRect?, moving: Bool) {
-    let page = try XCTUnwrap(view.rustPage)
-    page.flushPendingSync()
+func segmentSelection(_ view: LoomMacPageView, _ id: String = "tabs") throws -> (index: Int?, frame: CGRect?, moving: Bool, slots: [CGRect]) {
+    view.updateNow()
+    let page = try XCTUnwrap(view.session.handle)
     var state = try XCTUnwrap(page.observe([.string("segmentSelection"), .string(id)]))
     let index = try XCTUnwrap(state.count()), moving = try XCTUnwrap(state.byte())
     let frame = state.isAtEnd && index == 0 ? nil : try XCTUnwrap(state.rect())
-    return (index == 0 ? nil : index - 1, frame, moving != 0)
+    var layout = try XCTUnwrap(page.observe([.string("segmentSlots"), .string(id)]))
+    XCTAssertNotNil(layout.rect())
+    let slots = try XCTUnwrap(layout.items(minimum: 32) { $0.rect() })
+    XCTAssertTrue(layout.isAtEnd)
+    return (index == 0 ? nil : index - 1, frame, moving != 0, slots)
 }
 
-func click(_ view: LoomView, _ p: CGPoint) {
+func click(_ view: LoomMacPageView, _ p: CGPoint) {
     view.mouseDown(with: event(view, .leftMouseDown, p))
     view.mouseUp(with: event(view, .leftMouseUp, p))
 }
@@ -547,12 +451,8 @@ func close(_ view: any LoomPageView) {
     view.updateNow()
 }
 
-func number(_ view: LoomView, _ name: String) -> Double {
+func number(_ view: LoomMacPageView, _ name: String) -> Double {
     view.runtime.value(of: name)?.asDouble ?? -1
-}
-
-func fill(_ view: LoomView, _ id: String) throws -> CGColor? {
-    (try XCTUnwrap(view.element(id: id)).renderObject as? CALayer)?.backgroundColor
 }
 
 func integer(_ view: any LoomPageView, _ name: String) -> Int {
@@ -573,7 +473,7 @@ func document(_ source: String) throws -> Document {
     try Document(data: LoomCompiler.compile(source).encoded())
 }
 
-func pumpIdle(_ view: LoomView) {
+func pumpIdle(_ view: LoomMacPageView) {
     for _ in 0..<20 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.002)) }
 }
 
@@ -670,15 +570,15 @@ func pageForSelection() throws -> LoomBridgeObject {
 }
 
 extension XCTestCase {
-    func spokenElement(_ view: LoomView, where matches: (Element) -> Bool) -> LoomAccessibilityElement? {
+    func spokenElement(_ view: LoomMacPageView, where matches: (Element) -> Bool) -> LoomAccessibilityElement? {
         if view.window == nil {
             let window = makeWindow(view, frame: view.frame)
             addTeardownBlock { window.close() }
         }
-        view.updateNow()
+        _ = view.readElements()
         func find(_ items: [Any]) -> LoomAccessibilityElement? {
             for case let item as LoomAccessibilityElement in items {
-                if item.element.map(matches) == true { return item }
+                if let identity = item.rustItem?.identity, let element = view.read.elements[identity], matches(element) { return item }
                 if let found = find(item.accessibilityChildren() ?? []) { return found }
             }
             return nil
@@ -690,44 +590,13 @@ extension XCTestCase {
         a === b || a.node == b.node && a.locals == b.locals
     }
 
-    func spokenElement(_ view: LoomView, of element: Element) -> LoomAccessibilityElement? {
+    func spokenElement(_ view: LoomMacPageView, of element: Element) -> LoomAccessibilityElement? {
         spokenElement(view) { isSameRow($0, element) }
     }
 
-    func spokenActions(_ view: LoomView, _ element: Element) -> [NSAccessibilityCustomAction] {
+    func spokenActions(_ view: LoomMacPageView, _ element: Element) -> [NSAccessibilityCustomAction] {
         spokenElement(view, of: element)?.accessibilityCustomActions() ?? []
     }
-}
-
-extension LoomView {
-    func stopGlide() {
-        if let e = layerScrollMotion.moving { releaseHeldPositionForNavigation(e) }
-    }
-}
-
-struct FreeGlide {
-    let anchorTime, anchor, velocity, finish, rest: Double
-
-    func offset(at time: Double) -> CGFloat {
-        let travel = rest - anchor, flown = travel - copysign(1000 * pow(max(0, finish - time), 4), travel)
-        return CGFloat(anchor + copysign(abs(flown) < 0.125 ? 0 : (abs(flown) - 0.5).rounded(.up), travel))
-    }
-
-    func time(reaching offset: Double) -> Double {
-        max(anchorTime, finish - pow(abs(rest - offset) / 1000, 0.25))
-    }
-}
-
-extension LoomLayerScrollMotion {
-    var isOnCourse: Bool { moving != nil && glideTime < (path.count == 3 ? path[2] : path.count == 12 ? path[3] : 0) }
-
-    var freeGlide: FreeGlide? {
-        guard isOnCourse, path.count == 12 else { return nil }
-        let glide = FreeGlide(anchorTime: path[0], anchor: path[1], velocity: path[2], finish: path[3], rest: path[4])
-        return abs(Double(glide.offset(at: path[0])) - path[1]) <= 1 ? glide : nil
-    }
-
-    var releaseVelocity: Double? { !isOnCourse ? nil : path[path.count == 3 ? 1 : 2] }
 }
 
 final class TestSheet: PageEvents {
@@ -744,7 +613,7 @@ final class TestSheet: PageEvents {
     }
 
     func open(in window: NSWindow, covering parent: NSView? = nil) {
-        let destination = LoomView.destination(id: "sheet", document: document, context: .init(theme: .light, localize: { $0 }), frame: .zero, trust: .app, over: window, covering: parent) { [unowned self] (view: LoomPlatformView) in
+        let destination = LoomPlatformView.destination(id: "sheet", document: document, context: .init(theme: .light, localize: { $0 }), frame: .zero, trust: .app, over: window, covering: parent) { [unowned self] (view: LoomPlatformView) in
             guard let page = view as? any LoomPageView else { return }
             self.view = page
             page.media = { [content] element, _ in element.style.image == "modal:content" ? LoomHostedControl(content) : nil }

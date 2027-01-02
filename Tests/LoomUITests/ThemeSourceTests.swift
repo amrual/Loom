@@ -33,27 +33,26 @@ final class ThemeSourceTests: XCTestCase {
         XCTAssertEqual(pair.last, .null)
         let lightKey = view.runtime.value(of: "key")
         XCTAssertEqual(lightKey, .int(LoomTheme.light.identity))
-        let recolors = view.themeStats.recolored
-        let full = view.themeStats.full
-        view.theme = .dark
+        let renders = view.renderPasses
+        view.replaceTheme(.dark)
         view.updateNow()
-        XCTAssertTrue(view.themeStats.recolored > recolors || view.themeStats.full > full)
+        XCTAssertTrue(view.renderPasses > renders)
         XCTAssertEqual(numbers(view.runtime.value(of: "ink")), srgb(.dark, "text"))
         XCTAssertEqual(numbers(view.runtime.value(of: "pair")?.asList?.first), srgb(.dark, "accent"))
         XCTAssertEqual(view.runtime.value(of: "key"), .int(LoomTheme.dark.identity))
         XCTAssertNotEqual(view.runtime.value(of: "key"), lightKey)
         var shown = ""
-        view.runtime.root.forEachDescendant { if $0.kind == .text { shown = $0.style.text } }
+        view.tree.forEachDescendant { if $0.kind == .text { shown = $0.style.text } }
         XCTAssertEqual(shown, String(LoomTheme.dark.identity))
     }
 
     func testScaleFollowsTheBackingScale() throws {
         let view = try rendered("import theme\nstate scale = 0 from theme.scale()\nText(str(scale))", width: 100, height: 40, encoded: true)
         XCTAssertEqual(view.runtime.value(of: "scale")?.asDouble, Double(view.renderer.scale))
-        view.setDeveloperRasterScale(3)
+        if view.prepareScale(.init(percent: 100, backing: 3)) { view.notifyThemeListeners() }
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "scale")?.asDouble, 3)
-        view.setDeveloperRasterScale(1)
+        if view.prepareScale(.init(percent: 100, backing: 1)) { view.notifyThemeListeners() }
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "scale")?.asDouble, 1)
     }
@@ -62,7 +61,7 @@ final class ThemeSourceTests: XCTestCase {
         let view = try rendered("import theme\nstate key = 0 from theme.key()\nText(\"x\")", width: 100, height: 40, encoded: true)
         XCTAssertEqual(view.themeListeners.count, 1)
         let plain = try rendered("Text(\"x\")", width: 100, height: 40, encoded: true)
-        plain.theme = .dark
+        plain.replaceTheme(.dark)
         XCTAssertTrue(plain.themeListeners.isEmpty)
     }
 }

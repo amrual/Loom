@@ -38,6 +38,8 @@ use std::rc::Rc;
 
 use crate::{Action, Builtin, Document, EachOp, Expr, Instr, Node, NodeKind, Record, Source, StateSlot, Value};
 
+const FOCUS_SLOT: i32 = -1;
+
 use crate::CompileError;
 use crate::contract::{Contract, Notes};
 use crate::features::{self, Kind, Status};
@@ -1476,10 +1478,22 @@ impl<'a> Codegen<'a> {
         if self.lints {
             self.check_uncalled_actions()?;
         }
-        let exprs = std::mem::take(&mut self.exprs);
+        let mut exprs = std::mem::take(&mut self.exprs);
         state.extend(self.scale_state());
         if self.uses_focus {
+            let focus_slot = state.len() as i32;
             state.push(StateSlot { name: "$focusedField".into(), initial: Value::string("") });
+            for expr in &mut exprs {
+                if expr.code.iter().any(|instr| *instr == Instr::Slot(FOCUS_SLOT)) {
+                    let mut code = expr.code.clone();
+                    for instr in &mut code {
+                        if *instr == Instr::Slot(FOCUS_SLOT) {
+                            *instr = Instr::Slot(focus_slot);
+                        }
+                    }
+                    *expr = Expr::new(code);
+                }
+            }
         }
         let mut document = Document {
             title: file.title.as_str().into(),

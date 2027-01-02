@@ -29,11 +29,11 @@ impl TextHost for Host {
     }
 }
 
-fn open(source: &str, initial: &[(SlotId, Input<'_>)], surface: Surface) -> Page<'static> {
+fn compiled(source: &str, libraries: &Libraries) -> Vec<u8> {
     let options = Options {
         trust: loom_compiler::Trust::App,
         prelude: None,
-        libraries: &Libraries::standard(),
+        libraries,
         resolver: None,
         source_id: None,
         lints: false,
@@ -41,7 +41,11 @@ fn open(source: &str, initial: &[(SlotId, Input<'_>)], surface: Surface) -> Page
     };
     let compiled = loom_compiler::compile(source, &options)
         .unwrap_or_else(|error| panic!("{error:?}\n{source}"));
-    let bytes = compiled.document.encoded().unwrap();
+    compiled.document.encoded().unwrap()
+}
+
+fn open(source: &str, initial: &[(SlotId, Input<'_>)], surface: Surface) -> Page<'static> {
+    let bytes = compiled(source, &Libraries::standard());
     Page::open_owned(&bytes, Trust::App, initial, &[], surface, &mut Host).unwrap()
 }
 
@@ -179,4 +183,52 @@ Rect().frame(width: 20, height: 20).fill(.listGray).id("gray")"#;
     let page = open(source, &[], surface(false));
     assert_eq!(fill(&page, "gray"), day.token("secondary"));
     assert_eq!(page.snapshot().unwrap().layout.theme.token("secondary"), day.token("red"));
+}
+
+#[test]
+fn a_synchronous_source_recolours_the_first_drawn_frame() {
+    use loom_compiler::libraries::Library;
+    use loom_runtime::{
+        display::HostWallpaper,
+        environment::Environment,
+        host::{Binding, Kind, SourceHost},
+        model::Value,
+        values::{Result, Values},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Probe(AtomicUsize);
+    impl SourceHost for Probe {
+        fn initial(&self, name: &str, _: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>> {
+            assert_eq!(name, "probe.kind");
+            assert!(args.is_empty());
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(Input::Text("call")))
+        }
+    }
+
+    let mut libraries = Libraries::standard();
+    libraries.declare(Library::from_json(
+        r#"{"name":"probe","functions":[{"name":"kind","kind":"source","access":"app"}]}"#,
+    ).unwrap());
+    let source = PALETTE_PAGE.replace(r#"state kind = """#, "import probe\nstate kind = \"\" from probe.kind()");
+    let probe = Probe(AtomicUsize::new(0));
+    let binding = Binding {
+        name: "probe.kind", kind: Kind::Source, access: Trust::App,
+        min_arguments: 0, max_arguments: 0, replies: &[],
+    };
+    let mut page = Page::prepare_hosted(
+        &compiled(&source, &libraries), Trust::App, &[(SlotId(1), Input::Text(""))], None, &[binding],
+        Environment::default().with_source_host(&probe), surface(true), None, vec![],
+        (HostWallpaper::Plain, 0), true, false, false, Default::default(), &mut Host,
+    ).unwrap();
+    page.set_scene_only(false);
+    assert_eq!(probe.0.load(Ordering::Relaxed), 0);
+    assert!(page.snapshot().unwrap().display.layers.is_empty());
+    page.activate_sources(surface(true), &mut Host).unwrap();
+    assert_eq!(probe.0.load(Ordering::Relaxed), 1);
+    let dark = Theme::standard(true);
+    assert_eq!(fill(&page, "surface"), dark.token("background"));
+    assert_eq!(fill(&page, "select"), dark.resolve_color("mix(accent,black,0.15)").unwrap());
+    assert_eq!(fill(&page, "gray"), dark.token("secondary"));
 }

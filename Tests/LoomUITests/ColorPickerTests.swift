@@ -17,13 +17,13 @@ final class ColorPickerTests: XCTestCase {
         "the picker is drawn by the document's layer tree but takes the pointer like the native it replaced: a press anywhere on it is the picker's even under other elements, never moves keyboard focus and doesn't accept the first mouse of an inactive window: testAPressKeepsFocusAndSkipsTheFirstMouse, testThePickerTakesPressesOverLaterSiblings",
     ]
 
-    func make(_ color: String = "#2481cc", keep: Bool = true, width: CGFloat = 350, height: CGFloat = 122) throws -> (NSWindow, LoomView) {
+    func make(_ color: String = "#2481cc", keep: Bool = true, width: CGFloat = 350, height: CGFloat = 122) throws -> (NSWindow, LoomMacPageView) {
         let doc = try LoomCompiler.compile("""
         state color = "\(color)"
         state seen = []
         VStack(spacing: 0, alignment: .leading) { ColorPicker(color: color).frame(width: \(Int(width)), height: \(Int(height))).id("p").onChange { \(keep ? "color = newValue; " : "")seen = seen + [newValue] } }
         """)
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: height), trust: .app)
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: height), trust: .app)
         let window = RetinaTestWindow(view)
         view.updateNow()
         return (window, view)
@@ -37,25 +37,24 @@ final class ColorPickerTests: XCTestCase {
         if release { view.mouseUp(with: mouse(.leftMouseUp, view, points.last!)) }
     }
 
-    func seen(_ view: LoomView) -> [String] {
+    func seen(_ view: LoomMacPageView) -> [String] {
         view.runtime.value(of: "seen")?.asList?.compactMap(\.asString) ?? []
     }
 
-    private func layers(_ view: LoomView, id: String = "p") throws -> [CALayer] {
-        let page = try XCTUnwrap(view.rustPage)
+    private func layers(_ view: LoomMacPageView, id: String = "p") throws -> [CALayer] {
         func descendants(_ layer: CALayer) -> [CALayer] {
             [layer] + (layer.sublayers ?? []).flatMap(descendants)
         }
-        let layers = page.layers(id: id).flatMap(descendants)
+        let layers = view.attachmentLayers(id: id).flatMap(descendants)
         XCTAssertFalse(layers.isEmpty)
         return layers
     }
 
-    private func knob(_ view: LoomView, id: String = "p") throws -> CALayer {
+    private func knob(_ view: LoomMacPageView, id: String = "p") throws -> CALayer {
         try XCTUnwrap(layers(view, id: id).first { $0.bounds.size == CGSize(width: 40, height: 40) })
     }
 
-    private func pointer(_ view: LoomView) throws -> CGRect {
+    private func pointer(_ view: LoomMacPageView) throws -> CGRect {
         try XCTUnwrap(layers(view).first { $0.bounds.size == CGSize(width: 12, height: 42) }).frame
     }
 
@@ -70,9 +69,9 @@ final class ColorPickerTests: XCTestCase {
         let (w, view) = try make()
         defer { w.close() }
         XCTAssertEqual(view.element(id: "p")?.kind, .colorPicker)
-        XCTAssertNil(view.nativeControl(for: try XCTUnwrap(view.element(id: "p"))))
+        XCTAssertNil(view.nativeView(id: "p"))
         XCTAssertTrue(view.subviews.isEmpty)
-        XCTAssertEqual(view.rustPage?.rect(of: "p", skipHidden: true), CGRect(x: 0, y: 0, width: 350, height: 122))
+        XCTAssertEqual(view.pageRect(id: "p", skipHidden: true), CGRect(x: 0, y: 0, width: 350, height: 122))
         let parts = try layers(view)
         XCTAssertTrue(parts.allSatisfy { $0.superlayer != nil })
         XCTAssertTrue(parts.contains { $0.frame == CGRect(x: 0, y: 0, width: 350, height: 82) })
@@ -159,7 +158,7 @@ final class ColorPickerTests: XCTestCase {
         }.busy(saving)
         """)
         let frame = NSRect(x: 0, y: 0, width: 350, height: 122)
-        let view = LoomView(document: doc, frame: frame)
+        let view = openPage(document: doc, frame: frame)
         let window = RetinaTestWindow(view)
         defer { window.close() }
         view.updateNow()
@@ -282,12 +281,12 @@ final class ColorPickerTests: XCTestCase {
             ColorPicker(color: color).frame(width: 350, height: 122).id("b")
         }
         """)
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 350, height: 244), trust: .app)
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 350, height: 244), trust: .app)
         let window = RetinaTestWindow(view)
         view.updateNow()
         func position(_ id: String) throws -> CGRect {
             let disc = try knob(view, id: id)
-            let frame = try XCTUnwrap(view.rustPage?.rect(of: id, skipHidden: true))
+            let frame = try XCTUnwrap(view.pageRect(id: id, skipHidden: true))
             return disc.convert(disc.bounds, to: view.layer).offsetBy(dx: -frame.minX, dy: -frame.minY)
         }
         let before = try position("b")
@@ -329,7 +328,7 @@ final class ColorPickerTests: XCTestCase {
     }
 
     func testColorPickerIsFreed() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakPicker: CALayer?
         try autoreleasepool {
             let (w, view) = try make()
@@ -342,7 +341,7 @@ final class ColorPickerTests: XCTestCase {
         }
         let deadline = Date().addingTimeInterval(1.5)
         while (weakView != nil || weakPicker != nil) && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertNil(weakView, "LoomView leaked")
+        XCTAssertNil(weakView, "LoomMacPageView leaked")
         XCTAssertNil(weakPicker, "Color picker knob leaked")
     }
 }

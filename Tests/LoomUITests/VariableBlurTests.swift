@@ -122,7 +122,7 @@ final class GlassAncestorPressTests: XCTestCase {
 
 final class BounceScaleTests: XCTestCase {
     func testBounceStartsAtTheGivenScale() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state on = false
         on show() { on = true }
         ZStack {

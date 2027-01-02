@@ -261,7 +261,7 @@ fn a_dragged_row_of_a_long_list_outlives_a_scroll() {
         list.wait(0.1);
     }
     list.release(50., 60.);
-    assert_eq!(list.host.log, "0>1");
+    assert_eq!(list.host.log, "0>21");
 }
 
 #[test]

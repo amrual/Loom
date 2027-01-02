@@ -66,7 +66,12 @@ public final class LoomPageFinder {
         if basis != currentBasis { return begin(keeps: true) }
         page.updateNow()
         let environment = LoomFindProjectionEnvironment(functions: session.document.functions, projection: projection, live: session.environment)
-        guard var reply = session.searchRows([.string("findNext"), .int(4)], environment: environment, text: (page as? LoomView)?.searchMeasurer(projection) ?? session.text),
+        #if LOOM_PORTABLE
+        let text = (page as? LoomView)?.searchMeasurer(projection) ?? session.text
+        #else
+        let text = session.text
+        #endif
+        guard var reply = session.searchRows([.string("findNext"), .int(4)], environment: environment, text: text),
               let status = reply.byte(), let count = reply.count(), let kept = reply.count() else { return }
         if status == 0 { follow() }
         guard status != told else { return }

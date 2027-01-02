@@ -271,6 +271,75 @@ fn zoom() -> Stage {
 }
 
 #[test]
+fn wheel_target_keeps_local_coordinates_phases_and_modifiers_through_momentum() {
+    let mut stage = direct(r#"ZStack(alignment: .topLeading) {
+        Rect().frame(width: 80, height: 60).margin(leading: 100, top: 50)
+            .onScroll { emit("at", x, y, dy, t, phase, momentumPhase, momentum, precise, contains(modifiers, "shift")) }
+    }.frame(width: 200, height: 200)"#);
+    let inside = [130., 70.];
+    let outside = [350., 250.];
+    for (index, (phase, momentum, expected)) in [
+        (1, 0, "at 30 20 1 10 began  false true true"),
+        (4, 0, "at 250 200 2 11 changed  false true false"),
+        (8, 0, "at 250 200 3 12 ended  false true false"),
+        (0, 1, "at 250 200 4 13  began true true false"),
+        (0, 4, "at 250 200 5 14  changed true true false"),
+        (0, 8, "at 250 200 6 15  ended true true false"),
+    ].into_iter().enumerate() {
+        stage.time = 10. + index as f64;
+        let at = if index == 0 { inside } else { outside };
+        let modifiers = if index == 0 { SHIFT } else { 0 };
+        let row = [Double(0.), Double(1. + index as f64), Int(phase), Int(momentum), Bool(true), Int(modifiers), Bool(false)];
+        assert_eq!(stage.told_by(3, at, &row), (true, vec![expected.into()]));
+    }
+    assert_eq!(stage.told_by(3, inside, &[Double(0.), Double(7.), Int(0), Int(4), Bool(true), Int(0), Bool(false)]), (false, vec![]));
+}
+
+#[test]
+fn wheel_target_is_hit_for_each_notch_but_only_once_per_gesture() {
+    let stage = direct(r#"VStack(spacing: 0) {
+        Rect().frame(width: 200, height: 100).onScroll { emit("wheel", dy, precise, contains(modifiers, "shift")) }
+        Rect().frame(width: 200, height: 100)
+    }"#);
+    let notch = [Double(0.), Double(3.), Int(0), Int(0), Bool(false), Int(SHIFT), Bool(false)];
+    assert_eq!(stage.told_by(3, [100., 50.], &notch), (true, vec!["wheel 3 false true".into()]));
+    assert_eq!(stage.told_by(3, [100., 150.], &notch), (false, vec![]));
+    assert_eq!(stage.roll([0, 0], 3., 0), (true, vec!["wheel 3 true false".into()]));
+    assert_eq!(stage.told_by(3, [100., 150.], &[Double(0.), Double(1.), Int(1), Int(0), Bool(true), Int(0), Bool(false)]), (false, vec![]));
+    for phase in [[4, 0], [8, 0], [0, 1]] {
+        assert_eq!(stage.roll(phase, 1., 0), (false, vec![]));
+    }
+}
+
+#[test]
+fn wheel_target_is_cancelled_once_and_stops_when_disabled() {
+    let stage = direct(r#"state locked = false
+        Rect().frame(width: 200, height: 200).busy(locked).disabled(locked).onScroll { emit("wheel", phase) }"#);
+    assert_eq!(stage.roll([1, 0], 1., 0), (true, vec!["wheel began".into()]));
+    assert_eq!(stage.roll([16, 0], 0., 0), (true, vec!["wheel cancelled".into()]));
+    assert_eq!(stage.roll([16, 0], 0., 0), (false, vec![]));
+    assert_eq!(stage.roll([0, 1], 1., 0), (false, vec![]));
+    assert_eq!(stage.roll([1, 0], 1., 0), (true, vec!["wheel began".into()]));
+    assert_eq!(stage.events(MIDDLE, &[&[Int(27)], &[Int(27)]]).1, ["wheel cancelled"]);
+    assert_eq!(stage.roll([0, 1], 1., 0), (false, vec![]));
+    assert_eq!(stage.roll([1, 0], 1., 0), (true, vec!["wheel began".into()]));
+    stage.set("locked", Bool(true));
+    assert_eq!(stage.roll([4, 0], 2., 0).1, [""; 0]);
+}
+
+#[test]
+fn wheel_target_yields_to_a_scrolling_control_but_not_a_tap() {
+    let stage = direct(r#"ZStack(alignment: .topLeading) {
+        Rect().frame(width: 200, height: 200).onScroll { emit("wheel") }.yieldsToControls(true)
+        Rect().frame(width: 80, height: 60).onTap { }
+        ScrollView { Rect().frame(width: 80, height: 400) }.frame(width: 80, height: 100).margin(leading: 100).id("list")
+    }.frame(width: 200, height: 200)"#);
+    assert_eq!(stage.wheel([30., 20.], 0., -10.), ["wheel"]);
+    assert!(stage.wheel([130., 40.], 0., -10.).is_empty());
+    assert_eq!(stage.offset("list"), 10.);
+}
+
+#[test]
 fn a_wheel_that_a_handler_leaves_scrolls_the_list_around_it() {
     let stage = zoom();
     assert_eq!(stage.roll([0, 0], -20., COMMAND), (true, vec!["wheel -20 ".into()]));
@@ -435,4 +504,89 @@ fn a_press_on_a_view_that_hides_ends_where_the_pointer_is() {
         stage.set("off", Bool(true));
         assert_eq!(stage.told_by(1, [160., 110.], &[Null, Bool(false)]).1, ["press false 140 90"], "{gone}");
     }
+}
+
+#[test]
+fn sideways_drift_keeps_vertical_scroll_inside_a_swipe_area() {
+    for horizontal in [false, true] {
+        let mut stage = Stage::open(r#"
+            state n = 0
+            ZStack(alignment: .topLeading) {
+                ScrollView { VStack(spacing: 0) { Rect().frame(height: 900).fillWidth() } }.frame(width: 300, height: 400).id("list")
+            }.frame(width: 300, height: 400).onSwipe { n += direction }
+        "#);
+        stage.size = [300., 400.];
+        stage.draw(0., &[]);
+        let steps: &[_] = if horizontal {
+            &[(-10., 0., 1), (-30., -1., 4), (-30., 0., 4), (0., 0., 8)]
+        } else {
+            &[(0., -10., 1), (-1., -12., 4), (-1., -12., 4), (-1., -12., 4), (0., 0., 8)]
+        };
+        for &(dx, dy, phase) in steps {
+            stage.time += 0.016;
+            stage.told_by(3, [150., 200.], &[Double(dx), Double(dy), Int(phase), Int(0), Bool(true), Int(0), Bool(false)]);
+            stage.draw(stage.time, &[]);
+        }
+        if horizontal {
+            assert_eq!(stage.value("n"), "1");
+            assert_eq!(stage.offset("list"), 0.);
+        } else {
+            assert_eq!(stage.value("n"), "0");
+            assert!(stage.offset("list") >= 40.);
+        }
+    }
+}
+
+#[test]
+fn drag_speed_uses_timed_moves_and_expires_after_a_pause() {
+    for pause in [false, true] {
+        let mut stage = Stage::ready(r#"
+            state speed = 0
+            state vertical = 0
+            state beganAt = []
+            state calls = 0
+            state ends = 0
+            Rect().frame(width: 200, height: 200).onDrag {
+                speed = vx
+                vertical = vy
+                if began { beganAt.append(calls) }
+                calls += 1
+                if ended { ends += 1 }
+            }
+        "#);
+        stage.time = 1.;
+        stage.told_by(0, [20., 20.], &[Int(1)]);
+        let mut point = [20., 20.];
+        for i in 1..=if pause { 2 } else { 6 } {
+            let step = f64::from(i);
+            stage.time = 1. + step * 0.01;
+            point = if pause { [20. + step * 20., 20.] } else { [20. + step * 10., 20. + step * 5.] };
+            stage.told_by(6, point, &[Double(3.)]);
+        }
+        if !pause {
+            super::stage::within(stage.value("speed").parse().unwrap(), 1000., 50.);
+        }
+        stage.time = if pause { 1.5 } else { 1.065 };
+        stage.told_by(1, point, &[Null, Bool(false)]);
+        assert_eq!(stage.value("beganAt"), "[0]");
+        assert_eq!(stage.value("ends"), "1");
+        if pause {
+            assert_eq!(stage.value("speed"), "0");
+        } else {
+            super::stage::within(stage.value("speed").parse().unwrap(), 1000., 50.);
+            super::stage::within(stage.value("vertical").parse().unwrap(), 500., 25.);
+        }
+    }
+}
+
+#[test]
+fn an_immediate_drag_can_begin_and_end_on_release() {
+    let mut stage = Stage::ready(r#"
+        state log = []
+        Rect().frame(width: 200, height: 200).onDrag { log.append([began, ended]) }.dragThreshold(0)
+    "#);
+    stage.told_by(0, [20., 20.], &[Int(1)]);
+    stage.time += 0.01;
+    stage.told_by(1, [22., 20.], &[Null, Bool(false)]);
+    assert_eq!(stage.value("log"), "[[true, true]]");
 }

@@ -7,14 +7,14 @@ extension LoomUserPrelude {
         public let servedKey: String
         public let sourceID: String?
         public let modules: LoomModuleResolver?
-        public let source: () -> Data?
+        public let page, source: () -> Data?
 
-        public init(id: String, servedKey: String = "", sourceID: String? = nil, modules: LoomModuleResolver? = nil, source: @escaping () -> Data?) {
+        public init(id: String, servedKey: String = "", sourceID: String? = nil, modules: LoomModuleResolver? = nil, page: @escaping () -> Data? = { nil }, source: @escaping () -> Data?) {
             self.id = id
             self.servedKey = servedKey
             self.sourceID = sourceID
             self.modules = modules
-            self.source = source
+            (self.page, self.source) = (page, source)
         }
 
         var folder: String { sourceID.map { ($0 as NSString).deletingLastPathComponent + "/" } ?? "" }

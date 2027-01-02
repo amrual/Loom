@@ -27,24 +27,24 @@ final class HostTextRichTests: HostTextTestCase {
                                   spoilerMaskBounds: spoilerMaskBounds, onSpoilerReveal: onSpoilerReveal)
     }
 
-    private func view(_ id: String, text: String) throws -> LoomView {
+    private func view(_ id: String, text: String) throws -> LoomMacPageView {
         let source = """
         state message = []
         ZStack { Text(spans: message).font(size: 13).id("t") }
         """
         let span: LoomRecord = ["text": .string(text), "host": .string(id)]
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, initialState: ["message": .list([.record(span)])],
+        let view = openPage(document: try LoomCompiler.compile(source), theme: .light, initialState: ["message": .list([.record(span)])],
                             frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: .app, rendersInitially: false)
         view.updateNow()
         return view
     }
 
-    private func textBox(_ view: LoomView) throws -> TextBox { try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t")))) }
+    private func textBox(_ view: LoomMacPageView) throws -> TextBox { try XCTUnwrap(view.element(id: "t").map { view.text.box($0, maxWidth: $0.frame.width) }) }
 
-    private func reveal(_ view: LoomView, _ rect: CGRect, times: Int = 1) throws {
-        let frame = try XCTUnwrap(view.rustPage?.rect(of: "t", skipHidden: true))
+    private func reveal(_ view: LoomMacPageView, _ rect: CGRect, times: Int = 1) throws {
+        let frame = try XCTUnwrap(view.pageRect(id: "t", skipHidden: true))
         for _ in 0..<times { click(view, CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY)) }
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
     }
 
     private func alphaSum(_ image: CGImage, in rect: CGRect, scale: CGFloat) -> Int {
@@ -155,7 +155,7 @@ final class HostTextRichTests: HostTextTestCase {
         ZStack { Text(spans: message).textAlign(.center).frame(width: width, height: 28).id("line") }
         """)
         let message: Value = .list([.record(["text": .string("Hidden words here"), "host": .string(id)])])
-        let mounted = LoomView(document: doc, initialState: ["message": message], frame: NSRect(x: 0, y: 0, width: 320, height: 120), trust: .app, rendersInitially: false)
+        let mounted = openPage(document: doc, initialState: ["message": message], frame: NSRect(x: 0, y: 0, width: 320, height: 120), trust: .app, rendersInitially: false)
         mounted.updateNow()
         let layer = try XCTUnwrap(mounted.attachmentLayers(id: "line").first)
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
@@ -171,8 +171,9 @@ final class HostTextRichTests: HostTextTestCase {
         XCTAssertNotNil(layer.contents)
         XCTAssertFalse(layer.contents as AnyObject? === original)
         passes = 0
-        mounted.setDeveloperRasterScale(mounted.themeScale * 2)
-        mounted.rustPage?.flushPendingSync()
+        mounted.text.scale *= 2
+        mounted.renderAtNewScale()
+        mounted.updateNow()
         XCTAssertEqual(passes, 1)
     }
 
@@ -200,7 +201,7 @@ final class HostTextRichTests: HostTextTestCase {
         XCTAssertEqual(reveals, 0)
         try reveal(mounted, rect, times: 2)
         XCTAssertEqual(reveals, 1)
-        mounted.updateNow(); mounted.rustPage?.flushPendingSync()
+        mounted.updateNow(); mounted.updateNow()
         XCTAssertNil(layer.sublayers?.first { $0 is LiveTextLayer })
     }
 
@@ -218,13 +219,13 @@ final class HostTextRichTests: HostTextTestCase {
         let document = try LoomCompiler.compile("""
         Text { Span("\(first)"); Span("the link").link("terms"); Span("\(middle)"); Span("hidden text").spoiler(); Span(" 0") }.font(size: 14).fillWidth()
         """)
-        let view = LoomView(document: document, theme: .light, frame: CGRect(x: 0, y: 0, width: 440, height: 32), trust: .app, rendersInitially: false)
+        let view = openPage(document: document, theme: .light, frame: CGRect(x: 0, y: 0, width: 440, height: 32), trust: .app, rendersInitially: false)
         view.userInterfaceLayoutDirection = direction
         view.updateNow()
         let image = NSBitmapImageRep(cgImage: try XCTUnwrap(view.snapshotImage(scale: 2)))
         let columns = (0..<image.pixelsWide).map { CGPoint(x: (CGFloat($0) + 0.5) / 2, y: view.bounds.midY) }
-        let hidden = columns.indices.filter { view.concealsSpoiler(at: columns[$0]) }
-        let link = columns.indices.filter { view.textLink(at: columns[$0])?.target == "terms" }
+        let hidden = columns.indices.filter { view.session.handle?.observe([.string("concealed"), .double(columns[$0].x), .double(columns[$0].y)]) != nil }
+        let link = columns.indices.filter { view.link(at: columns[$0])?.target == "terms" }
         XCTAssertFalse(hidden.isEmpty, "\(direction)")
         if direction == .rightToLeft {
             XCTAssertGreaterThan(try XCTUnwrap(hidden.first), image.pixelsWide / 2)
@@ -256,23 +257,24 @@ final class HostTextRichTests: HostTextTestCase {
         }
         """)
         let span: LoomRecord = ["text": .string(text), "host": .string(id)]
-        let view = LoomView(document: document, theme: .light, initialState: ["message": .list([.record(span)])],
+        let view = openPage(document: document, theme: .light, initialState: ["message": .list([.record(span)])],
                             frame: CGRect(x: 0, y: 0, width: 300, height: 120), trust: .app, rendersInitially: false)
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         view.updateNow()
 
         let strip = try XCTUnwrap(view.element(id: "strip")), content = try XCTUnwrap(view.element(id: "t"))
-        let frame = view.frameInRoot(content)
-        XCTAssertFalse(view.concealsSpoiler(at: CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY)), "text=\(frame), strip=\(view.frameInRoot(strip)), contentWidth=\(strip.contentSize.width), offset=\(strip.scrollOffset)")
-        view.scroll(strip, byX: 120)
-        let visible = view.frameInRoot(content)
+        let frame = view.rect(of: content)
+        XCTAssertFalse(view.session.handle?.observe([.string("concealed"), .double(frame.minX + rect.midX), .double(frame.minY + rect.midY)]) != nil, "text=\(frame), strip=\(view.rect(of: strip)), contentWidth=\(strip.contentSize.width), offset=\(strip.scrollOffset)")
+        view.scrollWheel(with: wheel(dx: -120), at: CGPoint(x: strip.frame.midX, y: strip.frame.midY))
+        view.updateNow()
+        let visible = try XCTUnwrap(view.pageRect(id: "t"))
         let point = CGPoint(x: visible.minX + rect.midX, y: visible.minY + rect.midY)
-        XCTAssertTrue(view.concealsSpoiler(at: point), "text=\(visible), point=\(point), offset=\(strip.scrollOffset)")
+        XCTAssertTrue(view.session.handle?.observe([.string("concealed"), .double(point.x), .double(point.y)]) != nil, "text=\(visible), point=\(point), offset=\(strip.scrollOffset)")
 
         click(view, point)
         XCTAssertEqual(revealed, 1)
-        XCTAssertFalse(view.concealsSpoiler(at: point))
+        XCTAssertFalse(view.session.handle?.observe([.string("concealed"), .double(point.x), .double(point.y)]) != nil)
     }
 
     func testHostSpoilersUseTheRegisteredRectsAndHideTheGlyphsUntilShown() throws {

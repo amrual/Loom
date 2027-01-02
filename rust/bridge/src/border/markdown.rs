@@ -13,6 +13,7 @@ struct Run {
 const BOLD: u8 = 1;
 const ITALIC: u8 = 2;
 const STRIKE: u8 = 4;
+const SPOILER: u8 = 8;
 const CODE: u8 = 16;
 
 struct Reader<'a>(&'a [u8]);
@@ -295,6 +296,17 @@ fn rich_markdown_parses_code_strike_italic_bold_and_links() {
     });
     assert_eq!(checked, Some(()));
     assert_eq!(rich("a ** b ~~ c ` d").0, "a ** b ~~ c ` d");
+}
+
+#[test]
+fn rich_markdown_keeps_escaped_and_unmatched_spoiler_delimiters() {
+    let (text, runs) = rich(r"code ||1234|| and \|| a || lone");
+    assert_eq!(text, "code 1234 and || a || lone");
+    let hidden: Vec<_> = runs.iter()
+        .filter(|run| run.style & SPOILER != 0)
+        .map(|run| run.range)
+        .collect();
+    assert_eq!(hidden, [[5, 4]]);
 }
 
 #[test]

@@ -312,7 +312,7 @@ pub(crate) struct Resolved<'a> {
 
 fn without_a_scene(name: &str) -> Input<'static> {
     match name {
-        "g3d.fixedTime" => Input::Double(0.),
+        "g3d.time" | "g3d.fixedTime" => Input::Double(0.),
         "g3d.contacts" | "g3d.overlap" | "g3d.clips" | "g3d.joints" => Input::List(&[]),
         _ => Input::Null,
     }
@@ -1066,6 +1066,8 @@ mod tests {
                 assert_eq!(asked(name, true, has_host), "[]", "{name}");
                 assert_eq!(asked(name, false, has_host), "Null", "{name}");
             }
+            assert_eq!(asked("g3d.time", true, has_host), "Double(0.0)");
+            assert_eq!(asked("g3d.time", false, has_host), "Null");
             assert_eq!(asked("g3d.fixedTime", true, has_host), "Double(0.0)");
             assert_eq!(asked("g3d.position", true, has_host), "Null");
         }

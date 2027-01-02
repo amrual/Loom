@@ -146,17 +146,16 @@ impl PageLayout {
         }
     }
 
-    pub(crate) fn tab_in_time(&mut self, forward: bool) -> bool {
-        let moved = self.time_entry().is_some_and(|entry| !entry.tabs_out(forward) && entry.select(entry.neighbor(forward)));
-        // A picker that is the only stop keeps the focus, and starts over at the hours.
-        if !moved && self.time_entry().is_some_and(|entry| entry.select(0)) {
-            self.redraw();
+    pub(crate) fn tab_in_time(&mut self, forward: bool) -> Option<bool> {
+        let entry = self.time_entry()?;
+        let stays = !entry.tabs_out(forward);
+        if !entry.select(entry.neighbor(forward)) {
+            return None;
         }
-        if moved {
+        if stays {
             self.leave_held_token(None);
-            self.redraw();
         }
-        moved
+        Some(stays)
     }
 
     pub fn active_code(&self, index: u32) -> Option<(&str, usize)> {

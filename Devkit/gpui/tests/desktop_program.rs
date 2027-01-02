@@ -322,3 +322,36 @@ fn a_page_has_its_theme_and_then_the_update_of_its_mock_before_its_first_picture
     let picture = room.shot(&["--size", "40x40", "--theme", &room.path("themes.json")]).unwrap();
     assert_eq!([2, 35].map(|x| picture.get_pixel(x, 20).0), [[0, 255, 0, 255]; 2]);
 }
+
+#[test]
+fn a_page_hears_what_was_picked_in_its_menu_and_that_the_menu_opened_and_closed() {
+    let room = Room::new("document-menu");
+    room.write("prelude.loom", "");
+    room.write("TelegramLibraries.json", r#"[{"name": "ui", "summary": "Host", "functions": [
+        {"name": "menu", "summary": "Menu", "kind": "action", "access": "user", "parameters": ["event", "items", "hoverEvent", "options"], "parameterTypes": ["string", "[any]", "string", "record"], "optional": 2},
+        {"name": "menu", "summary": "Menu", "kind": "async", "access": "user", "parameters": ["items"], "parameterTypes": ["[any]"], "returnType": "any"}
+    ]}]"#);
+    room.write("page.loom", r#"
+        import ui
+        state log = ""
+        on picked(id) { log = log + "pick " + str(id) + ", " }
+        on opened() { log = log + "opened, " }
+        on closed() { log = log + "closed, " }
+        VStack(spacing: 0) {
+            Text(log).frame(height: 20)
+            Rect().frame(width: 480, height: 200).onMenu { ui.menu("picked", ["Reply", ["title": "Info", "header": true], ["title": "Pin", "id": "pin", "enabled": false], ["title": "Mute", "id": "mute"], ["title": "Delete", "id": "delete"]], "", ["open": "opened", "close": "closed"]) }
+            Rect().frame(width: 480, height: 100).id("wait").onTap { let picked = await ui.menu([["title": "One", "id": "one"], "Two"]); log = log + "got " + str(picked ?? "none") + ", " }
+        }.frame(width: 480, height: 400, alignment: .topLeading)
+    "#);
+    let prelude = room.path("prelude.loom");
+    let steps = [
+        "--prelude", &prelude, "--size", "480x400",
+        "--menu", "40,100", "--key", "up", "--key", "enter",
+        "--menu", "40,100", "--key", "down", "--key", "enter",
+        "--menu", "40,100", "--key", "escape",
+        "--tap", "wait", "--key", "down", "--key", "down", "--key", "enter",
+        "--tap", "wait", "--key", "escape",
+    ];
+    let rows = room.tree(&steps);
+    assert_eq!(texts(&rows, "text"), ["opened, pick delete, closed, opened, pick 0, closed, opened, closed, got 1, got none, "]);
+}

@@ -1,4 +1,4 @@
-use super::{activation, appearance, awake, bus, parent};
+use super::{activation, appearance, awake, bus, parent, proxy::linux::Answer};
 pub use events::LoomPortalEvent;
 use events::{Event, LoomPortalEventKind as Kind, listen, tell};
 use safer_ffi::prelude::*;
@@ -667,17 +667,15 @@ pub fn loom_portal_screencast(id: u32) {
     });
 }
 
-#[ffi_export]
-pub fn loom_portal_proxies(id: u32, uri: char_p::Ref<'_>) {
-    let uri = uri.to_str().to_owned();
-    ask(id, "loom proxy lookup", move |connection| async move {
-        let message = match connection.call_method(Some(SERVICE), PATH, Some(proxy::INTERFACE), "Lookup", &(uri,)).await {
-            Ok(message) | Err(zbus::Error::MethodError(_, _, message)) => Some(message),
-            Err(_) => None,
-        };
-        let (code, proxies) = proxy::outcome(message.as_ref().filter(|message| genuine(message)));
-        Event { code, items: (code == 0).then_some(proxies), ..Event::answer(id) }
-    });
+pub(super) fn proxies(uri: &str) -> Answer {
+    let Some(connection) = portal(|p| p.connection.clone()) else {
+        return if served() { Answer::Failed } else { Answer::Missing };
+    };
+    let message = match connection.call_method(Some(SERVICE), PATH, Some(proxy::INTERFACE), "Lookup", &(uri,)) {
+        Ok(message) | Err(zbus::Error::MethodError(_, _, message)) => Some(message),
+        Err(_) => None,
+    };
+    proxy::outcome(message.as_ref().filter(|message| genuine(message)))
 }
 
 #[ffi_export]
@@ -781,7 +779,16 @@ fn let_go(handle: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::appearance::LoomAppearance, *};
+    use super::{
+        super::{
+            appearance::LoomAppearance,
+            proxy::{
+                address::{Endpoint, Route},
+                linux,
+            },
+        },
+        *,
+    };
     use zbus::fdo::RequestNameFlags;
 
     fn results(uris: &[&str]) -> HashMap<String, OwnedValue> {
@@ -993,25 +1000,62 @@ mod tests {
         desktop.change_contrast(1);
         assert!(desktop.has_contrast());
         let _ = desktop.open(2);
-        loom_portal_proxies(4, c"https://example.org".into());
+        let question = thread::spawn(|| proxies("https://example.org/"));
         let lookup = desktop.call("Lookup");
         loom_portal_screencast(5);
         desktop.call("Get");
         desktop.service.release_name(SERVICE).unwrap();
-        for id in [4, 5] {
-            assert_eq!(desktop.event(), Event::failure(id));
-        }
+        assert_eq!(desktop.event(), Event::failure(5));
         assert_eq!(desktop.event(), Event::new(Kind::Restarted));
         assert_eq!(desktop.event(), Event::failure(2));
         assert!(appearance::current().reduced_transparency);
         desktop.answer(&lookup, &["direct://"].as_slice());
+        assert_eq!(question.join().unwrap(), Answer::Failed);
         desktop.service.request_name(SERVICE).unwrap();
         let settings = HashMap::from([(settings::NAMESPACE, HashMap::from([("contrast", Value::from(1u32))]))]);
         desktop.answer(&desktop.call("ReadAll"), &settings);
         assert!(appearance::current().reduced_transparency);
-        loom_portal_proxies(7, c"https://example.org".into());
+        let question = thread::spawn(|| proxies("https://example.org/"));
         desktop.answer(&desktop.call("Lookup"), &["direct://"].as_slice());
-        assert_eq!(desktop.event(), Event { items: Some(vec!["direct://".into()]), ..Event::answer(7) });
+        assert_eq!(question.join().unwrap(), Answer::Proxies(vec!["direct://".into()]));
+    }
+
+    #[test]
+    fn the_proxy_follows_a_portal_that_answers_refuses_is_missing_or_stays_silent() {
+        let desktop = Desktop::new();
+        let asked = |answer: &dyn Fn(&Message)| {
+            let variable = |name: &str| (name == "https_proxy").then(|| "socks5://from-the-environment".to_owned());
+            let question = thread::spawn(move || linux::route("https://name:word@example.org/path", proxies, variable));
+            let call = desktop.call("Lookup");
+            assert_eq!(call.body().deserialize::<String>().unwrap(), "https://example.org/");
+            answer(&call);
+            question.join().unwrap()
+        };
+        let refused = |name: &'static str| {
+            let desktop = &desktop;
+            move |call: &Message| desktop.service.reply_error(&call.header(), name, &("no",)).unwrap()
+        };
+        let proxy = |host: &str, port| Route::Socks(Endpoint { host: host.into(), port });
+        assert_eq!(asked(&|call| desktop.answer(call, &["http://other:8080", "socks5://proxy:9050", "direct://"].as_slice())), proxy("proxy", 9050));
+        assert_eq!(asked(&|call| desktop.answer(call, &["direct://"].as_slice())), Route::Direct);
+        assert_eq!(asked(&refused("org.freedesktop.portal.Error.NotAllowed")), Route::Unavailable);
+        assert_eq!(asked(&refused("org.freedesktop.DBus.Error.UnknownMethod")), proxy("from-the-environment", 1080));
+        let start = Instant::now();
+        assert_eq!(asked(&|_| {}), Route::Unavailable);
+        assert!(start.elapsed() >= bus::PATIENCE);
+    }
+
+    #[test]
+    fn a_question_about_the_proxy_that_hangs_does_not_hold_the_next_one() {
+        let desktop = Desktop::new();
+        let first = thread::spawn(|| proxies("https://first.example/"));
+        let hanging = desktop.call("Lookup");
+        let second = thread::spawn(|| proxies("https://second.example/"));
+        desktop.answer(&desktop.call("Lookup"), &["direct://"].as_slice());
+        assert_eq!(second.join().unwrap(), Answer::Proxies(vec!["direct://".into()]));
+        assert!(!first.is_finished());
+        desktop.answer(&hanging, &["socks5://proxy"].as_slice());
+        assert_eq!(first.join().unwrap(), Answer::Proxies(vec!["socks5://proxy".into()]));
     }
 
     #[test]
@@ -1020,15 +1064,16 @@ mod tests {
         desktop.change_contrast(1);
         assert!(desktop.has_contrast());
         let _ = desktop.open(2);
-        loom_portal_proxies(4, c"https://example.org".into());
+        let question = thread::spawn(|| proxies("https://example.org/"));
         desktop.call("Lookup");
         loom_portal_screencast(5);
         desktop.call("Get");
         desktop.daemon.0.kill().unwrap();
-        let (mut waiting, rest): (Vec<_>, Vec<_>) = (0..4).map(|_| desktop.event()).partition(|event| event.id > 2);
-        waiting.sort_by_key(|event| event.id);
+        let (waiting, rest): (Vec<_>, Vec<_>) = (0..3).map(|_| desktop.event()).partition(|event| event.id > 2);
         let kinds = [Kind::Lost, Kind::Replied];
-        assert_eq!(waiting, [4, 5].map(Event::failure));
+        assert_eq!(waiting, [Event::failure(5)]);
+        assert_eq!(question.join().unwrap(), Answer::Failed);
+        assert_eq!(proxies("https://example.org/"), Answer::Failed);
         assert_eq!(rest.iter().map(|event| event.kind).collect::<Vec<_>>(), kinds);
         assert_eq!(rest[1], Event::failure(2));
         assert!(!desktop.has_contrast());

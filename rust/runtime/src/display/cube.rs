@@ -25,6 +25,17 @@ pub(super) struct Face {
     pub opacity: f64,
 }
 
+/// A rectangular native view takes a tangent of this root-space plane at `point`.
+/// Its own model frame and opt-in ancestor transforms are applied independently.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeCubePose {
+    pub matrix: Option<Matrix>,
+    pub point: [f64; 2],
+    pub opacity: f64,
+    pub visible: bool,
+    pub moving: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Turning {
     turn: f64,
@@ -96,7 +107,7 @@ impl Cube {
     }
 
     fn face(&self, index: usize, at: Turning, frame: Frame, offset: [f64; 2], container: [f64; 2]) -> Option<Face> {
-        let opacity = f64::from((if index == 0 { 1. - at.fade } else { at.fade }) as f32);
+        let opacity = face_opacity(index, at.fade);
         let moved = Frame { x: frame.x + offset[0], y: frame.y + offset[1], ..frame };
         let ([x, y], [left, top]) = (middle(moved), middle(frame));
         let matrix = Matrix::IDENTITY
@@ -108,9 +119,17 @@ impl Cube {
         if opacity <= 0. || area.is_nan() || area <= 1e-12 {
             return None;
         }
-        let rests = matrix.0[3] == 0. && matrix.0[7] == 0. && flat == [1., 0., 0., 1., 0., 0.];
-        Some(Face { matrix: (!rests).then_some(matrix), opacity })
+        Some(Face { matrix: moved_plane(matrix, flat), opacity })
     }
+}
+
+fn moved_plane(matrix: Matrix, flat: [f64; 6]) -> Option<Matrix> {
+    let rests = matrix.0[3] == 0. && matrix.0[7] == 0. && flat == [1., 0., 0., 1., 0., 0.];
+    (!rests).then_some(matrix)
+}
+
+fn face_opacity(index: usize, fade: f64) -> f64 {
+    f64::from((if index == 0 { 1. - fade } else { fade }) as f32)
 }
 
 fn middle(frame: Frame) -> [f64; 2] {
@@ -132,7 +151,7 @@ impl Cubes {
         }
     }
 
-    pub fn follow(&mut self, container: u32, cube: &Cube, now: f64) -> bool {
+    pub fn follow(&mut self, container: u32, cube: &Cube, now: f64, reduces_motion: bool) -> bool {
         let progress = cube.progress;
         let motion = self.motions.entry(container).or_insert_with(|| Motion {
             turn: Track::new(progress),
@@ -142,8 +161,8 @@ impl Cubes {
             drawn: true,
         });
         motion.drawn = true;
-        let settles = cube.settles_from(motion.target);
-        if !cube.settles && motion.turn.runs() {
+        let settles = !reduces_motion && cube.settles_from(motion.target);
+        if (reduces_motion || !cube.settles) && motion.turn.runs() {
             (motion.turn, motion.fade) = (Track::new(progress), Track::new(progress));
         }
         motion.target = progress;
@@ -153,6 +172,21 @@ impl Cubes {
             fade: motion.fade.aim(progress, pace(Preset::EaseOut), false, now),
         };
         motion.turn.runs()
+    }
+
+    pub(crate) fn native(&mut self, container: u32, cube: &Cube, side: usize, bounds: Frame, content: Frame, now: f64, reduced: bool) -> NativeCubePose {
+        // A placement-only page can receive a new target before it has drawn a frame.
+        // Aim the very same tracks the drawer uses; a second read at this time is inert.
+        let moving = self.follow(container, cube, now, reduced);
+        let shown = self.motions[&container].shown;
+        let local = Frame { x: content.x - bounds.x, y: content.y - bounds.y, ..content };
+        let center = middle(cube.window.unwrap_or(local));
+        let point = [center[0] + bounds.x, center[1] + bounds.y];
+        let matrix = about(cube.placed(side, shown.turn, local, [bounds.width, bounds.height]), [bounds.x, bounds.y]);
+        let flat = matrix.flattened(Point { x: point[0], y: point[1] }).0;
+        let opacity = face_opacity(side, shown.fade);
+        let visible = opacity > 0. && flat[0] * flat[3] - flat[1] * flat[2] > 1e-12;
+        NativeCubePose { point, opacity, visible, moving, matrix: moved_plane(matrix, flat) }
     }
 
     pub(super) fn face(&self, container: u32, cube: &Cube, index: usize, frame: Frame, offset: [f64; 2], size: [f64; 2]) -> Option<Face> {
@@ -224,15 +258,15 @@ mod tests {
         let mut cubes = Cubes::default();
         let at = |cubes: &Cubes| cubes.motions[&1].shown;
         let settling = |progress| Cube { settles: true, ..cube(progress, 1.) };
-        assert!(!cubes.follow(1, &cube(0.4, 1.), 1.));
-        assert!(cubes.follow(1, &settling(1.), 2.));
+        assert!(!cubes.follow(1, &cube(0.4, 1.), 1., false));
+        assert!(cubes.follow(1, &settling(1.), 2., false));
         assert_eq!(at(&cubes), Turning { turn: 0.4, fade: 0.4 });
-        assert!(cubes.follow(1, &settling(1.), 2.125));
+        assert!(cubes.follow(1, &settling(1.), 2.125, false));
         assert!((at(&cubes).turn - 0.7).abs() < 1e-6 && at(&cubes).fade > 0.7);
-        assert!(!cubes.follow(1, &settling(1.), 2.25));
+        assert!(!cubes.follow(1, &settling(1.), 2.25, false));
         assert_eq!(at(&cubes), Turning { turn: 1., fade: 1. });
-        assert!(cubes.follow(1, &settling(0.), 3.));
-        assert!(!cubes.follow(1, &cube(0.2, 1.), 3.1));
+        assert!(cubes.follow(1, &settling(0.), 3., false));
+        assert!(!cubes.follow(1, &cube(0.2, 1.), 3.1, false));
         assert_eq!(at(&cubes), Turning { turn: 0.2, fade: 0.2 });
         cubes.begin();
         cubes.begin();

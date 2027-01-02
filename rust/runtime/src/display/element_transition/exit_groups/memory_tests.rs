@@ -488,7 +488,14 @@ fn leaves_from_index_tracks_sources_active_samples_and_clear() {
         }
     }
     let sample_hosts: Vec<u32> = shown.scene.exits.samples.iter().filter_map(|s| s.host).collect();
+    let scopes: Vec<usize> = shown.scene.exits.sources.iter().map(|s| s.scope).collect();
+    for scope in scopes.into_iter().chain([0, usize::MAX - 1]) {
+        let indexed: Vec<u64> = shown.scene.exits.scope_sources(scope).map(|s| s.id).collect();
+        let linear: Vec<u64> = shown.scene.exits.sources.iter().filter(|s| s.scope == scope).map(|s| s.id).collect();
+        assert_eq!(indexed, linear);
+    }
     shown.scene.exits.clear();
+    assert_eq!(shown.scene.exits.scope_sources(0).count(), 0);
     for host in sample_hosts {
         assert!(!shown.scene.exits.leaves_from(host));
     }

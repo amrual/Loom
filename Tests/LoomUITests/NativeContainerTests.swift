@@ -55,7 +55,7 @@ final class NativeContainerTests: XCTestCase {
         Media("slot").frame(width: 160, height: 120).cornerRadius(14, curve: "continuous")
             .mask(stops == nil ? nil : ["verticalFade": stops, "duration": 0.2, "curve": "easeOut"]).id("slot")
         """)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 160, height: 120), trust: .app, rendersInitially: false)
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 160, height: 120), trust: .app, rendersInitially: false)
         view.media = { _, _ in slot }
         view.updateNow()
         let mask = try XCTUnwrap(child.layer?.mask as? CAGradientLayer)

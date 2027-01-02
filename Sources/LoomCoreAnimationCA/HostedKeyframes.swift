@@ -298,7 +298,6 @@ public protocol LoomRowMotionHost: NSView {
     var isRescaling: Bool { get }
 
     func rect(of element: Element) -> CGRect
-    func nativeView(for element: Element) -> NSView?
     func rowImage(of layers: [CALayer], in frame: CGRect, relativeTo root: CALayer) -> CGImage?
 }
 
@@ -325,7 +324,6 @@ public final class LoomRowMotion {
         public var frame: CGRect
         public let isLayerless: Bool
         public let natives: [CALayer]
-        public var hostedView: NSView?
         public var isClipping: Bool = false
         package var movesTogether = false, holdsRows = false
         package var followSlide: ((CABasicAnimation) -> Void)?
@@ -355,11 +353,11 @@ public final class LoomRowMotion {
             layers.reduce(into: [:]) { if include($1) { $0[ObjectIdentifier($1)] = Self.frame(of: $1, presented: true, in: root) } }
         }
         for (id, target) in targets {
-            let drawnFrames = target.hostedView == nil && !target.movesTogether ? frames(of: target.layers) {
+            let drawnFrames = !target.movesTogether ? frames(of: target.layers) {
                 LoomRowMotionRuntimePlan.shouldCaptureDrawnLayer(isLayerless: target.isLayerless, isFirst: $0 === target.layers.first)
             } : [:]
             var inner: [ObjectIdentifier: CGFloat] = [:]
-            if target.hostedView == nil, reshaping.contains(id) {
+            if reshaping.contains(id) {
                 let motion = Self.innerMotion(presented: true, root: root)
                 for layer in target.layers { motion.capture(layer, into: &inner) }
             }
@@ -390,7 +388,7 @@ public final class LoomRowMotion {
         let down = LoomRowMotionRuntimePlan.verticalDirection(isFlipped: view.isFlipped)
         let held = motion.anchor.flatMap { anchor in
             targets[anchor].flatMap { target in
-                captured[anchor]?.heldShift(to: target.frame, drawnBy: target.isLayerless && target.hostedView == nil ? target.layers : nil) { LoomLayerPresentation.owned($0) < self.began ? Self.frame(of: $0, presented: false, in: root) : nil }
+                captured[anchor]?.heldShift(to: target.frame, drawnBy: target.isLayerless ? target.layers : nil) { LoomLayerPresentation.owned($0) < self.began ? Self.frame(of: $0, presented: false, in: root) : nil }
             }
         } ?? 0
         func settled(_ layer: CALayer) -> CGRect? {
@@ -400,7 +398,7 @@ public final class LoomRowMotion {
         for (id, target) in targets {
             let previous = captured[id]
             let destination = LoomRowMotionRuntimePlan.shiftedFrame(target.frame, held: held)
-            let step = policy.step(of: id, in: motion, captured: previous, target: destination, hosted: target.hostedView != nil, down: down)
+            let step = policy.step(of: id, in: motion, captured: previous, target: destination, hosted: false, down: down)
             let entering = step.entry.contains(.enters), fades = step.entry.contains(.fades)
             let movesParts = step.start != destination || destination.intersection(root.bounds).height > 0
             func drawnStart(of layer: CALayer) -> CGRect? { LoomLayerPresentation.owned(layer) < began ? previous?.drawnFrames[ObjectIdentifier(layer)] : nil }
@@ -458,14 +456,6 @@ public final class LoomRowMotion {
     private func fadeIn(_ layer: CALayer) {
         guard layer.opacity > 0 else { return }
         layer.add(Self.opacity(from: 0, to: layer.opacity < 1 ? nil : 1, duration: policy.duration), forKey: Self.fadeKey)
-    }
-
-    package static func cancelEntrance(of element: Element? = nil, in view: some LoomRowMotionHost, shownBy shown: [CALayer]?) {
-        let layers = shown ?? element.map { renderLayers(in: $0) } ?? []
-        let native = element.map { nativeLayers(in: $0, view: view, rowLayers: layers) } ?? []
-        for layer in layers + native {
-            for key in [fadeKey, positionKey, enterKey, boundsKey] { layer.removeAnimation(forKey: key) }
-        }
     }
 
     private func fadeOutGhost(_ layer: CALayer, id: AnyHashable) {
@@ -630,15 +620,12 @@ public final class LoomRowMotion {
         return node === root ? nil : node
     }
 
-    public static func drawnTarget(of element: Element, view: some LoomRowMotionHost, root: CALayer, presented: Bool, shownBy shown: [CALayer]? = nil, natives hosted: [CALayer]? = nil) -> Target? {
-        let layers = shown ?? renderLayers(in: element)
-        let natives = hosted ?? nativeLayers(in: element, view: view, rowLayers: layers)
-        let rowLayer = shown == nil ? element.renderObject as? CALayer : nil
-        var frame = rowLayer.flatMap { Self.frame(of: $0, presented: presented, in: root) } ?? view.rect(of: element)
+    public static func drawnTarget(of element: Element, view: some LoomRowMotionHost, root: CALayer, presented: Bool, shownBy layers: [CALayer]?, natives: [CALayer] = []) -> Target? {
+        guard let layers, !layers.isEmpty || !natives.isEmpty else { return nil }
+        var frame = view.rect(of: element)
         var isClipping = false
         if presented {
-            if rowLayer == nil,
-               let moving = (layers + natives).first(where: { $0.animation(forKey: positionKey) != nil || $0.animation(forKey: enterKey) != nil }),
+            if let moving = (layers + natives).first(where: { $0.animation(forKey: positionKey) != nil || $0.animation(forKey: enterKey) != nil }),
                let from = Self.frame(of: moving, presented: true, in: root), let to = Self.frame(of: moving, presented: false, in: root) {
                 frame.origin.y += from.minY - to.minY
             }
@@ -647,26 +634,12 @@ public final class LoomRowMotion {
                 isClipping = true
             }
         }
-        guard !layers.isEmpty || !natives.isEmpty else { return nil }
-        return Target(layers: layers, frame: frame, isLayerless: shown == nil ? rowLayer == nil : element.kind == .scroll || !element.needsLayer, natives: natives, isClipping: isClipping)
-    }
-
-    public static func renderLayers(in element: Element) -> [CALayer] {
-        LoomRowLayers.drawn(in: element, parent: \.superlayer)
-    }
-
-    public static func nativeLayers(in element: Element, view: some LoomRowMotionHost, rowLayers: [CALayer]) -> [CALayer] {
-        LoomRowLayers.hosted(in: element, outside: rowLayers, parent: \.superlayer) { view.nativeView(for: $0)?.layer }
+        return Target(layers: layers, frame: frame, isLayerless: element.kind == .scroll || !element.needsLayer, natives: natives, isClipping: isClipping)
     }
 
     private static func snapshot(_ target: Target, root: CALayer, in host: some LoomRowMotionHost) -> CGImage? {
         let layers = target.layers + target.natives
         guard layers.contains(where: { !$0.isHidden }) else { return nil }
-        if let view = target.hostedView, !view.isHidden, view.bounds.width >= 1, view.bounds.height >= 1,
-           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-            view.cacheDisplay(in: view.bounds, to: rep)
-            return rep.cgImage
-        }
         return host.rowImage(of: layers, in: target.frame, relativeTo: root)
     }
 }
@@ -729,14 +702,5 @@ public final class LoomGlideFollower {
         guard !installed.isEmpty, installed.removeValue(forKey: ObjectIdentifier(layer)) != nil else { return }
         layer.removeAnimation(forKey: key)
         layer.removeAnimation(forKey: shiftKey)
-    }
-
-    public func stopAll() {
-        guard !installed.isEmpty else { return }
-        for entry in installed.values {
-            entry.layer?.removeAnimation(forKey: key)
-            entry.layer?.removeAnimation(forKey: shiftKey)
-        }
-        installed.removeAll()
     }
 }

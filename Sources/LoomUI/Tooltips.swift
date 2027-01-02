@@ -53,19 +53,3 @@ final class LoomTooltips {
         }
     }
 }
-
-extension LoomView {
-    public var tooltipRegions: [(rect: CGRect, text: String)] { tooltips.regions.map { ($0.rect, $0.text) } }
-
-    func syncTooltips(includingProjection: Bool = false) {
-        guard includingProjection || renderLayerHost == nil && !tooltips.isWaiting else { return }
-        let clip = projectedRect(fromView: bounds)
-        var found = rustPage?.tooltipRegions(in: clip)
-            ?? (hasTooltips ? runtime.request(LoomTooltipRegion.question(clip) + [.null, .double(0)], observing: true).flatMap(LoomTooltipRegion.read) : nil)
-            ?? []
-        if renderLayerHost != nil {
-            for i in found.indices { found[i].rect = viewRect(fromProjection: found[i].rect) }
-        }
-        tooltips.show(found)
-    }
-}

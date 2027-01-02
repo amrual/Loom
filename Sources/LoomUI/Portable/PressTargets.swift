@@ -1,6 +1,7 @@
 import Foundation
 import LoomCore
 
+#if LOOM_PORTABLE
 extension LoomView {
     @_spi(LoomDesktop) public func checksWindowPointer(_ element: Element) -> Bool {
         element.style.windowPointerPress || usesWindowPointerForPressTarget?(element) == true
@@ -26,3 +27,4 @@ extension LoomView {
         return hit(runtime.root, point, { $0 === element })?.1
     }
 }
+#endif

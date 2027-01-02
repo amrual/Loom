@@ -38,6 +38,7 @@ extension TextKey {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     public var selectedTextRange: NSRange? {
         activeTextSelection.flatMap { textSelectionPermitted && $0.range.length > 0 ? $0.range : nil }
@@ -97,6 +98,7 @@ extension LoomView {
         return runtime.resolvingLinks(text.attributed(range), spans: e.style.spans)
     }
 }
+#endif
 
 extension LoomRustSession {
     func linkValue(_ target: String, spans: Value) -> Any {

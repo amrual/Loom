@@ -61,6 +61,15 @@ final class PortableMenuTests: HeldMotionTestCase {
         XCTAssertTrue(window.root.bounds.contains(shown(low)), "\(shown(low))")
     }
 
+    func testAKeyEquivalentRunsTheLastMatchingRow() throws {
+        let entries = [LoomMenuEntry(title: "Copy", key: "⌘C"), LoomMenuEntry(title: "Copy link", key: "⌘C")]
+        let menu = try open(entries)
+        menu.invokeKeyEquivalent("⌘C")
+        XCTAssertEqual(menu.levels[0].selected, 1)
+        XCTAssertTrue(menu.handleKeyDown(HostEvent(.keyDown, key: 8, characters: "c", modifiers: .command)))
+        XCTAssertEqual(menu.levels[0].selected, 1)
+    }
+
     func testArrowsAndReturnPickARow() throws {
         let menu = try open(three)
         XCTAssertTrue(key(125))

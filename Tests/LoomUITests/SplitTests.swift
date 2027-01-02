@@ -30,7 +30,7 @@ private final class SplitTestOwner: LoomSplitTrailingOwner {
     let host = NavigationBarStyle.surface(frame: NSRect(x: 0, y: 0, width: 1100, height: 650))
     var splitOwnerIsCovered = false
     var splitOwnerNavigationMinY: CGFloat { 0 }
-    func splitTrailingHost(reservedWidth: CGFloat?) -> LoomView? { host }
+    func splitTrailingHost(reservedWidth: CGFloat?) -> LoomChromePage? { host }
 }
 
 private final class SplitTestWindow: NSWindow {
@@ -38,7 +38,7 @@ private final class SplitTestWindow: NSWindow {
     override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
 }
 
-private final class DragDelegate: LoomSplitDelegate {
+private final class DragColumns {
     weak var split: LoomSplit?
     let leading = SplitTestPane(width: 300)
     let trailing = SplitTestPane(width: 400)
@@ -47,7 +47,14 @@ private final class DragDelegate: LoomSplitDelegate {
     var resizePoints: [CGFloat] = []
     var states: [LoomSplitState] = []
 
-    func splitViewDidNeedSwapToLayout(state: LoomSplitState) {
+    func hold(_ split: LoomSplit) {
+        self.split = split
+        split.canFold = { true }
+        split.changed = { [weak self] in self?.place($0) }
+        split.resized = { [weak self] in self?.resize(to: $0) }
+    }
+
+    private func place(_ state: LoomSplitState) {
         guard let split else { return }
         states.append(state)
         compact = state == .minimisize
@@ -56,9 +63,9 @@ private final class DragDelegate: LoomSplitDelegate {
         case .dual, .minimisize:
             let width = compact ? 90 : fullWidth
             if split.contains(pane: leading) {
-                split.updateStartSize(size: NSSize(width: width, height: width), pane: leading)
+                split.setWidth(width, of: leading)
             } else {
-                split.insert(pane: leading, proportion: LoomSplitProportion(min: width, max: width), at: split.fixedPaneCount)
+                split.insert(pane: leading, min: width, max: width, at: split.fixedPaneCount)
             }
         case .single:
             if split.contains(pane: leading) { split.remove(pane: leading) }
@@ -66,30 +73,25 @@ private final class DragDelegate: LoomSplitDelegate {
             return
         }
         if !split.contains(pane: trailing) {
-            split.insert(pane: trailing, proportion: LoomSplitProportion(min: 380, max: .greatestFiniteMagnitude), at: split.fixedPaneCount + (state == .single ? 0 : 1))
+            split.insert(pane: trailing, min: 380, at: split.fixedPaneCount + (state == .single ? 0 : 1))
         }
     }
 
-    func splitViewIsCanMinimisize() -> Bool { true }
-
-    func splitViewShouldResize(at point: NSPoint) {
+    private func resize(to x: CGFloat) {
         guard let split else { return }
-        resizePoints.append(point.x)
+        resizePoints.append(x)
         if !compact {
-            let width = round(min(max(point.x - railWidth, 300), split.frame.width - 380 - railWidth))
+            let width = round(min(max(x - railWidth, 300), split.frame.width - 380 - railWidth))
             fullWidth = width
-            split.updateStartSize(size: NSSize(width: width, height: width), pane: leading)
+            split.setWidth(width, of: leading)
         }
     }
 
     func show(_ folders: SplitTestPane, in split: LoomSplit) {
-        split.setProportion(.init(min: 650, max: 1250), state: .dual)
-        self.split = split
-        split.delegate = self
-        split.insert(pane: folders, proportion: .init(min: 90, max: 90), at: 0)
+        split.setRange(min: 650, max: 1250, state: .dual)
+        hold(split)
+        split.insert(pane: folders, min: 90, max: 90, at: 0)
     }
-
-    func splitResizeCursor(at point: NSPoint) -> NSCursor? { compact ? .resizeRight : .resizeLeftRight }
 }
 
 private extension LoomSplit {
@@ -107,30 +109,29 @@ private extension LoomSplit {
 private final class DragFixture {
     let window: SplitTestWindow
     let split: LoomSplit
-    let delegate = DragDelegate()
+    let delegate = DragColumns()
     var handle: NSRect { split.handleFrame }
     private let sidebar: SplitTestPane?
     private var eventNumber = 0
 
-    init(width: CGFloat = 1000, fixedLeadingWidth: CGFloat = 0, savedWidth: CGFloat = 300, compact: Bool = false, side: LoomSplitSidebarSide = .leading, folderCollapsedWidth: CGFloat? = nil, folderSide: LoomSplitSidebarSide = .trailing) throws {
+    init(width: CGFloat = 1000, fixedLeadingWidth: CGFloat = 0, savedWidth: CGFloat = 300, compact: Bool = false, trails: Bool = false, folderCollapsedWidth: CGFloat? = nil, foldersTrail: Bool = true) throws {
         window = SplitTestWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         split = LoomSplit(frame: NSRect(x: 0, y: 0, width: width, height: 300))
         split.collapseToSingle = true
-        split.sidebarSide = side
+        split.listTrails = trails
         split.mustMinimisize = compact
-        split.setProportion(LoomSplitProportion(min: 650, max: 1250), state: .dual)
+        split.setRange(min: 650, max: 1250, state: .dual)
         window.contentView = split.view
-        delegate.split = split
         delegate.fullWidth = savedWidth
-        split.delegate = delegate
+        delegate.hold(split)
         if fixedLeadingWidth > 0 {
             let pane = SplitTestPane(width: fixedLeadingWidth)
             sidebar = pane
-            split.add(pane: pane, proportion: LoomSplitProportion(min: fixedLeadingWidth, max: fixedLeadingWidth))
+            split.insert(pane: pane, min: fixedLeadingWidth, max: fixedLeadingWidth)
             delegate.railWidth = fixedLeadingWidth
             if folderCollapsedWidth != nil { split.userInterfaceLayoutDirection = .leftToRight }
-            split.setSidebarAccessory(pane: pane, side: folderCollapsedWidth == nil ? .leading : folderSide, width: fixedLeadingWidth, collapsedWidth: folderCollapsedWidth ?? fixedLeadingWidth)
+            split.setSidebarAccessory(pane: pane, trails: folderCollapsedWidth != nil && foldersTrail, width: fixedLeadingWidth, collapsedWidth: folderCollapsedWidth ?? fixedLeadingWidth)
         } else {
             sidebar = nil
         }
@@ -196,10 +197,10 @@ final class SplitTests: XCTestCase {
         let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
         let sidebar = SplitTestPane(), left = SplitTestPane(), right = SplitTestPane()
         right.insets = NSEdgeInsets(top: 10, left: 0, bottom: 5, right: 0)
-        split.add(pane: sidebar, proportion: LoomSplitProportion(min: 70, max: 70))
-        split.setSidebarAccessory(pane: sidebar, side: .leading, width: 70, collapsedWidth: 70)
-        split.add(pane: left, proportion: LoomSplitProportion(min: 300, max: 300))
-        split.add(pane: right, proportion: LoomSplitProportion(min: 380, max: .greatestFiniteMagnitude))
+        split.insert(pane: sidebar, min: 70, max: 70)
+        split.setSidebarAccessory(pane: sidebar, trails: false, width: 70, collapsedWidth: 70)
+        split.insert(pane: left, min: 300, max: 300)
+        split.insert(pane: right, min: 380)
         split.layout()
         XCTAssertEqual(sidebar.view.frame, NSRect(x: 0, y: 0, width: 70, height: 600))
         XCTAssertEqual(left.view.frame, NSRect(x: 70, y: 0, width: 300, height: 600))
@@ -211,23 +212,23 @@ final class SplitTests: XCTestCase {
         XCTAssertTrue(split.view.subviews.firstIndex(of: left.view)! < split.view.subviews.firstIndex(of: sidebar.view)!)
     }
 
-    func testSplitPaintsNoBackgroundOverTheWallpaperBehindIt() {
+    func testSplitPaintsNoBackgroundOverTheWallpaperBehindIt() throws {
         let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
-        split.add(pane: SplitTestPane(), proportion: LoomSplitProportion(min: 300, max: 300))
+        split.insert(pane: SplitTestPane(), min: 300, max: 300)
         split.layout()
         XCTAssertEqual(split.view.backgroundToken, "clear")
-        XCTAssertEqual(split.view.content.backgroundColor?.alpha ?? 0, 0)
+        XCTAssertEqual(try XCTUnwrap(split.view as? LoomMacPageView).display.backgroundColor?.alpha ?? 0, 0)
         split.view.replaceTheme(.dark)
         split.layout()
-        XCTAssertEqual(split.view.content.backgroundColor?.alpha ?? 0, 0)
+        XCTAssertEqual(try XCTUnwrap(split.view as? LoomMacPageView).display.backgroundColor?.alpha ?? 0, 0)
     }
 
     func testColumnPlanUpdatesWithSkinMetrics() {
         let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
         let list = SplitTestPane(), main = SplitTestPane()
         split.state = .dual
-        split.add(pane: list, proportion: LoomSplitProportion(min: 400, max: 400))
-        split.add(pane: main, proportion: LoomSplitProportion(min: 300, max: .greatestFiniteMagnitude))
+        split.insert(pane: list, min: 400, max: 400)
+        split.insert(pane: main, min: 300)
         split.layout()
         XCTAssertEqual(main.slot.0, 350)
         split.layoutTokens = ["splitContentMinimum": 420, "splitHandleWidth": 16]
@@ -243,8 +244,8 @@ final class SplitTests: XCTestCase {
 
     func testStateMachineFollowsWidth() {
         let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
-        split.setProportion(LoomSplitProportion(min: 650, max: 1250), state: .dual)
-        split.setProportion(LoomSplitProportion(min: 1250, max: .greatestFiniteMagnitude), state: .triple)
+        split.setRange(min: 650, max: 1250, state: .dual)
+        split.setRange(min: 1250, max: .greatestFiniteMagnitude, state: .triple)
         split.layout()
         XCTAssertEqual(split.state, .dual)
         split.resize(to: 1400)
@@ -260,17 +261,17 @@ final class SplitTests: XCTestCase {
 
     func testFolderAccessoryFramesInDualCollapsedAndSingleLayouts() {
         for direction in [NSUserInterfaceLayoutDirection.leftToRight, .rightToLeft] {
-            for side in [LoomSplitSidebarSide.leading, .trailing] {
+            for trails in [false, true] {
                 let rtl = direction == .rightToLeft
                 let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
-                let delegate = DragDelegate()
+                let delegate = DragColumns()
                 let folders = SplitTestPane(width: 90)
                 split.userInterfaceLayoutDirection = direction
                 split.collapseToSingle = true
                 delegate.show(folders, in: split)
-                split.setSidebarAccessory(pane: folders, side: side, width: 90, collapsedWidth: 56)
-                let foldersOnRight = (side == .trailing) != rtl
-                let foldersAfterSidebar = side == .trailing
+                split.setSidebarAccessory(pane: folders, trails: trails, width: 90, collapsedWidth: 56)
+                let foldersOnRight = trails != rtl
+                let foldersAfterSidebar = trails
                 folders.insets = .init(top: 8, left: foldersOnRight ? 0 : 8, bottom: 8, right: foldersOnRight ? 8 : 0)
                 func placed(_ rect: NSRect) -> NSRect {
                     rtl ? NSRect(x: split.bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect
@@ -308,19 +309,19 @@ final class SplitTests: XCTestCase {
 
     func testFolderAccessoryFollowsTrailingChatListAndKeepsTrailingOverlayInChat() {
         let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 1200, height: 600))
-        let delegate = DragDelegate()
+        let delegate = DragColumns()
         let folders = SplitTestPane(width: 90)
         let topics = SplitTestPane(width: 300)
         split.userInterfaceLayoutDirection = .leftToRight
-        split.sidebarSide = .trailing
+        split.listTrails = true
         delegate.show(folders, in: split)
         split.setTrailing(pane: topics, width: 300, minimumLeadingWidth: 380)
 
-        for side in [LoomSplitSidebarSide.leading, .trailing] {
-            split.setSidebarAccessory(pane: folders, side: side, width: 90, collapsedWidth: 56)
+        for trails in [false, true] {
+            split.setSidebarAccessory(pane: folders, trails: trails, width: 90, collapsedWidth: 56)
             split.layout()
-            XCTAssertEqual(folders.view.frame.minX, side == .leading ? 810 : 1110)
-            XCTAssertEqual(delegate.leading.view.frame.minX, side == .leading ? 900 : 810)
+            XCTAssertEqual(folders.view.frame.minX, trails ? 1110 : 810)
+            XCTAssertEqual(delegate.leading.view.frame.minX, trails ? 810 : 900)
             XCTAssertEqual(split.handleFrame.midX, 810)
             XCTAssertEqual(delegate.trailing.view.frame.width, 1200)
             XCTAssertEqual(delegate.trailing.slot.0, 0)
@@ -336,7 +337,7 @@ final class SplitTests: XCTestCase {
         let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 1000, height: 300))
         window.contentView = split.view
         window.orderFront(nil)
-        let delegate = DragDelegate()
+        let delegate = DragColumns()
         let folders = SplitTestPane(width: 90)
         folders.view.wantsLayer = true
         delegate.leading.view.wantsLayer = true
@@ -351,7 +352,7 @@ final class SplitTests: XCTestCase {
         delegate.leading.view.addSubview(chatScroll)
         split.userInterfaceLayoutDirection = .leftToRight
         delegate.show(folders, in: split)
-        split.setSidebarAccessory(pane: folders, side: .leading, width: 90, collapsedWidth: 56)
+        split.setSidebarAccessory(pane: folders, trails: false, width: 90, collapsedWidth: 56)
         split.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 175))
@@ -360,7 +361,7 @@ final class SplitTests: XCTestCase {
         var time: CFTimeInterval = 0
         split.clockNow = { time }
         split.updateSidebarLayout(animated: true) {
-            split.setSidebarAccessory(pane: folders, side: .trailing, width: 90, collapsedWidth: 56)
+            split.setSidebarAccessory(pane: folders, trails: true, width: 90, collapsedWidth: 56)
         }
         for (seconds, x) in [(0, 0), (0, 0), (0.1, 150), (0.1, 300)] as [(CFTimeInterval, CGFloat)] {
             time += seconds
@@ -430,7 +431,7 @@ final class SplitTests: XCTestCase {
 
     func testTheListFoldsAndComesBackAtAHundredPointsOfItsOwnWidth() throws {
         for folders: CGFloat in [90, 0] {
-            let fixture = try DragFixture(fixedLeadingWidth: folders, folderCollapsedWidth: folders, folderSide: .leading)
+            let fixture = try DragFixture(fixedLeadingWidth: folders, folderCollapsedWidth: folders, foldersTrail: false)
             XCTAssertEqual(fixture.handle.midX, folders + 300)
             try fixture.begin()
             for (width, state): (CGFloat, LoomSplitState) in [
@@ -456,7 +457,9 @@ final class SplitTests: XCTestCase {
         let fixture = try DragFixture()
         let pane = fixture.delegate.leading.view
         let source = "ScrollView { VStack(spacing: 0) { for i in range(40) { Text(\"Row \\(i) with a line long enough to wrap in a narrow sidebar\").padding(8) } } }.fillWidth().fillHeight()"
-        let loom = LoomView(document: try LoomCompiler.compile(source), frame: pane.bounds)
+        let loom = openPage(document: try LoomCompiler.compile(source), frame: pane.bounds)
+        var events: [LoomLiveResizeEvent] = []
+        loom.onLiveResize = { events.append($0) }
         loom.autoresizingMask = [.width, .height]
         pane.addSubview(loom)
         loom.updateNow()
@@ -465,14 +468,14 @@ final class SplitTests: XCTestCase {
         try fixture.drag(to: 450, width: 450)
         XCTAssertEqual(loom.frame.width, 450)
         XCTAssertTrue(loom.isLiveResizing)
-        XCTAssertTrue(loom.layoutEngine.visibleResizeOnly)
+        XCTAssertEqual(events, [.began])
         try fixture.send(.leftMouseDragged, x: 420)
         XCTAssertEqual(loom.frame.width, 420)
         XCTAssertTrue(loom.isLiveResizing)
         try fixture.send(.leftMouseUp, x: 420)
         XCTAssertFalse(loom.isLiveResizing)
-        XCTAssertFalse(loom.layoutEngine.visibleResizeOnly)
-        XCTAssertFalse(loom.layoutEngine.hasDeferredResize)
+        XCTAssertEqual(events, [.began, .ended])
+        XCTAssertFalse(loom.hasPendingUpdate)
         try fixture.begin()
         try fixture.send(.leftMouseDragged, x: 380)
         XCTAssertTrue(loom.isLiveResizing, "the next drag is another live resize")
@@ -524,7 +527,7 @@ final class SplitTests: XCTestCase {
     }
 
     func testTrailingSidebarMirrorsTheHandleAndTakesTheFolderRailAlong() throws {
-        let fixture = try DragFixture(fixedLeadingWidth: 70, side: .trailing)
+        let fixture = try DragFixture(fixedLeadingWidth: 70, trails: true)
         let main = fixture.delegate.trailing
         XCTAssertEqual(fixture.handle.midX, 630)
         XCTAssertEqual(main.view.frame.width, 1000)
@@ -543,7 +546,7 @@ final class SplitTests: XCTestCase {
         fixture.split.layout()
         XCTAssertTrue(topics.overlay)
         XCTAssertEqual(topics.view.superview?.frame.maxX, fixture.handle.midX)
-        fixture.split.sidebarSide = .leading
+        fixture.split.listTrails = false
         fixture.split.layout()
         XCTAssertEqual(main.view.frame.width, 1000)
         XCTAssertEqual(main.slot.0, 370)
@@ -552,7 +555,7 @@ final class SplitTests: XCTestCase {
 
     func testRightToLeftMovesTheLeadingSidebarToTheRightAndFollowsTheInterface() throws {
         defer { LoomMacPageView.setInterfaceRightToLeft(false) }
-        let fixture = try DragFixture(fixedLeadingWidth: 70, side: .leading)
+        let fixture = try DragFixture(fixedLeadingWidth: 70)
         let main = fixture.delegate.trailing
         XCTAssertEqual(fixture.handle.midX, 370)
         LoomMacPageView.setInterfaceRightToLeft(true)
@@ -579,7 +582,7 @@ final class SplitTests: XCTestCase {
     func testWindowResizeMovesThePanesWithoutADocumentPass() throws {
         let fixture = try DragFixture()
         let split = fixture.split
-        let renders = split.view.renderer.renders
+        let renders = split.view.renderPasses
         for width in [1010, 1040, 990, 1200] as [CGFloat] {
             split.setFrameSize(NSSize(width: width, height: 300))
             split.layoutSubtreeIfNeeded()
@@ -588,7 +591,7 @@ final class SplitTests: XCTestCase {
             XCTAssertEqual(fixture.delegate.trailing.slot.0, 300)
             XCTAssertEqual(split.handleFrame, NSRect(x: 295, y: 0, width: 10, height: 300))
         }
-        XCTAssertEqual(split.view.renderer.renders, renders, "a resize that moves no drawn element renders nothing")
+        XCTAssertEqual(split.view.renderPasses, renders, "a resize that moves no drawn element renders nothing")
         XCTAssertTrue(split.view.hitTest(NSPoint(x: 1100, y: 150)) === fixture.delegate.trailing.view)
         XCTAssertTrue(split.view.hitTest(NSPoint(x: 300, y: 150)) === split.view)
     }
@@ -596,7 +599,7 @@ final class SplitTests: XCTestCase {
     func testTheHandleHoldsItsDocumentPlaceDuringADragAndCatchesUpOnRelease() throws {
         let fixture = try DragFixture()
         let view = fixture.split.view
-        func drawn() throws -> CGRect { view.rect(of: try XCTUnwrap(view.element(id: "handle"))) }
+        func drawn() throws -> CGRect { try XCTUnwrap(view.pageRect(id: "handle")) }
         let start = try drawn()
         XCTAssertEqual(start, fixture.handle)
         try fixture.begin()
@@ -641,8 +644,8 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(fixture.split.state, .single)
         XCTAssertFalse(fixture.split.isHandleActive)
         fixture.split.setFrameSize(NSSize(width: 1000, height: 300))
-        fixture.split.setProportion(LoomSplitProportion(min: 650, max: 800), state: .dual)
-        fixture.split.setProportion(LoomSplitProportion(min: 800, max: .greatestFiniteMagnitude), state: .triple)
+        fixture.split.setRange(min: 650, max: 800, state: .dual)
+        fixture.split.setRange(min: 800, max: .greatestFiniteMagnitude, state: .triple)
         fixture.split.needFullsize()
         fixture.split.layout()
         XCTAssertEqual(fixture.split.state, .triple)
@@ -654,7 +657,7 @@ final class SplitTests: XCTestCase {
         let split = LoomSplit(frame: window.contentView!.bounds)
         split.canChangeState = false
         let main = SplitTestPane()
-        split.add(pane: main, proportion: LoomSplitProportion(min: width, max: .greatestFiniteMagnitude))
+        split.insert(pane: main, min: width)
         window.contentView = split.view
         var time: CFTimeInterval = 0
         split.clockNow = { time }
@@ -675,7 +678,7 @@ final class SplitTests: XCTestCase {
         XCTAssertTrue(pane.overlay)
         XCTAssertEqual(main.slot.1, 0)
         XCTAssertEqual(pane.view.superview?.frame, NSRect(x: 142, y: 0, width: 358, height: 650))
-        XCTAssertNotNil(split.view.element(id: "backdrop"))
+        XCTAssertNotNil(split.view.pageRect(id: "backdrop"))
         XCTAssertNotNil(split.backdropFrame)
     }
 
@@ -687,16 +690,16 @@ final class SplitTests: XCTestCase {
         split.show(pane, overlay: true)
         split.resize(to: 500)
         XCTAssertTrue(pane.overlay)
-        let renders = split.view.renderer.renders
+        let renders = split.view.renderPasses
         for width in [500, 520, 560, 510] as [CGFloat] {
             split.setFrameSize(NSSize(width: width, height: 650))
             split.layoutSubtreeIfNeeded()
             let backdrop = try XCTUnwrap(split.backdropFrame)
-            let element = try XCTUnwrap(split.view.element(id: "backdrop"))
-            XCTAssertEqual(split.view.rect(of: element).intersection(split.bounds), backdrop)
+            let frame = try XCTUnwrap(split.view.pageRect(id: "backdrop"))
+            XCTAssertEqual(frame.intersection(split.bounds), backdrop)
             XCTAssertEqual(pane.view.superview?.frame, NSRect(x: width - 358, y: 0, width: 358, height: 650))
         }
-        XCTAssertEqual(split.view.renderer.renders, renders)
+        XCTAssertEqual(split.view.renderPasses, renders)
     }
 
     func testRightToLeftPutsTheTrailingPaneOnTheLeftAndReservesItThere() {
@@ -714,7 +717,7 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(main.slot.0, 0)
         XCTAssertEqual(main.slot.1, 0)
         XCTAssertEqual(pane.view.superview?.frame, NSRect(x: 0, y: 0, width: 358, height: 650))
-        XCTAssertNotNil(split.view.element(id: "backdrop"))
+        XCTAssertNotNil(split.view.pageRect(id: "backdrop"))
         XCTAssertEqual(split.backdropFrame, NSRect(x: 0, y: 0, width: 500, height: 650))
         split.userInterfaceLayoutDirection = .leftToRight
         split.resize(to: 1100)
@@ -744,7 +747,7 @@ final class SplitTests: XCTestCase {
 
     func testRightToLeftTrailingPaneStandsAtTheLeftEdgeWhenTheSidebarMovesRight() throws {
         defer { LoomMacPageView.setInterfaceRightToLeft(false) }
-        let fixture = try DragFixture(fixedLeadingWidth: 70, side: .leading)
+        let fixture = try DragFixture(fixedLeadingWidth: 70)
         LoomMacPageView.setInterfaceRightToLeft(true)
         fixture.split.layout()
         let topics = SplitTestPane()
@@ -857,8 +860,8 @@ extension EngineLeakTests {
             let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 1100, height: 650))
             let split = LoomSplit(frame: window.contentView!.bounds)
             let main = SplitTestPane()
-            split.add(pane: main, proportion: LoomSplitProportion(min: 1100, max: .greatestFiniteMagnitude))
-            split.setProportion(LoomSplitProportion(min: 650, max: 1250), state: .dual)
+            split.insert(pane: main, min: 1100)
+            split.setRange(min: 650, max: 1250, state: .dual)
             window.contentView = split.view
             let saved = LoomFrameClock.assumeVisible
             LoomFrameClock.assumeVisible = true

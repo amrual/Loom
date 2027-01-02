@@ -1373,6 +1373,48 @@ fn a_value_is_found_in_a_list_like_by_comparing_every_item() {
 }
 
 #[test]
+fn unique_keeps_the_first_integer_across_words_and_at_signed_limits() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    for (low, distance) in [
+        (i64::MIN, 63),
+        (-64, 64),
+        (i64::MAX - 127, 127),
+        (-128, 128),
+        (0, 383),
+        (0, 384),
+        (1_704_067_200, 2_678_400),
+    ] {
+        let high = low + distance;
+        let expected = [Int(high), Int(low), Int(low + 1), Int(high - 1)];
+        let input = [high, low, high, low + 1, low, high - 1].map(Int);
+        let source = a.list(&input).unwrap();
+        let List(result) = call(&c, &mut a, 41, &[source]).unwrap() else { panic!() };
+        let v = Values { constants: &c, arena: &a };
+        assert_eq!(v.list(result).unwrap(), expected);
+        assert_eq!(call(&c, &mut a, 41, &[List(result)]), Ok(List(result)));
+    }
+    let ends = [Int(i64::MAX), Int(i64::MIN), Int(i64::MIN), Int(0), Int(i64::MAX)];
+    let source = a.list(&ends).unwrap();
+    let List(result) = call(&c, &mut a, 41, &[source]).unwrap() else { panic!() };
+    let v = Values { constants: &c, arena: &a };
+    assert_eq!(v.list(result).unwrap(), [Int(i64::MAX), Int(i64::MIN), Int(0)]);
+}
+
+#[test]
+fn unique_charges_only_the_single_result_of_a_repeated_integer() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let source = a.list(&[Int(-7); 512]).unwrap();
+    a.charge(a.limit() - a.used_bytes() - size_of::<Value>()).unwrap();
+    let List(result) = call(&c, &mut a, 41, &[source]).unwrap() else { panic!() };
+    let v = Values { constants: &c, arena: &a };
+    assert_eq!(v.list(result).unwrap(), [Int(-7)]);
+    assert_eq!(a.used_bytes(), a.limit());
+    assert_eq!(call(&c, &mut a, 41, &[source]), Err(Error::Limit("value arena")));
+}
+
+#[test]
 fn unchanged_results_keep_their_indices() {
     let c = Constants::default();
     let mut a = Arena::default();

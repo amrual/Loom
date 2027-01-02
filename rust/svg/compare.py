@@ -131,7 +131,7 @@ def literals(text):
 
 
 def written_pictures():
-    files = sorted(root.glob("Tests/LoomTests/SVG*.swift")) + [root / "Tests/LoomTests/RuntimeParserTests.swift", root / "Tests/LoomTests/ColorsSVGShadersTests.swift"]
+    files = sorted(root.glob("Tests/LoomTests/SVG*.swift")) + [root / "Tests/LoomTests/RuntimeParserTests.swift"]
     files += sorted(p for folder in ("Tests", "Devkit/desktop/Tests") for p in (root / folder).rglob("*.swift") if p not in files)
     found = {}
     for path in files:

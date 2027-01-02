@@ -25,11 +25,11 @@ private final class SilentEvents: PageEvents {
 
 func openPage(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
               media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true,
-              hostTextRegistry: LoomHostText? = nil) -> LoomMacPageView {
+              hostTextRegistry: LoomHostText? = nil, usesContextInk: Bool = false) -> LoomMacPageView {
     let events = SilentEvents()
     var made: LoomMacPageView?
     let destination = Destination { page, _, values, _ in
-        let view = LoomMacPageView(page: page, document: document, context: context, values: values, frame: frame, images: nil, media: media, layers: layers, source: images, trust: trust, texts: hostTextRegistry)
+        let view = LoomMacPageView(page: page, document: document, context: context, values: values, frame: frame, images: nil, media: media, layers: layers, source: images, trust: trust, texts: hostTextRegistry, usesContextInk: usesContextInk)
         try page.attach(view.session) { [weak view] in view?.apply($0, context: context) }
         made = view
     }
@@ -45,9 +45,9 @@ func openPage(document: Document, context: LoomUIContext, initialState: [String:
 
 func openPage(document: Document, theme: LoomTheme = .light, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
               media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true,
-              hostTextRegistry: LoomHostText? = nil) -> LoomMacPageView {
+              hostTextRegistry: LoomHostText? = nil, usesContextInk: Bool = false) -> LoomMacPageView {
     openPage(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), initialState: initialState, frame: frame, images: images, media: media, layers: layers, trust: trust,
-             startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry)
+             startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry, usesContextInk: usesContextInk)
 }
 
 func openPage(_ source: String, width: CGFloat = 400, height: CGFloat = 600, theme: LoomTheme = .light, state: [String: Value] = [:], images: LoomImageSource? = nil, trust: LoomTrust = .untrusted, encoded: Bool = false) throws -> LoomMacPageView {
@@ -79,7 +79,7 @@ extension LoomUITestCase {
     }
 }
 
-private final class ReadPage {
+final class ReadPage {
     var elements: [UInt64: Element] = [:], root: Element?
 
     func read(_ view: LoomMacPageView) {
@@ -99,7 +99,7 @@ private final class ReadPage {
 }
 
 extension LoomMacPageView {
-    private var read: ReadPage {
+    var read: ReadPage {
         if let kept = companions[ObjectIdentifier(ReadPage.self)] as? ReadPage { return kept }
         let made = ReadPage()
         companions[ObjectIdentifier(ReadPage.self)] = made
@@ -205,3 +205,23 @@ func texts(_ view: LoomMacPageView) -> [String] { view.elements(where: { $0.kind
 func text(_ view: LoomMacPageView) -> Element? { view.elements(where: { $0.kind == .text }, limit: 1).first }
 
 func fill(_ view: LoomMacPageView, _ id: String) throws -> CGColor? { try XCTUnwrap(view.attachmentLayer(id: id)).backgroundColor }
+
+final class TestPlayer: LoomHostedLayer {
+    let layer = CALayer()
+    let key: String
+    let playbackVisibleAncestorID: String?
+    var playable: [Bool] = []
+    static var live = 0
+
+    init(key: String, playbackVisibleAncestorID: String? = nil) {
+        self.key = key
+        self.playbackVisibleAncestorID = playbackVisibleAncestorID
+        TestPlayer.live += 1
+    }
+
+    deinit { TestPlayer.live -= 1 }
+
+    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    var playsMedia: Bool { true }
+    func setPlayable(_ playable: Bool) { self.playable.append(playable) }
+}

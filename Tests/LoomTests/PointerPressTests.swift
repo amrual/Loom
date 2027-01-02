@@ -77,7 +77,5 @@ final class PointerPressTests: XCTestCase {
         XCTAssertFalse(LoomPointerPress.canActivate(row, isBusy: true))
         XCTAssertTrue(LoomPointerPress.canActivate(row, isBusy: false))
         XCTAssertTrue(LoomFocusTraversal.firstScroll(in: doc.root) === doc.root.descendant(id: "shown"))
-        XCTAssertEqual(LoomFocusedControlKey.scrollStep(for: "down", back: false, page: 100, includesArrows: true), 40)
-        XCTAssertNil(LoomFocusedControlKey.scrollStep(for: "down", back: false, page: 100))
     }
 }

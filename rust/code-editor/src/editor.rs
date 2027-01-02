@@ -1062,3 +1062,20 @@ impl Keys {
         Self { command: has("cmd"), control: has("ctrl"), option: has("option"), shift: has("shift") }
     }
 }
+
+#[test]
+fn editor_appearance_selects_matching_chrome_palettes() {
+    let mut editor = CodeEditor::default();
+    let [light, dark] = [false, true].map(|dark| {
+        assert!(editor.receive("worn", &[Value::Bool(dark)], &mut EditorAnswer::default()));
+        assert_eq!(editor.is_dark, dark);
+        crate::palette::chrome_colors(editor.is_dark)
+    });
+    assert!(light.keys().eq(dark.keys()));
+    assert_eq!(light["editorBg"].hex, 0xFFFFFF);
+    let names = ["editorBg", "gutter", "groupedBackground", "currentLine", "bracketFill", "bracketBorder", "red", "orange"];
+    assert_eq!(
+        names.map(|name| dark[name].hex),
+        [0x18222D, 0x141D27, 0x101820, 0x2EA6FF, 0x2EA6FF, 0x52B8FF, 0xEF5B5B, 0xFFB020]
+    );
+}

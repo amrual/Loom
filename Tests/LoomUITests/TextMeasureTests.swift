@@ -44,13 +44,11 @@ final class TextMeasureTests: XCTestCase {
             XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(paragraph.lines.last).line), width(last), accuracy: 0.5, text)
 
             for modifier in ["font(size: 13)", "font(.body)"] {
-                let view = try loomView("""
+                let view = try openPage("""
                 state value = ""
                 Text(value).\(modifier).lineLimit(\(limit)).frame(width: 300).id("t")
                 """, width: 400, height: 300, theme: theme, state: ["value": .string(text)])
-                view.shapesOffMain = false
-                view.updateNow()
-                let box = try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
+                let box = try XCTUnwrap(view.element(id: "t").map { view.text.box($0, maxWidth: $0.frame.width) })
                 XCTAssertEqual(box.lines.count, limit, "\(modifier) \(text)")
                 XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(box.lines.last)), width(last), accuracy: 0.5, "\(modifier) \(text)")
             }
@@ -223,7 +221,7 @@ final class TextMeasureTests: XCTestCase {
     func testClustersMatchTheGlyphsARenderedTextDraws() throws {
         for (source, font) in [("Kowalski office", "font(size: 15, weight: .semibold)"), ("Hi 👨‍👩‍👧‍👦 🇺🇸 ok", "font(size: 15, weight: .semibold)"), ("UQAR EBVW 7c2G", "font(size: 13)")] {
             let view = try rendered("ZStack { Text(\"\(source)\").\(font).id(\"t\") }", width: 600, height: 200, encoded: true)
-            let rendered = try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
+            let rendered = try XCTUnwrap(view.element(id: "t").map { view.text.box($0, maxWidth: $0.frame.width) })
             let pens = TextPathLetters.pens(rendered)
             let record: Value = font.contains("semibold") ? .record(["size": .int(15), "weight": .string("semibold")]) : .int(13)
             let clusters = LoomTextMeasure.clusters(source, font: LoomTextMeasure.font(record), maxWidth: .greatestFiniteMagnitude, lineLimit: nil)

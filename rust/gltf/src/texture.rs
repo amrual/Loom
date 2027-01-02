@@ -88,6 +88,16 @@ impl Mapping {
 fn texel(at: usize, source: usize, target: usize) -> usize {
     (at * source + source / 2) / target
 }
+fn needs_raise(pixels: &[u8]) -> bool {
+    pixels.chunks_exact(4).all(|p| p[2] == 0)
+}
+fn raise_pixels(pixels: &mut [u8]) {
+    for p in pixels.chunks_exact_mut(4) {
+        let x = p[0] as f32 / 127.5 - 1.;
+        let y = p[1] as f32 / 127.5 - 1.;
+        p[2] = (((1. - x * x - y * y).max(0.).sqrt() + 1.) * 127.5).round() as u8;
+    }
+}
 
 pub(super) struct Textures<'r, 'a> {
     root: &'r Object<'a>,
@@ -95,6 +105,7 @@ pub(super) struct Textures<'r, 'a> {
     images: Vec<&'r Object<'a>>,
     options: Options,
     cache: HashMap<(usize, bool), i32>,
+    normals: HashMap<usize, i32>,
     finishes: HashMap<(Option<usize>, u32, Option<usize>), i32>,
     glass: HashMap<(i32, i32, Option<usize>, u32, u32), Option<i32>>,
     glass_sources: HashMap<usize, Image>,
@@ -112,6 +123,7 @@ impl<'r, 'a> Textures<'r, 'a> {
             images: root.list("images", options.images)?,
             options,
             cache: HashMap::new(),
+            normals: HashMap::new(),
             finishes: HashMap::new(),
             glass: HashMap::new(),
             glass_sources: HashMap::new(),
@@ -258,13 +270,34 @@ impl<'r, 'a> Textures<'r, 'a> {
 
     pub fn raise(&mut self, idx: usize) {
         let pixels = &mut self.decoded[idx].pixels;
-        if pixels.chunks_exact(4).all(|p| p[2] == 0) {
-            for p in pixels.chunks_exact_mut(4) {
-                let x = p[0] as f32 / 127.5 - 1.;
-                let y = p[1] as f32 / 127.5 - 1.;
-                p[2] = (((1. - x * x - y * y).max(0.).sqrt() + 1.) * 127.5).round() as u8;
-            }
+        if needs_raise(pixels) {
+            raise_pixels(pixels);
         }
+    }
+    pub fn raise_copy(&mut self, idx: usize) -> i32 {
+        if let Some(&id) = self.normals.get(&idx) {
+            return id;
+        }
+        let source = &self.decoded[idx];
+        if !needs_raise(&source.pixels) {
+            return idx as i32;
+        }
+        let size = source.pixels.len();
+        if self.decoded.len() >= self.options.limits.textures || size > self.room {
+            return -1;
+        }
+        let mut pixels = source.pixels.clone();
+        let (width, height) = (source.width, source.height);
+        raise_pixels(&mut pixels);
+        self.room -= size;
+        let id = self.decoded.len() as i32;
+        self.decoded.push(Image {
+            width,
+            height,
+            pixels,
+        });
+        self.normals.insert(idx, id);
+        id
     }
     pub fn average(
         &mut self,

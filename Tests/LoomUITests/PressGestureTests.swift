@@ -5,8 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class PressGestureTests: LoomUITestCase {
-    private func makeView() throws -> LoomView {
-        return shown(try loomView("""
+    private func makeView() throws -> LoomMacPageView {
+        return shown(try openPage("""
         state downs = 0
         state ups = 0
         state lastX = -1.0
@@ -30,18 +30,18 @@ final class PressGestureTests: LoomUITestCase {
         """, width: 400, height: 300, encoded: true))
     }
 
-    private func value(_ view: LoomView, _ name: String) -> Double {
+    private func value(_ view: LoomMacPageView, _ name: String) -> Double {
         view.runtime.value(of: name)?.asDouble ?? -1
     }
 
-    private func press(_ control: String, under cover: String, x: CGFloat, inScroll: Bool = false) throws -> (view: LoomView, isFocused: Bool) {
+    private func press(_ control: String, under cover: String, x: CGFloat, inScroll: Bool = false) throws -> (view: LoomMacPageView, isFocused: Bool) {
         let stack = """
         ZStack {
             \(control).frame(width: 200, height: 100)
             Rect().fill("#336699").frame(width: 200, height: 100).onTap { taps += 1 }\(cover)
         }
         """
-        let view = try loomView("""
+        let view = try openPage("""
         state text = ""
         state taps = 0
         state changes = 0
@@ -89,20 +89,21 @@ final class PressGestureTests: LoomUITestCase {
         XCTAssertEqual(value(view, "downs"), 0)
         let plain = try rendered("Rect().frame(width: 10, height: 10).onTap { }", width: 40, height: 40, encoded: true)
         XCTAssertFalse(plain.runtime.pressHandlers)
-        plain.pressBegin(at: CGPoint(x: 5, y: 5))
-        XCTAssertNil(plain.gestures.press)
+        let point = CGPoint(x: 5, y: 5)
+        plain.pointer(0, at: point, window: point, flags: 0, [.int(1)])
+        XCTAssertNil(plain.held)
     }
 
     func testAnActionOfAPageKnowsItsElementAndTheReleaseThatMadeIt() throws {
-        let view = shown(try loomView("""
+        let view = shown(try openPage("""
         VStack {
             Rect().frame(width: 80, height: 40).onTap { emit("press") }.tapOnPress().id("pressed")
             Rect().frame(width: 80, height: 40).onTap { emit("open") }.id("row")
         }
         """, width: 80, height: 80, encoded: true))
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertEqual(view.isLive, true)
         var actions: [(name: String, element: String?, event: NSEvent?)] = []
-        view.onEmit = { [unowned view] name, _ in actions.append((name, view.activeElement?.style.id, view.activationEvent)) }
+        view.onEmit = { [unowned view] name, _ in actions.append((name, ["pressed", "row"].first { view.frame(ofElement: $0) == view.activeElementRect }, view.activationEvent)) }
         for y in [20.0, 60] {
             view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 40, y: y)))
             view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 40, y: y)))
@@ -111,12 +112,11 @@ final class PressGestureTests: LoomUITestCase {
         XCTAssertEqual(actions.map(\.element), ["pressed", "row"])
         XCTAssertEqual(actions.last?.event?.type, .leftMouseUp)
         XCTAssertNil(view.activationEvent)
-        view.activeElement = nil
-        view.focus(view.element(id: "row"))
+        XCTAssertTrue(view.automationKey("tab"))
+        XCTAssertTrue(view.automationKey("tab"))
         view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
         XCTAssertEqual(actions.count, 3)
         XCTAssertEqual(actions.last?.element, "row")
-        view.activeElement = nil
         view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 40, y: 60)))
         view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 40, y: 60)))
         XCTAssertEqual(actions.count, 4)

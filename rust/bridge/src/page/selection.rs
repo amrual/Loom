@@ -222,7 +222,7 @@ fn moved(old: &str, new: &str, range: &Range<usize>) -> Option<Range<usize>> {
     new.ends_with(old.get(range.start..)?).then(|| start..start + range.len())
 }
 
-fn without(range: Range<usize>, covered: &[Range<usize>]) -> Vec<Range<usize>> {
+pub(super) fn without(range: Range<usize>, covered: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut shown = vec![range];
     for hidden in covered {
         shown = shown.into_iter().flat_map(|part| {
@@ -578,6 +578,21 @@ pub(super) fn check(selection: &mut Option<Selection>, snap: &Snapshot<'_, '_>, 
 }
 
 impl LivePage {
+    fn guards(&mut self, selection: &Selection) -> bool {
+        self.surface.forbids_selection
+            || self.surface.guards_private && selection.parts().any(|part| self.page.keeps_private(part.identity.0))
+    }
+
+    pub(super) fn drop_guarded(&mut self) {
+        if let Some(selection) = self.selection.take() && !self.guards(&selection) {
+            self.selection = Some(selection);
+        }
+    }
+
+    pub(super) fn selected_identities(&self) -> Vec<u64> {
+        self.selection.iter().flat_map(Selection::parts).map(|part| part.identity.0).collect()
+    }
+
     pub(super) fn selection_menu(&mut self) -> Option<Vec<u8>> {
         use loom_runtime::controls::edit_menu::EditCommand;
         let selectors = ["undo:", "redo:", "cut:", "copy:", "paste:", "delete:", "selectAll:"];
@@ -622,6 +637,7 @@ impl LivePage {
     /// `look` asks only for the link under `point` and its frame on that line, and selects nothing.
     pub(super) fn text_menu(&mut self, point: Point, look: bool) -> Option<Vec<u8>> {
         use PropKey::{OnLink, OnMenu};
+        if !look && self.surface.forbids_selection { return None }
         let (Some(hit), _) = self.page.menu_hits(point, None).ok()? else { return None };
         let snap = self.page.snapshot().ok()?;
         let instances = snap.session.instances();
@@ -632,15 +648,18 @@ impl LivePage {
         let above = |at: &u32| instances.get(*at as usize)?.parent;
         let spot = snap.layout.text_spot(snap.session, hit.instance, hit.point).ok()??;
         let identity = instances.get(hit.instance as usize)?.identity;
+        if self.surface.guards_private && loom_runtime::controls::field_capture::protected_ancestor(snap.session, hit.instance as usize) { return None }
         let way = way(&snap, hit.instance).map(|(_, way)| way);
-        if way == Some(Way::Never) && !look { return None }
+        if way == Some(Way::Never) && !look || property(&snap, hit.instance, PropKey::SecretText).is_some() { return None }
         let is_selectable = way.is_some();
-        let target = match self.metrics.text_hit(&spot, snap.session)?.press {
+        let found = self.metrics.text_hit(&spot, snap.session)?;
+        let target = match found.press {
             Some(super::TextPress::Link(target)) => Some(target),
             Some(_) => return None,
             None => None,
         };
-        let mut place = Selection::new(spot, WORD, true, &snap, &self.metrics)?;
+        let own = self.metrics.own_link(&spot, snap.session).flatten();
+        let mut place = Selection::new(spot, WORD, self.display_link, &snap, &self.metrics)?;
         let is_anywhere = acts(hit.instance, OnLink)
             || !place.links.is_empty() && std::iter::successors(above(&hit.instance), above).any(|at| acts(at, OnLink));
         if !look && (acts(hit.instance, OnMenu) || !is_anywhere && !is_selectable) { return None }
@@ -649,11 +668,13 @@ impl LivePage {
         let line = place.line(p)?;
         let is_inside = hit_line(line, p, top, height);
         let at = place.offset(line, p.x, true);
-        let link = target.as_ref().and_then(|_| place.link_range(&snap, at));
+        let link = target.as_ref().filter(|_| found.header.is_none()).and_then(|_| own.or_else(|| place.link_range(&snap, at)));
         if look {
             let mut w = Writer(Vec::new());
             w.string(target.as_deref()?)?;
-            if let Some([x, y, width, height]) = link.as_ref().and_then(|link| line.part(&place.glyphs, link, p.x)) {
+            if let Some((_, frame)) = found.header {
+                w.floats(&[frame.x + point.x - p.x, frame.y + point.y - p.y, frame.width, frame.height])?;
+            } else if let Some([x, y, width, height]) = link.as_ref().and_then(|link| line.part(&place.glyphs, link, p.x)) {
                 w.floats(&[x + point.x - p.x, y + point.y - p.y, width, height])?;
             }
             return Some(w.0);
@@ -664,6 +685,12 @@ impl LivePage {
             Some([text.get(..range.start)?, text.get(range.clone())?].map(|part| Input::Int(part.encode_utf16().count() as i64)))
         };
         let selection_only = only_selected(&snap, hit.instance);
+        let whole = 0..text.len();
+        let kept = std::mem::replace(&mut place.range, whole.clone());
+        let visible = place.shown(&snap, &self.metrics)?;
+        place.range = kept;
+        let covered = visible.iter().fold(vec![whole], |hidden, shown| hidden.into_iter().flat_map(|part| without(part, std::slice::from_ref(shown))).collect());
+        let covered = covered.iter().map(|range| Some(utf16(&text, range.start)?..utf16(&text, range.end)?)).collect::<Option<Vec<_>>>()?;
         let held = self.selected().and_then(|(held, _)| {
             let part = held.parts().find(|part| part.identity == identity && !part.range.is_empty())?;
             Some(utf16(&text, part.range.start)?..utf16(&text, part.range.end)?)
@@ -671,14 +698,15 @@ impl LivePage {
         if !is_anywhere && target.is_none() && held.is_none() { return None }
         let [chosen, linked] = [&word, &link].map(|range| range.as_ref().and_then(units));
         fn list<'a>(range: &'a Option<[Input<'static>; 2]>) -> Input<'a> { range.as_ref().map_or(Input::Null, |range| Input::List(range)) }
-        let parts = [list(&linked), Input::Null];
+        let header = found.header.as_ref().map(|(title, _)| title.as_str());
+        let parts = [list(&linked), header.map_or(Input::Null, Input::Text)];
         let reply = if let Some(held) = &held {
-            super::text_menu::held(held, &self.selected_string()?, link.clone().and_then(|link| text.get(link)), selection_only)?
+            super::text_menu::held(held, &self.selected_string()?, header.or_else(|| link.clone().and_then(|link| text.get(link))), selection_only)?
         } else {
-            super::text_menu::menu(&[
+            super::text_menu::menu_without(&[
                 Input::Text(&text), Input::Bool(is_anywhere), Input::Null, if target.is_some() { Input::List(&parts) } else { Input::Null }, list(&chosen),
                 Input::Bool(selection_only), Input::Bool(false), Input::Bool(false), Input::Bool(is_selectable),
-            ])?
+            ], &covered)?
         };
         if is_selectable && held.is_none() && let Some(range) = if target.is_some() { link } else { word } {
             (place.anchor, place.range) = (range.clone(), range);
@@ -891,7 +919,10 @@ impl LivePage {
     pub(super) fn mark_selection(&mut self) -> Option<()> {
         check(&mut self.selection, &self.page.snapshot().ok()?, &self.metrics);
         let s = self.selection.as_ref().filter(|s| !s.is_empty())?;
-        let color = if self.surface.behind { BEHIND } else { 0 };
+        let theme = &self.page.snapshot().ok()?.layout.theme;
+        let faded = || { let [red, green, blue, _] = theme.token("accent"); [red, green, blue, 0.3] };
+        let [red, green, blue, opacity] = theme.resolve_color("selection").unwrap_or_else(faded).map(|part| (part * 255.).round() as u8);
+        let color = if self.surface.behind { BEHIND } else { u32::from_be_bytes([red, green, blue, opacity]) };
         let marks = s.parts().filter(|part| !part.range.is_empty()).map(|part| {
             let from = utf16(&part.spot.text, part.range.start)? as u32;
             let to = utf16(&part.spot.text, part.range.end)? as u32;
@@ -1097,7 +1128,7 @@ impl LivePage {
                     if let Some(s) = &mut self.selection && !s.is_empty() && self.page.keeps_selection(index, s.identity) {
                         s.press = None;
                     } else {
-                        self.selection = self.press_text(index, point, clicks, modifiers & SHIFT != 0);
+                        self.selection = self.press_text(index, point, clicks, modifiers & SHIFT != 0).filter(|selection| !self.guards(selection));
                     }
                     index += 1;
                 }

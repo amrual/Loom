@@ -23,16 +23,16 @@ final class AnimateNextFlushTests: XCTestCase {
     func testTheNextFlushAnimatesWithTheGivenDurationOnly() throws {
         let view = try make()
         view.runtime.set("first", .int(80))
+        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0)
         view.updateNow()
-        XCTAssertEqual(view.renderer.animation, 0)
         view.runtime.animateNextFlush(0.3)
         view.runtime.set("first", .int(120))
+        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0.3)
         view.updateNow()
-        XCTAssertEqual(view.renderer.animation, 0.3)
-        XCTAssertNotNil(view.element(id: "second")?.renderObject?.animationKeys())
+        XCTAssertNotNil(view.attachmentLayer(id: "second")?.animationKeys())
         view.runtime.set("first", .int(40))
+        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0)
         view.updateNow()
-        XCTAssertEqual(view.renderer.animation, 0)
     }
 
     func testTheNextFlushSlidesSiblingsOnTheGivenSpring() throws {
@@ -40,19 +40,19 @@ final class AnimateNextFlushTests: XCTestCase {
         let spring = LoomCurve(kind: .spring(mass: 1, stiffness: 555.027, damping: 47.118, springDuration: 0.5), duration: 0.5, delay: 0)
         view.runtime.animateNextFlush(0.5, curve: spring)
         view.runtime.set("first", .int(120))
+        XCTAssertEqual(view.session.askedCurve, spring)
         view.updateNow()
-        XCTAssertEqual(view.renderer.flushCurve, spring)
-        let layer = try XCTUnwrap(view.element(id: "second")?.renderObject as? CALayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "second"))
         let slides = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
         XCTAssertTrue(slides.contains { $0 is CASpringAnimation }, "keys \(layer.animationKeys() ?? [])")
         view.runtime.set("first", .int(40))
+        XCTAssertNil(view.session.askedCurve)
         view.updateNow()
-        XCTAssertNil(view.renderer.flushCurve)
     }
 
     func testTheNextFlushMovesHostedViewsOnTheGivenSpring() throws {
         let probe = EmptyControl(layerBacked: true)
-        let view = try loomView(#"""
+        let view = try openPage(#"""
         state first = 40
         ScrollView {
             VStack(spacing: 0) {
@@ -79,19 +79,19 @@ final class AnimateNextFlushTests: XCTestCase {
         view.runtime.animateNextFlush(0.5, curve: spring)
         view.runtime.animateNextFlush(0.8)
         view.runtime.set("first", .int(120))
+        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0.8)
+        XCTAssertEqual(view.session.askedCurve?.duration, 0.8)
+        XCTAssertEqual(view.session.askedCurve?.kind, spring.kind)
         view.updateNow()
-        XCTAssertEqual(view.renderer.animation, 0.8)
-        XCTAssertEqual(view.renderer.flushCurve?.duration, 0.8)
-        XCTAssertEqual(view.renderer.flushCurve?.kind, spring.kind)
     }
 
     func testAFlushWithoutACurveSlidesOnEaseOut() throws {
         let view = try make()
         view.runtime.animateNextFlush(0.3)
         view.runtime.set("first", .int(120))
+        XCTAssertNil(view.session.pendingAnimationCurve)
         view.updateNow()
-        XCTAssertNil(view.renderer.flushCurve)
-        let layer = try XCTUnwrap(view.element(id: "second")?.renderObject as? CALayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "second"))
         let slides = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
         XCTAssertFalse(slides.isEmpty)
         XCTAssertFalse(slides.contains { $0 is CASpringAnimation })
@@ -103,8 +103,8 @@ final class AnimateNextFlushTests: XCTestCase {
         view.runtime.animateNextFlush(-1)
         view.runtime.animateNextFlush(.nan)
         view.runtime.set("first", .int(80))
+        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0)
         view.updateNow()
-        XCTAssertEqual(view.renderer.animation, 0)
     }
 
     func testAFlushWithoutChangesClearsIt() throws {
@@ -112,7 +112,7 @@ final class AnimateNextFlushTests: XCTestCase {
         view.runtime.animateNextFlush(0.3)
         view.updateNow()
         view.runtime.set("first", .int(80))
+        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0)
         view.updateNow()
-        XCTAssertEqual(view.renderer.animation, 0)
     }
 }

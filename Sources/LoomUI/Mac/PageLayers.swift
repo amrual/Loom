@@ -1,55 +1,36 @@
 import CLoomBridge
+import CLoomMacDisplay
 import Foundation
+import LoomApp
+import LoomBridge
 import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
 
-class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost {
+class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost {
     weak var hostView: LoomHost?
-    var theme: LoomTheme { didSet { themeGeneration &+= 1; suppliedWallpaper = nil } }
+    var theme: LoomTheme { didSet { themeGeneration &+= 1 } }
     var materialTint: (value: Value, generation: Int, color: CGColor)?
     private(set) var themeGeneration = 0
-    var readsThemeWallpaper = false
-    var suppliedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
-    var detaches = 0, renders = 0
-    var imagesReleased = false
     let root: CALayer
     var scale: CGFloat = 2, interfaceScale: CGFloat = 1
     var fractionalFrames = false
-    var timePickersCount = 0, codeFieldsCount = 0, keyEntriesCount = 0
     var space = LoomRasterSpace.of(nil)
     var renderMargins: (create: CGFloat, keep: CGFloat) = (200, 520) { didSet { renderMargins.keep = max(renderMargins.create, renderMargins.keep) } }
-    var liveLayers = 0, createdLayers = 0
     var hostedPlaybackChecks = 0, hostedPlaybackSkips = 0
-    var counters = LoomRenderCounters()
-    func didDrawLiveText() { counters.liveTextDrawn &+= 1 }
     static var skipsStableHostedPlayback = true
     let gradientSpaces = LoomGradientSpaces<CAGradientLayer>()
     var windowInactive = false
-    var animation: Double = 0
-    var flushCurve: LoomCurve?
-    var rescaling = false, tracking = false, liveResizing = false
-    private weak var cachedScrollLayer: ScrollLayer?
-    private var cachedScrollWindow: CGRect = .zero
-    var suppressesLayoutAnimations: Bool { liveResizing || rescaling || LoomAppearance.isChanging }
+    var rescaling = false
     var trust: LoomTrust = .untrusted
     var effectBudget: LoomEffectBudget?
     var emitterGate = LoomUserActionGate(runsPerAction: LoomEffectBudget.plugin.emitters)
     var shaderLibrary: Int?, portableShaders: Set<String> = []
-    var hostedLayers: LoomHostedLayerFactory?, hostedLayerFilter: LoomHostedLayerFilter?
-    func offersHostedLayer(_ e: Element) -> Bool {
-        hostedLayers != nil && (hostedLayerFilter?(e) ?? true)
-    }
-    var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:]
+    var hostedLayers: LoomHostedLayerFactory?
+    func offersHostedLayer(_ e: Element) -> Bool { hostedLayers != nil }
     var raisedHost: (() -> CALayer?)?
-    var hostsLeaveTheirTree: Bool { !presentations.isEmpty }
-    let followHub = LoomFollowHub()
     private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
-    var createdSincePause: [CALayer] = []
-    var slideSerial = 0
-    var controls: [ObjectIdentifier: Element] = [:]
     var nativeKinds: Set<NodeKind> = [.searchField, .tokenField]
-    var quietAppears = false
 
     var glassPool: [LoomGlassKey: [LoomGlass]] = [:]
     private(set) lazy var hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
@@ -60,7 +41,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
     private(set) lazy var followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
 
     var onMediaPlaybackEvent: ((Element, Value) -> Void)?
-    private(set) lazy var spoilerLayers = NSHashTable<TextLayer>.weakObjects()
     lazy var emojiLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) lazy var inlineMediaLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) var playingHosts: [LoomLayer] = []
@@ -73,19 +53,13 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
     private(set) lazy var viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
     var hostedStartDwell: CFTimeInterval = 0
     var hostedStartBudget = Int.max, hostedStartScans = 0
-    var hostedScrollVelocity = CGPoint.zero
     var heldHostedStarts = false
     var hostedStartClock: () -> CFTimeInterval = CACurrentMediaTime
-    var nativePlayback: [ObjectIdentifier: NativePlayback] = [:]
     var playsInBackgroundWindow = false, backgroundPlayback = false
-    var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 || !nativePlayback.isEmpty }
+    var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 }
     var onInlineMedia: (() -> Void)?
 
     func inlineMediaAdded() { onInlineMedia?() }
-
-    func leavesBeforeFirstFrame(_ rect: CGRect, visible: CGRect) -> Bool {
-        LoomHostedStarts.leaves(rect, visible: visible, velocity: hostedScrollVelocity)
-    }
 
     func addPlayingHost(_ l: LoomLayer) {
         guard l.playingHostIndex == nil else { return }
@@ -105,7 +79,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
     }
 
     func updateInlinePlayback(visible: CGRect?, attachedViewport: CGRect? = nil) {
-        if viewportPlaybackHosts.count > 0 { updateViewportHostedPlayback(visible: attachedViewport) }
         if playingHosts.count > 0 { updateHostedPlayback(visible: visible) }
         for media in inlineMediaLayers.allObjects {
             guard let layer = media.parent, media.hasMedia else { inlineMediaLayers.remove(media); continue }
@@ -117,8 +90,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
     var dustFrozen = false {
         didSet {
             guard dustFrozen != oldValue else { return }
-            (hostView as? LoomView)?.rustPage?.surfaceChanged()
-            for t in spoilerLayers.allObjects { t.dustFrozen = dustFrozen }
             for emitter in particleEmitters?.allObjects ?? [] { SpoilerDust.freeze(emitter, dustFrozen) }
         }
     }
@@ -132,7 +103,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
     deinit {
         for host in playingHosts + viewportPlaybackHosts.allObjects { unhost(host) }
         for emoji in emojiLayers.allObjects { emoji.removeAll() }
-        ImageLayer.endRequests(under: root)
         LoomLayerTransaction.still { Self.dismantle(root) }
     }
 
@@ -143,170 +113,15 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
         layer.sublayers = nil
     }
 
-    func resizeRoot(_ frame: CGRect) {
-        guard root.frame != frame else { return }
-        LoomLayerTransaction.still { root.frame = frame }
-        updatePostponedImages()
-    }
-
-    func presentationHost(for element: Element) -> LoomPresentationHost? {
-        LoomPresentationPlan.route(around: element, in: presentations, outermost: false)?.host
-    }
-
-    func layerFrame(_ e: Element, in target: CALayer) -> CGRect? {
-        guard let l = e.renderObject as? CALayer, l.superlayer != nil else { return nil }
-        return l.convert(l.bounds, to: target)
-    }
-
-    func layerFrameInRoot(_ e: Element) -> CGRect? {
-        guard let l = e.renderObject as? CALayer, l.superlayer != nil else { return (hostView as? LoomView)?.rustPage?.displayFrame(e) }
-        return frameInRoot(l.bounds, in: l)
-    }
-
-    private func frameInRoot(_ frame: CGRect, in layer: CALayer) -> CGRect {
-        if LoomShaders.live > 0, let r = shadedFrameInRoot(layer, frame: frame) { return r }
-        return layer.convert(frame, to: root)
-    }
-
-    static let residualPrefix = "loom.residual."
-    func addResidual(_ l: CALayer, from: CGPoint, to: CGPoint, oldSize: CGSize, newSize: CGSize, curve: LoomCurve) {
-        var tracks: [LoomResidualTrack] = [], paths: [UInt8] = [], keys: [String] = []
-        let active = ((l as? LoomLayer)?.mayMove ?? true) ? (l.animationKeys() ?? []) : []
-        let now = active.isEmpty ? 0 : l.convertTime(CACurrentMediaTime(), from: nil)
-        for k in active {
-            guard let a = l.animation(forKey: k) as? CABasicAnimation else { continue }
-            let residual = k.hasPrefix(LoomPageLayers.residualPrefix), start = paths.count
-            if let p = a.keyPath { paths.append(contentsOf: p.utf8) }
-            var t = LoomResidualTrack()
-            (t.pathStart, t.pathLength, t.residual) = (start, paths.count - start, residual)
-            if residual {
-                keys.append(k)
-                (t.begin, t.duration, t.speed) = (a.beginTime, a.duration, Double(a.speed))
-                if let n = a.fromValue as? NSNumber { t.first = n.doubleValue }
-                else if let p = (a.fromValue as? NSValue)?.pointValue { (t.first, t.second, t.hasPoint) = (Double(p.x), Double(p.y), true) }
-                if let s = a as? CASpringAnimation { (t.a, t.b, t.c, t.d, t.spring) = (Double(s.mass), Double(s.stiffness), Double(s.damping), Double(s.initialVelocity), true) }
-                else if let f = a.timingFunction {
-                    var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
-                    f.getControlPoint(at: 1, values: &c1); f.getControlPoint(at: 2, values: &c2)
-                    (t.a, t.b, t.c, t.d, t.eased) = (Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1]), true)
-                }
-            }
-            tracks.append(t)
-        }
-        let motion = loom_residual_motion(Double(from.x), Double(from.y), Double(to.x), Double(to.y), Double(oldSize.width), Double(oldSize.height), Double(newSize.width), Double(newSize.height), now, tracks, tracks.count, paths, paths.count)
-        guard motion.starts else { return }
-        (l as? LoomLayer)?.mayMove = true
-        if motion.folded { keys.forEach(l.removeAnimation(forKey:)) }
-        func install(_ path: String, _ value: Any, shared: Bool = false) {
-            slideSerial &+= 1
-            let anim = shared && curve.delay == 0 ? LoomSharedMove.additivePosition.animation(from: value, curve: curve) : curve.animation(keyPath: path, from: value, to: shared ? NSValue(point: .zero) : NSNumber(value: 0), additive: true)
-            l.add(anim, forKey: LoomPageLayers.residualPrefix + String(slideSerial))
-        }
-        if motion.moves { install("position", NSValue(point: CGPoint(x: motion.x, y: motion.y)), shared: true) }
-        if motion.changesHeight { install("bounds.size.height", NSNumber(value: motion.height)) }
-        if motion.changesWidth { install("bounds.size.width", NSNumber(value: motion.width)) }
-    }
-
-    var prefersSharedTextRasters = false
     weak var images: LoomImageSource?
-
-    private lazy var pendingImages = NSHashTable<ImageLayer>.weakObjects()
-    private(set) var hasPendingImagePriorities = false
-
-    func trackImagePriority(_ image: ImageLayer) {
-        pendingImages.add(image)
-        hasPendingImagePriorities = true
-    }
-
-    func untrackImagePriority(_ image: ImageLayer) {
-        guard hasPendingImagePriorities else { return }
-        pendingImages.remove(image)
-        hasPendingImagePriorities = pendingImages.count > 0
-    }
-
-    static let imageResizePause = 0.25
-    private let postponedImages = LoomPostponedImages<ImageLayer>(pause: LoomPageLayers.imageResizePause)
-    private(set) var postponesImages = false
-    static let shownImageLimit = 4096
+    private static let shownImageLimit = 4096
     private var shownImages = Set<String>()
-
-    var imageResizeClock: () -> CFTimeInterval = CACurrentMediaTime
-
-    var distantImagesResize: Bool { postponedImages.resizes(at: imageResizeClock()) }
-
-    func postpone(_ image: ImageLayer) { postponedImages.add(image) }
 
     func hasShown(imageNamed name: String) -> Bool { shownImages.contains(name) }
 
     func noteShown(imageNamed name: String) {
         if shownImages.count >= Self.shownImageLimit { shownImages.removeAll(keepingCapacity: true) }
         shownImages.insert(name)
-    }
-
-    func postponingImages(_ changes: () -> Void) {
-        if postponesImages { return changes() }
-        postponesImages = true
-        changes()
-        postponesImages = false
-        loadPostponedImages()
-    }
-
-    func loadPostponedImages() {
-        guard !postponedImages.isEmpty else { return }
-        cachedScrollLayer = nil
-        let touched = (hostView as? LoomView)?.layerScroll?.touchedScroll != nil
-        let wait = postponedImages.load(margin: renderMargins.create, clock: imageResizeClock, touched: touched, isNear: { nearsViewport($0, margin: $1) }, load: { loadPostponed($0) })
-        cachedScrollLayer = nil
-        if let wait { schedulePostponedImages(after: wait) }
-    }
-
-    func updatePostponedImages() {
-        guard !postponedImages.isEmpty else { return }
-        loadPostponedImages()
-        if hasPendingImagePriorities { updateImagePriorities() }
-    }
-
-    private func loadPostponed(_ image: ImageLayer) {
-        guard let e = image.owner, e.renderObject === image else { return }
-        image.configure(e, theme: theme)
-    }
-
-    private func schedulePostponedImages(after wait: Double) {
-        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            if let wait = self.postponedImages.wake(clock: self.imageResizeClock) { return self.schedulePostponedImages(after: wait) }
-            LoomFrameCommit.deliver { [weak self] in self?.updatePostponedImages() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    private func nearsViewport(_ image: CALayer, margin: CGFloat) -> Bool {
-        LoomImageVisibility.isNear(image, root: root, margin: margin, parent: { $0.superlayer }, placement: { inner, outer in
-            if outer === root {
-                return (root.bounds, inner.loomFrame(in: root))
-            }
-            guard let scroll = outer as? ScrollLayer, let e = scroll.owner else { return nil }
-            let window: CGRect
-            if cachedScrollLayer === scroll {
-                window = cachedScrollWindow
-            } else {
-                window = CGRect(origin: e.scrollOffset, size: scroll.bounds.size)
-                cachedScrollLayer = scroll
-                cachedScrollWindow = window
-            }
-            return (window, inner.loomFrame(in: scroll.content))
-        })
-    }
-
-    func updateImagePriorities() {
-        for image in pendingImages.allObjects {
-            guard let owner = image.owner, let frame = layerFrameInRoot(owner),
-                  image.updateViewportPriority(LoomImageVisibility.isVisible(frame, of: owner, in: root.bounds, clip: layerFrameInRoot)) else {
-                pendingImages.remove(image)
-                continue
-            }
-        }
-        hasPendingImagePriorities = pendingImages.count > 0
     }
 }
 
@@ -316,5 +131,204 @@ extension LoomPageLayers: LoomPausedLayerStore {
     func notePaused(_ layer: LoomPausableLayer) {
         guard let layer = layer as? CALayer else { return }
         pausedLayers.add(layer)
+    }
+}
+
+extension ImageLayer {
+    static func checkboxPaint(_ style: borrowing Style, _ font: FontSpec, _ foreground: ColorRef?, _ size: CGSize, _ theme: LoomTheme, _ scale: CGFloat) -> Any {
+        let base = checkboxImage(style.image, style, font, foreground, size: size, theme: theme, scale: scale)
+        let mark = checkboxImage(style.leafImage.checkmark, style, font, foreground, size: size, theme: theme, scale: base.1)
+        return LoomMacPaintPair(base.0, base.1, mark.0, mark.1)
+    }
+}
+
+final class PaintedText {
+    let box: TextBox, key: TextRasterizer.Key
+    private let palette: Int
+    let streamed: StreamedText?
+    var bands: [CALayer]
+
+    static func canFit(_ box: TextBox) -> Bool {
+        box.wrapped && box.lines.count > 1 && !box.truncated && box.key.align == .start &&
+            box.key.spans.isNull && box.key.markdown.isEmpty && !box.themed && box.emojis.isEmpty
+    }
+
+    func matches(_ next: PaintedText) -> Bool {
+        if next.box.key.host == nil && next.box === box { return key == next.key && palette == next.palette }
+        var previous = key
+        previous.box = next.key.box
+        guard previous == next.key else { return false }
+        let text = next.box
+        if text.key.host != nil { return text.hasSameHostInk(as: box) }
+        return text.width != box.width && palette == next.palette && Self.canFit(text) &&
+            text.key == box.key && text.key.hasSameUnits(as: box.key) &&
+            box.shows(text.lines, at: text.origins, size: text.size, truncated: text.truncated)
+    }
+
+    init(_ box: TextBox, _ key: TextRasterizer.Key, palette: Int, after old: PaintedText?) {
+        let old = old.flatMap { box.continues($0.box) ? $0 : nil }
+        (self.box, self.key, self.palette) = (box, key, palette)
+        streamed = old.map { $0.streamed ?? StreamedText() }
+        bands = old?.bands ?? []
+        if let old { TextRasterizer.shared.discard(old.key) }
+    }
+}
+
+final class ArrivingPicture {
+    private enum State { case pending, ready, absent, failed }
+    private var state = State.pending
+    let key: LoomSourceImageKey, request = LoomImageRequestSlot<CGImage?>()
+    private(set) weak var source: LoomImageSource?, shown: CGImage?
+    init(_ key: LoomSourceImageKey, from source: LoomImageSource, on layer: CALayer, showing previous: CGImage?, shade: @escaping (CGImage) -> CGImage?) {
+        (self.key, self.source, shown, layer.contents) = (key, source, previous, previous)
+        request.load({ update in
+            let pending = LoomImageLoad.withLoading(nil, showing: previous) { source.loadImage(key.name, size: CGSize(width: key.width, height: key.height), scale: key.scale, update: update) }
+            if pending == nil, state == .pending { update(nil, false) }
+            return pending
+        }) { [weak self, weak layer, weak previous] image, animated in
+            guard let self, let layer else { return }
+            let next = image === previous ? image : image.flatMap(shade)
+            self.state = image == nil ? .absent : next == nil ? .failed : .ready
+            guard next !== self.shown else { return }
+            LoomLayerTransaction.still { layer.contents = next; self.shown = next }
+            if layer.superlayer != nil { LoomFrameCommit.shaderContentsChanged?() }
+            if animated { let fade = CABasicAnimation(keyPath: "contents"); fade.duration = LoomSourceImageState<CGImage>.arrivalFade; layer.add(fade, forKey: "contents") }
+        }
+    }
+    deinit { request.cancel() }
+}
+
+extension LoomPageLayers {
+    static func pressPane(_ layer: CALayer, _ press: CGAffineTransform, _ motion: Int) {
+        guard let pane = layer.rustGlassLayer ?? layer as? LoomLayer else { return }
+        let transform = CATransform3DMakeAffineTransform(press), spring: LoomSpring? = [nil, .pressScale, .liftOn, .liftOff][motion]
+        guard let tier = pane.surface?.hostedGlass?.group else { return LoomGlassTouch.apply(pane, press.isIdentity ? nil : transform, spring: spring) }
+        LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform, spring: spring)
+    }
+
+    func leaf(_ text: TextSystem, _ kind: LoomMacResource, _ s: borrowing Style, _ font: FontSpec, _ foreground: ColorRef?, _ size: CGSize, _ textFlags: UInt32, always: Bool = false) -> Any? {
+        let scale = text.scale, theme = text.theme
+        if kind == .text {
+            guard always || s.isDirectText else { return nil }
+            let color = theme.color(foreground, default: "text"), revealed = textFlags & 1 != 0, space = space
+            func paint(_ image: CGImage?, _ gravity: CALayerContentsGravity) -> Any { LoomMacPaintImage(image, scale, gravity, false, ImageLayer.fullCenter, true) }
+            let box = text.box(s, font: font, foreground: foreground, maxWidth: size.width)
+            guard TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) == nil else { return nil }
+            let keepsText = s.keepsShownText, morphs = s.morphsText, slides = morphs && textFlags & 32 != 0, align = s.pageTextFlow.align, curve = s.motionCurve
+            func attached(_ paint: Any) -> Any {
+                let ink: Any
+                if textFlags & 16 != 0 {
+                    let bounds = CGRect(origin: .zero, size: size)
+                    let origin = TextLayer.origin(box, bounds: bounds, inset: Insets(), align: align)
+                    ink = LoomMacRevealText(paint, LoomRevealMask()) { counts in
+                        box.revealPaths(counts.map(\.intValue), origin: origin, bounds: bounds)
+                    }
+                } else { ink = paint }
+                guard keepsText || !box.emojis.isEmpty || !box.spoilers.isEmpty && !revealed else { return ink }
+                return LoomMacTextMedia(ink, box.size, box.key.smooth && box.key.host == nil) { [weak self] layer, kept, origin in
+                    var media = kept as? LoomInlineEmoji ?? (keepsText ? LoomMorphingText() : LoomInlineEmoji())
+                    if keepsText != (media is LoomMorphingText) { media.removeAll(); media = keepsText ? LoomMorphingText() : LoomInlineEmoji() }
+                    let plain = media.isEmpty
+                    if !plain || !box.emojis.isEmpty || !keepsText { media.host(box, in: layer, at: origin, renderer: self, tint: color, revealed: revealed) }
+                    if !revealed && !box.spoilers.isEmpty { TextLayer.placeDust(&media.covers, in: layer, box: box, at: origin, color: color, frozen: self?.dustFrozen == true) }
+                    else { media.covers.forEach { $0.removeFromSuperlayer() }; media.covers = [] }
+                    (media as? LoomMorphingText)?.show(TextMorph.Side(box: box, color: color, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: align), in: layer, scale: scale, space: space, curve: curve, morphs: morphs, slides: slides, plain: plain && textFlags & 16 == 0)
+                    return media
+                }
+            }
+            guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else { return keepsText ? attached(paint(nil, .center)) : paint(nil, .center) }
+            let liveSpoiler = !revealed && !box.spoilers.isEmpty && box.hostDecoration?.drawsLiveWithConcealedSpoilers == true
+            if !box.spoilers.isEmpty && !liveSpoiler {
+                let concealed = !revealed && box.spoilers.contains(NSRange(location: 0, length: box.string.length))
+                return attached(paint(concealed ? nil : TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: Insets(), align: align, space: space, spoiler: revealed ? .shown : .hidden), .center))
+            }
+            let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: align, space: space, fitWrapped: PaintedText.canFit(box))
+            let gravity = TextRasterizer.Plan.gravity(plan.mode), cached = TextRasterizer.shared.hit(plan.key, box: box)
+            let host = box.key.host != nil, small = plan.size.width * plan.size.height <= 2048
+            let grows = box.emojis.isEmpty && StreamedText.fillsBands(box, plan), keeps = host || !grows && !small && plan.mode != 0
+            let nativeInk = liveSpoiler || TextLayer.drawsLive(box, color: color, space: space)
+            if textFlags & 2 == 0, nativeInk || (!host && !grows && textFlags & 8 == 0 && TextLayer.storable(box)) {
+                return attached(LoomMacPaintGrown(scale, gravity, false) { layer, kept in
+                    let old = (kept as? (LiveTextLayer, TextBox))?.0
+                    let spec = LiveTextLayer.spec(box, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: align, color: color, scale: scale, space: space)
+                    if !nativeInk, let first = box.pageInk, first !== old, first.superlayer != nil, first.key == spec.key {
+                        if let hit = TextRasterizer.shared.hit(plan.key, box: box) { layer.contents = hit }
+                        else { TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false) { if case let .image(image) = $0 { layer.contents = image } } }
+                        return box
+                    }
+                    let ink = old ?? LiveTextLayer()
+                    if !nativeInk { box.pageInk = ink }
+                    layer.contents = nil
+                    if ink.superlayer !== layer { layer.insertSublayer(ink, at: 0) }
+                    ink.contentsScale = scale; ink.align = align
+                    _ = ink.install(box, spec)
+                    return (ink, box)
+                })
+            }
+            if keeps || grows {
+                return attached(LoomMacPaintGrown(scale, gravity, false) { [palette = theme.identity] layer, kept in
+                    let old = kept as? PaintedText
+                    let grown = PaintedText(box, plan.key, palette: palette, after: keeps ? nil : old)
+                    if keeps, old?.matches(grown) == true, layer.contents != nil { return grown }
+                    if let cached { grown.bands = []; layer.contents = cached; return grown }
+                    let origin = grown.streamed == nil ? nil : StreamedText.origin(box, plan, in: size)
+                    TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false, streamed: origin == nil ? nil : grown.streamed, banded: origin != nil, store: host && small || !TextLayer.storable(box), direct: keeps) { drawing in
+                        if case let .bands(bands) = drawing, let origin { StreamedText.show(bands, on: layer, layers: &grown.bands, at: origin, scale: scale); return }
+                        grown.bands = []
+                        if case let .image(image) = drawing { layer.contents = image } else { layer.contents = nil }
+                    }
+                    return grown
+                })
+            }
+            if let cached { return attached(paint(cached, gravity)) }
+            let store = small || !TextLayer.storable(box)
+            let image = TextRasterizer.raster(plan, box: box, color: color, scale: scale, direct: true)
+            if store, let image { TextRasterizer.shared.store(plan.key, image, box: box) }
+            return attached(paint(image, gravity))
+        }
+        guard kind == .picture, s.isPlainLeaf else { return nil }
+        let img = s.leafImage
+        if !img.checkmark.isEmpty { return ImageLayer.checkboxPaint(s, font, foreground, size, theme, scale) }
+        if s.image.hasPrefix(LoomFlights.ghostPrefix) { return LoomMacPaintImage(LoomFlights.ghost(named: s.image), scale, .resize, false, ImageLayer.fullCenter, false) }
+        let mode = img.mode, clips = ImageLayer.clips(mode) || s.clip
+        if let source = text.images, source.handles(s.image) {
+            guard size.width > 0, size.height > 0, !source.appliesTransforms(s.image) else { return nil }
+            let tint = ImageLayer.ownTint(s, theme: theme), grey = img.greyTint, linear = img.linearGray, name = s.image
+            let shade = { (original: CGImage) -> CGImage? in
+                guard let tint else { return linear ? LoomLinearGray.image(original) : original }
+                return ImageLayer.tinted(original, tint, grey: grey)
+            }
+            return LoomMacPaintGrown(scale, ImageLayer.ordinaryGravity(mode), clips) { layer, kept in
+                let old = kept as? ArrivingPicture, key = LoomSourceImageKey(name: name, width: size.width, height: size.height, scale: scale, options: nil, tint: tint.map(ImageLayer.colorKey), gray: linear, greyTint: grey)
+                if old?.source === source, old?.key == key { return old }
+                old?.request.cancel()
+                let compatible = old?.source === source && old?.key.gray == linear && old?.key.greyTint == grey && old?.key.tint == key.tint
+                return ArrivingPicture(key, from: source, on: layer, showing: compatible ? old?.shown : nil, shade: shade)
+            }
+        }
+        let symbolFallback = LoomSymbolStyle.fallback(img.symbol, name: s.image), name = symbolFallback ?? s.image
+        guard theme.symbolsOnly || LoomImageNames.watched.isEmpty || LoomImageNames.watched[name] == nil else { return nil }
+        let r = name.isEmpty ? nil : ImageLayer.resolvePlain(s, font: font, foreground: foreground, name: name, symbolFallback: symbolFallback, size: size, scale: scale, theme: theme, space: nil, tint: ImageLayer.ownTint(s, theme: theme))
+        return LoomMacPaintImage(r?.image, scale, ImageLayer.gravity(mode), clips, r?.center ?? ImageLayer.fullCenter, false)
+    }
+
+    func pageSurface(_ rows: [LoomElementRow], _ frame: CGRect, group: Bool, scale: CGFloat, reusing previous: LoomLayer? = nil) -> LoomLayer? {
+        guard let row = rows.first else { return nil }
+        var style = Style()
+        for (key, value) in row.properties where key == .backdrop || key == .corners || key == .cornerRadius || key == .pathData || key == .glassGroup || key == .clip || key == .mask { style.apply(key, value) }
+        let descriptor = LoomBackdropStyle(style), layer = previous ?? LoomLayer()
+        layer.bounds.size = frame.size
+        if group {
+            applyGlassGroup(layer, spacing: descriptor.glassGroup)
+            return layer
+        }
+        let corners = LoomCornerRadii(descriptor.corners, fallback: descriptor.cornerRadius)
+        layer.cornerRadius = min(corners?.uniform ?? descriptor.cornerRadius, min(frame.width, frame.height) / 2)
+        layer.setMaskedCorners(corners?.maskedCorners ?? LoomCornerRadii.all)
+        layer.setCornerCurve(continuous: corners?.continuous == true)
+        layer.contentsScale = scale
+        layer.masksToBounds = style.clip
+        applyBackdropSurface(layer, descriptor)
+        return layer
     }
 }

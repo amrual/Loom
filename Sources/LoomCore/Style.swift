@@ -328,7 +328,6 @@ struct Rare: StylePart {
     var stripWheel: Bool = false
     var stripPassesWheel: Bool = false
     var controlled: Bool = false
-    var hardEdges: Bool = false
     var hold: Bool = false
     var fx: StyleBox<RareFx>? = nil
     var text: StyleBox<RareText>? = nil
@@ -584,7 +583,6 @@ struct RareLayout: StylePart {
     }
     package var hasCounter: Bool { !(rare?.v.text?.v.counter.isEmpty ?? true) }
     package var isPrivateInput: Bool { rare?.v.text.map { $0.v.secure || !$0.v.secretField.isEmpty } ?? false }
-    package var followsPath: Bool { rare?.v.text.map { $0.v.alongPath != .null } ?? false }
     package var textPath: LoomTextPathSpec? { rare?.v.text.flatMap { LoomTextPathSpec($0.v.alongPath) } }
     package var leafText: (spans: Value, strike: Bool, underline: Bool, legacyStrike: Bool, smooth: Bool, firstLineIndent: CGFloat, secretText: String, secretFormat: String, markdownLinkInk: ColorRef?, markdown: String, markdownInk: ColorRef?, markdownLink: String, truncation: UInt8, kerning: CGFloat)? {
         rare?.v.text.map { ($0.v.spans, $0.v.strikethrough, $0.v.underline, $0.v.legacyStrike, $0.v.smoothFonts, $0.v.firstLineIndent, $0.v.secretText, $0.v.secretFormat, $0.v.markdownLinkInk, $0.v.markdown, $0.v.markdownInk, $0.v.markdownLink, $0.v.truncation, $0.v.kerning) }
@@ -653,14 +651,6 @@ struct RareLayout: StylePart {
         if let f = b.v.fx, !f.v.contentTransition.isEmpty || f.v.flags & 0x1800 != 0 || f.v.body != .null || f.v.joint != .null || f.v.panel3d != .null { return true }
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.onReveal != nil && c.v.reveal != .null { return true }
         return hasNonShapeEffects || hasBoxShape
-    }
-    public var stepCount: Int { self.steps.asList?.count ?? 0 }
-    public var stepsTitled: Bool {
-        guard let list = self.steps.asList else { return false }
-        return list.contains {
-            if case let .record(r) = $0 { return r["title"] != nil }
-            return true
-        }
     }
 
     public var rawText = ""
@@ -976,7 +966,6 @@ struct RareLayout: StylePart {
         case .pressTint: setStateLook(4, ColorRef(v) != nil)
         case .secure: self.secure = v.isTruthy
         case .smoothFonts: self.smoothFonts = v.isTruthy
-        case .hardEdges: self.hardEdges = v.isTruthy
         case .hold: self.hold = v.isTruthy
         case .offTint: self.offTint = ColorRef(v)
         case .disabledTint: self.disabledTint = ColorRef(v)
@@ -990,7 +979,7 @@ struct RareLayout: StylePart {
         case .contentType: self.contentType = v.text
         case .chartType: self.chartType = v.text
         case .chartOptions: self.chartOptions = v
-        case .onAppear, .onDisappear, .onFlight, .rowSpacing: break
+        case .onAppear, .onDisappear, .onFlight, .rowSpacing, .hardEdges: break
         case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .glassSize, .tooltip, .dropKinds, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing, .blocksPaging, .focusable, .cursor, .moveDisabled, .minValue, .maxValue: break
         case .flightTarget:
             let id: String? = switch v { case let .string(name): name; case let .record(fields): fields["id"]?.asString; default: nil }

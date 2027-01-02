@@ -1,3 +1,4 @@
+#if LOOM_PORTABLE
 import LoomUI
 
 public final class LoomScenePlugin: LoomViewPlugin {
@@ -14,3 +15,4 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     @_spi(LoomTools) public func withSnapshot<T>(_ capture: () -> T) -> T? { capture() }
 }
+#endif

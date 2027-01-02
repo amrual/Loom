@@ -57,24 +57,6 @@ enum LoomGlassTouch {
             LoomGlassMemberPress.apply(to: l, in: tier, transform: press ?? CATransform3DIdentity, spring: spring)
         }
     }
-
-    static func pull(_ element: Element, in view: LoomView, at start: CGPoint) -> LoomGlassPull? {
-        LoomGlassPull(element: element, start: start) { [weak element, weak view] point, animated in
-            guard let e = element, let view else { return false }
-            let layer = e.renderObject as? LoomLayer, p = point ?? start
-            switch LoomGlassTouchPolicy.decide(start: start, point: p, tracking: point != nil, animated: animated,
-                hasLayer: layer != nil || view.rustPage?.isLive == true, isInteractive: LoomGlassTouchPlan.isInteractive(e),
-                layerSize: layer?.bounds.size ?? view.rect(of: e).size) {
-            case let .missingLayer(release):
-                if release { view.followGlassPress(e, press: nil, spring: nil) }
-            case let .apply(stretch, motion):
-                let press = stretch.map(transform)
-                if let layer { apply(layer, press, spring: motion.spring) }
-                view.followGlassPress(e, press: press, spring: motion.spring)
-            }
-            return true
-        }
-    }
 }
 
 extension CASpringAnimation {
@@ -86,37 +68,5 @@ extension CASpringAnimation {
         spring.isRemovedOnCompletion = playback.remove
         spring.fillMode = .forwards
         return spring
-    }
-}
-
-extension LoomView {
-    private func pressGlass(on page: LoomRustPage, id: String, transform: CATransform3D?, spring: LoomSpring?) -> Bool {
-        page.flushPendingSync()
-        let shown = page.layers(id: id)
-        if let pane = page.pane(id), let tier = pane.surface?.hostedGlass?.group, !shown.contains(where: { $0.rustGlassLayer === pane }) {
-            followMedia(in: .string(id), on: pane, press: transform, spring: spring)
-            LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform ?? CATransform3DIdentity, spring: spring)
-            return true
-        }
-        guard let frame = page.rect(of: id, skipHidden: true) else { return false }
-        return pressRustGlass(shown, target: .string(id), frame: viewRect(fromProjection: frame), press: transform, spring: spring)
-    }
-
-    @discardableResult
-    public func pressGlass(id: String, transform: CATransform3D, spring: LoomSpring?) -> Bool {
-        let transform = reducesControlMotion ? CATransform3DIdentity : transform
-        guard let page = rustPage, glassLayer(id: id) != nil else { return false }
-        return pressGlass(on: page, id: id, transform: transform, spring: spring)
-    }
-
-    public static func glassPressTransform(size: CGSize, stretch: CGPoint) -> CATransform3D {
-        LoomGlassTouch.transform(size: size, tracking: true, stretch: stretch)
-    }
-
-    @discardableResult
-    public func pressGlass(id: String, transform: CATransform3D?, motion: LoomGlassPressMotion) -> Bool {
-        let transform = reducesControlMotion ? nil : transform
-        guard let page = rustPage else { return false }
-        return pressGlass(on: page, id: id, transform: transform, spring: motion.spring)
     }
 }

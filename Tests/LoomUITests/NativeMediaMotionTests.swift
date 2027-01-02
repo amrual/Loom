@@ -11,8 +11,8 @@ final class NativeMediaMotionTests: XCTestCase {
         .list(keys.enumerated().map { .record(["k": .string($0.element), "x": .double(Double($0.offset * 24))]) })
     }
 
-    private func view(_ transition: String = "springGrow|springShrink") throws -> LoomView {
-        let view = try loomView("""
+    private func view(_ transition: String = "springGrow|springShrink") throws -> LoomMacPageView {
+        let view = try openPage("""
         state items = [["k": "a", "x": 0], ["k": "b", "x": 24], ["k": "c", "x": 48]]
         ZStack(alignment: .topLeading) {
             for b in items key b.k {
@@ -38,7 +38,7 @@ final class NativeMediaMotionTests: XCTestCase {
     func testRemovedMediaShrinksAboutItsCentreThenLeaves() throws {
         let view = try view()
         let a = try XCTUnwrap(made["m:a"])
-        view.rustPage?.clock = { Date().timeIntervalSince1970 + 1 }
+        _ = view.display.advance(to: Date().timeIntervalSince1970 + 1)
         view.runtime.set("items", items(["b", "c"]))
         view.updateNow()
         XCTAssertTrue(a.view.superview === view, "the leaving view stays until its exit finishes")

@@ -103,7 +103,17 @@ impl<'a> KeptWalk<'a> {
             && scene.exits.samples.is_empty()
             && !scene.exits.sources.iter().any(|source| source.is_unseen);
         if is_plain && last.drawn == now.drawn {
-            now.kept.extend(scene.kept_since(last.turn).iter().filter(|kept| resources.keeps(kept.first..kept.first + kept.count) && !part.is_some_and(|part| part.cuts(kept.first as usize..(kept.first + kept.count) as usize))));
+            if last.turn == now.turn {
+                now.kept.extend(last.rows.iter().filter_map(|row| {
+                    let end = row.command + row.count;
+                    (end as usize <= scene.commands.len()
+                        && resources.keeps(row.command..end)
+                        && !part.is_some_and(|part| part.cuts(row.command as usize..end as usize)))
+                        .then_some(KeptRange { first: row.command, before: row.command, count: row.count })
+                }));
+            } else {
+                now.kept.extend(scene.kept_since(last.turn).iter().filter(|kept| resources.keeps(kept.first..kept.first + kept.count) && !part.is_some_and(|part| part.cuts(kept.first as usize..(kept.first + kept.count) as usize))));
+            }
         }
         if is_plain && scene.has_rows() {
             let prior = now.kept.len();
@@ -189,7 +199,7 @@ fn repeats(command: &Command) -> bool {
     match command.step {
         Step::Fill { .. } | Step::Shadow { .. } | Step::Border { .. } | Step::Shade { .. } => true,
         Step::Content(op) => !matches!(op, Op::Vector { .. }),
-        Step::Group { effect: Effect::Transform(t), .. } => t.a == 1. && t.b == 0. && t.c == 0. && t.d == 1.,
+        Step::Group { effect: Effect::Transform(t), .. } => t.a == 1. && t.b == 0. && t.c == 0. && (t.d == 1. || t.d == -1.),
         Step::Group { effect, .. } => matches!(effect, Effect::Clip(_) | Effect::Opacity(_)
             | Effect::Mask { kind: MaskKind::Circle | MaskKind::Capsule | MaskKind::Image, .. }),
         _ => false,

@@ -81,7 +81,7 @@ final class OverlayEffectTests: XCTestCase {
         }
     }
 
-    func testBothPagesPlayAndFlyTheirEffects() throws {
+    func testTheDirectPagePlaysAndFliesItsEffects() throws {
         LoomStandardLibrary.reduceMotionOverride = false
         defer { LoomStandardLibrary.reduceMotionOverride = nil }
         let document = try LoomCompiler.compile("""
@@ -94,40 +94,37 @@ final class OverlayEffectTests: XCTestCase {
             Rect().fill("blue").frame(width: 200, height: 30).offset(x: 10, y: 100).id("row")
         }.frame(width: 300, height: 300)
         """, trust: .app)
-        for original in [true, false] {
-            var context = LoomUIContext(theme: .light, localize: { $0 })
-            context.platform.directPage = original ? "off" : nil
-            let app = LoomApplicationPage(id: "effects", document: document, context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
-            defer { app.page?.close() }
-            XCTAssertEqual(app.view != nil, original)
-            let host = try XCTUnwrap(app.platformView as? any LoomOverlayEffectHost)
-            var effects: [(name: String, size: CGSize, effect: TestOverlayEffect)] = []
-            host.overlayEffects = { effects.append(($0, $1, TestOverlayEffect())); return effects.last?.effect }
-            app.startSources()
-            host.updateNow()
-            app.handle("play")
-            let row = try XCTUnwrap(host.pageRect(id: "row")), played = try XCTUnwrap(effects.last?.effect)
-            XCTAssertEqual(played.layer.frame, CGRect(x: row.maxX - 14 - 40, y: row.midY - 40, width: 80, height: 80), "\(original)")
-            XCTAssertEqual(played.played, 1)
-            XCTAssertEqual(host.overlayEffectCount, 1)
-            played.finish?()
-            drain()
-            XCTAssertEqual(host.overlayEffectCount, 0)
-            XCTAssertEqual(app.value(of: "done"), 1, "\(original)")
-            app.handle("fly")
-            let flown = try XCTUnwrap(effects.last)
-            XCTAssertEqual(flown.name, "sticker:1")
-            XCTAssertEqual(flown.size, CGSize(width: 26, height: 26))
-            XCTAssertEqual((flown.effect.layer.animation(forKey: "position") as? CAKeyframeAnimation)?.values?.last as? CGPoint, CGPoint(x: row.midX, y: row.midY), "\(original)")
-            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-            XCTAssertEqual(host.overlayEffectCount, 0)
-            XCTAssertNil(flown.effect.layer.superlayer)
-            XCTAssertEqual(app.value(of: "done"), 2, "\(original)")
-            host.overlayEffects = nil
-            app.handle("play")
-            drain()
-            XCTAssertEqual(app.value(of: "done"), 3, "\(original)")
-        }
+        let context = LoomUIContext(theme: .light, localize: { $0 })
+        let app = LoomApplicationPage(id: "effects", document: document, context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        defer { app.page?.close() }
+        XCTAssertTrue(app.platformView is LoomMacPageView)
+        let host = try XCTUnwrap(app.platformView as? any LoomOverlayEffectHost)
+        var effects: [(name: String, size: CGSize, effect: TestOverlayEffect)] = []
+        host.overlayEffects = { effects.append(($0, $1, TestOverlayEffect())); return effects.last?.effect }
+        app.startSources()
+        host.updateNow()
+        app.handle("play")
+        let row = try XCTUnwrap(host.pageRect(id: "row")), played = try XCTUnwrap(effects.last?.effect)
+        XCTAssertEqual(played.layer.frame, CGRect(x: row.maxX - 14 - 40, y: row.midY - 40, width: 80, height: 80))
+        XCTAssertEqual(played.played, 1)
+        XCTAssertEqual(host.overlayEffectCount, 1)
+        played.finish?()
+        drain()
+        XCTAssertEqual(host.overlayEffectCount, 0)
+        XCTAssertEqual(app.value(of: "done"), 1)
+        app.handle("fly")
+        let flown = try XCTUnwrap(effects.last)
+        XCTAssertEqual(flown.name, "sticker:1")
+        XCTAssertEqual(flown.size, CGSize(width: 26, height: 26))
+        XCTAssertEqual((flown.effect.layer.animation(forKey: "position") as? CAKeyframeAnimation)?.values?.last as? CGPoint, CGPoint(x: row.midX, y: row.midY))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(host.overlayEffectCount, 0)
+        XCTAssertNil(flown.effect.layer.superlayer)
+        XCTAssertEqual(app.value(of: "done"), 2)
+        host.overlayEffects = nil
+        app.handle("play")
+        drain()
+        XCTAssertEqual(app.value(of: "done"), 3)
     }
 
     func testEffectsLibraryCompiles() throws {
@@ -156,9 +153,9 @@ final class OverlayEffectTests: XCTestCase {
             Rect().fill("blue").frame(width: 40, height: 40).offset(x: 200, y: 40).id("status")
         }.frame(width: 300, height: 300)
         """, trust: .app)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app, rendersInitially: false)
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app, rendersInitially: false)
         let window = makeWindow(frame: view.frame, style: [.titled])
-        view.adoptBacking(of: window)
+        view.renderer.space = LoomRasterSpace.of(window)
         window.contentView = view
         defer { window.close() }
         let effect = TestOverlayEffect()
@@ -167,7 +164,8 @@ final class OverlayEffectTests: XCTestCase {
             requested = (name, size)
             return effect
         }
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
         view.runtime.handle("go", [])
         XCTAssertEqual(requested?.0, "sticker:1")
         XCTAssertEqual(requested?.1, CGSize(width: 26, height: 26))
@@ -175,7 +173,7 @@ final class OverlayEffectTests: XCTestCase {
         let target = view.rect(of: try XCTUnwrap(view.element(id: "status")))
         let path = LoomParabola.points(from: CGPoint(x: 30, y: 270), to: CGPoint(x: target.midX, y: target.midY), elevation: 50)
         XCTAssertGreaterThan(path[4].y, 270, "a flight to a target above bends down first, as the reaction flight does")
-        for _ in 0..<6 { clock.advance() }
+        for _ in 0..<6 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         if effect.layer.presentation() == nil, let root = view.layer {
             _ = try? coreAnimationImage(of: root)
         }
@@ -186,7 +184,7 @@ final class OverlayEffectTests: XCTestCase {
         XCTAssertEqual(presented.position.x, expected.x, accuracy: 0.5)
         XCTAssertEqual(presented.position.y, expected.y, accuracy: 0.5)
         XCTAssertFalse(view.runtime.value(of: "landed")?.isTruthy ?? true)
-        for _ in 0..<8 { clock.advance() }
+        for _ in 0..<8 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         drain()
         XCTAssertEqual(view.overlayEffectCount, 0, "the flying picture is removed on landing")
         XCTAssertNil(effect.layer.superlayer)
@@ -203,15 +201,16 @@ final class OverlayEffectTests: XCTestCase {
             Rect().fill("blue").frame(width: 200, height: 30).offset(x: 10, y: 100).id("row")
         }.frame(width: 300, height: 300)
         """, trust: .app)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app, rendersInitially: false)
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app, rendersInitially: false)
         let effect = TestOverlayEffect()
         view.overlayEffects = { _, _ in effect }
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
         view.runtime.handle("go", [])
         let row = view.rect(of: try XCTUnwrap(view.element(id: "row")))
         XCTAssertEqual(effect.layer.frame, CGRect(x: row.maxX - 14 - 40, y: row.midY - 40, width: 80, height: 80))
         XCTAssertEqual(effect.played, 1)
-        clock.advance()
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
         XCTAssertEqual(view.overlayEffectCount, 1)
         effect.finish?()
         drain()

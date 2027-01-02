@@ -28,7 +28,7 @@ class RecordedEventsTestCase: RustPageTestCase {
         var size: CGSize
         var state: [String: Value] = [:]
         var colors: [String: UInt32]
-        var answer: (LoomView, String, [Value]) -> Void = { _, _, _ in }
+        var answer: (LoomMacPageView, String, [Value]) -> Void = { _, _, _ in }
     }
 
     struct Moment: Codable {
@@ -48,7 +48,7 @@ class RecordedEventsTestCase: RustPageTestCase {
     func play(_ tape: [RecordedEvent], on page: Page, settles: Bool = false) throws -> [Moment] {
         var moments: [Moment] = [], calls: [String] = []
         _ = try playPage(page.source, size: page.size, state: page.state) { hand in
-            let view = hand.view, start = ProcessInfo.processInfo.systemUptime
+            let view = hand.view, start = ProcessInfo.processInfo.systemUptime, opened = Date().timeIntervalSince1970
             view.onEmit = { [weak view] name, arguments in
                 calls.append("\(name)(\(arguments.map(\.text).joined(separator: ", ")))")
                 if let view { page.answer(view, name, arguments) }
@@ -61,7 +61,7 @@ class RecordedEventsTestCase: RustPageTestCase {
             if !settles { hand.stopTime() }
             try note("open")
             for (index, event) in tape.enumerated() {
-                view.revealSampleClock = { start + event.time }
+                _ = view.display.advance(to: opened + event.time)
                 try send(event, with: hand, at: start + event.time)
                 view.updateNow()
                 CATransaction.flush()
@@ -113,7 +113,7 @@ class RecordedEventsTestCase: RustPageTestCase {
         case .drag: try hand.send(.leftMouseDragged, place.x, place.y, at: time)
         case .up: try hand.send(.leftMouseUp, place.x, place.y, at: time)
         case .touch, .swipe, .lift:
-            let phase: CGScrollPhase = event.kind == .touch ? .began : event.kind == .swipe ? .changed : .ended, sign: CGFloat = LoomView.isScrollInverted ? 1 : -1
+            let phase: CGScrollPhase = event.kind == .touch ? .began : event.kind == .swipe ? .changed : .ended, sign: CGFloat = LoomPlatformView.isScrollInverted ? 1 : -1
             hand.view.scrollWheel(with: wheel(dy: Int32(sign * event.distance.height), dx: Int32(sign * event.distance.width), phase: Int64(phase.rawValue), at: time), at: place)
         }
     }

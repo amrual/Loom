@@ -5,14 +5,14 @@ import XCTest
 @testable import LoomUI
 
 final class OverlayTests: LoomUITestCase {
-    private func presenter() throws -> (LoomView, NSView) {
+    private func presenter(trust: LoomTrust = .app) throws -> (LoomMacPageView, NSView) {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         window.contentView = root
         windows.append(window)
-        let grid = try loomView("""
+        let grid = try openPage("""
         ScrollView { VStack { Rect().frame(width: 60, height: 60).margin(leading: 20, top: 30).id("tile") } }
-        """, width: 200, height: 300, trust: .app)
+        """, width: 200, height: 300, trust: trust)
         root.addSubview(grid)
         let card = NSView(frame: NSRect(x: 200, y: 0, width: 200, height: 300))
         root.addSubview(card)
@@ -48,8 +48,7 @@ final class OverlayTests: LoomUITestCase {
     }
 
     func testAnOverlayNeverRunsAboveItsPresentersTrust() throws {
-        let (grid, _) = try presenter()
-        grid.trust = .user
+        let (grid, _) = try presenter(trust: .user)
         XCTAssertEqual(grid.presentWindowOverlay(try flight(), trust: .app)?.view.trust, .user)
     }
 
@@ -79,7 +78,7 @@ final class OverlayTests: LoomUITestCase {
         let (grid, card) = try presenter()
         let frame = LoomOverlayWindow.spanning([NSRect(x: 10, y: 10, width: 50, height: 50), NSRect(x: 300, y: 200, width: 400, height: 300)])
         XCTAssertEqual(frame, NSRect(x: 10, y: 10, width: 690, height: 490))
-        let overlay = LoomOverlayWindow(document: try flight(), screenFrame: frame, level: .floating)
+        let overlay = try XCTUnwrap(LoomOverlayWindow(document: try flight(), screenFrame: frame, level: .floating))
         XCTAssertTrue(overlay.window.ignoresMouseEvents)
         XCTAssertFalse(overlay.window.isOpaque)
         XCTAssertEqual(overlay.window.level, .floating)
@@ -106,7 +105,7 @@ final class OverlayTests: LoomUITestCase {
     func testSiblingsGivenBackInTheOrderTheyWereBorrowedKeepTheirOrder() throws {
         let (grid, card) = try presenter()
         let home = try XCTUnwrap(card.superview)
-        let overlay = LoomOverlayWindow(document: try flight(), screenFrame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let overlay = try XCTUnwrap(LoomOverlayWindow(document: try flight(), screenFrame: NSRect(x: 0, y: 0, width: 400, height: 300)))
         for views in [[grid, card], [card, grid]] {
             for view in views { overlay.borrow(view, at: view.frame) }
             for view in views { overlay.giveBack(view) }

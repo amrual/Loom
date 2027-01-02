@@ -143,28 +143,51 @@ impl Mean for Wide {
 
 fn blur<M: Mean>(pixels: &mut [Pixel], width: usize, half: usize, passes: usize, mean: M) {
     let height = pixels.len() / width;
+    let h_workers = workers(pixels.len(), height.div_ceil(LANES));
+    let h_rows = height.div_ceil(LANES).div_ceil(h_workers) * LANES;
+    let v_workers = workers(pixels.len(), width.div_ceil(LANES));
+    if v_workers > 1 && half.saturating_mul(4) >= h_rows {
+        let v_cols = width.div_ceil(LANES).div_ceil(v_workers) * LANES;
+        for _ in 0..passes {
+            share(pixels.chunks_mut(h_rows * width), h_workers, |lines| {
+                let mut source = vec![[[0; 4]; LANES]; width];
+                across(lines, width, half, mean, &mut source);
+            });
+            let mut parts: Vec<Vec<&mut [Pixel]>> = Vec::new();
+            parts.resize_with(width.div_ceil(v_cols), || Vec::with_capacity(height));
+            for line in pixels.chunks_exact_mut(width) {
+                parts.iter_mut().zip(line.chunks_mut(v_cols)).for_each(|(part, piece)| part.push(piece));
+            }
+            share(parts.into_iter(), v_workers, |mut part| down(&mut part, height, half, mean));
+        }
+        return;
+    }
     let workers = workers(pixels.len(), height.div_ceil(LANES).min(height / (half + 1)));
     let count = height.div_ceil(LANES).div_ceil(workers) * LANES;
     if passes > 0 {
-        share(pixels.chunks_mut(count * width), workers, |lines| across(lines, width, half, mean));
+        share(pixels.chunks_mut(count * width), workers, |lines| {
+            let mut source = vec![[[0; 4]; LANES]; width];
+            across(lines, width, half, mean, &mut source);
+        });
     }
     for pass in 1..=passes {
         let kept: Vec<Kept> =
             (0..height).step_by(count).map(|top| Kept::new(pixels, width, half, top, count)).collect();
         share(pixels.chunks_mut(count * width).zip(kept), workers, |(lines, kept)| {
+            let mut source = if pass < passes { vec![[[0; 4]; LANES]; width] } else { Vec::new() };
             kept.down(lines, mean, |lines| {
                 if pass < passes {
-                    across(lines, width, half, mean);
+                    across(lines, width, half, mean, &mut source);
                 }
             });
         });
     }
 }
 
-fn across<M: Mean>(pixels: &mut [Pixel], width: usize, half: usize, mean: M) {
+fn across<M: Mean>(pixels: &mut [Pixel], width: usize, half: usize, mean: M, source: &mut [Lanes]) {
     let last = width - 1;
-    let mut source = vec![[[0; 4]; LANES]; width];
     let mut target = [[[0; 4]; LANES]; PIECE];
+    let interior = if width > 2 * half + 1 { half..width - half - 1 } else { 0..0 };
     for lines in pixels.chunks_mut(LANES * width) {
         for (index, blocks) in source.chunks_mut(PIECE).enumerate() {
             for (lane, line) in lines.chunks_exact(width).enumerate() {
@@ -182,14 +205,87 @@ fn across<M: Mean>(pixels: &mut [Pixel], width: usize, half: usize, mean: M) {
         source[1..=half.min(last)].iter().for_each(|block| add(block, 1));
         add(&source[last], half.saturating_sub(last));
         for left in (0..width).step_by(PIECE) {
-            let piece = left..(left + PIECE).min(width);
-            for (index, out) in piece.clone().zip(&mut target) {
-                let entering = &source[(index + half + 1).min(last)];
-                let leaving = &source[index.saturating_sub(half)];
-                step(mean, &mut sums, out, entering, leaving);
+            let end = (left + PIECE).min(width);
+            if left >= interior.start && end <= interior.end {
+                for (offset, out) in target[..end - left].iter_mut().enumerate() {
+                    let index = left + offset;
+                    step(mean, &mut sums, out, &source[index + half + 1], &source[index - half]);
+                }
+            } else {
+                for (index, out) in (left..end).zip(&mut target) {
+                    let entering = &source[(index + half + 1).min(last)];
+                    let leaving = &source[index.saturating_sub(half)];
+                    step(mean, &mut sums, out, entering, leaving);
+                }
             }
             for (lane, line) in lines.chunks_exact_mut(width).enumerate() {
-                line[piece.clone()].iter_mut().zip(&target).for_each(|(pixel, block)| *pixel = block[lane]);
+                line[left..end].iter_mut().zip(&target).for_each(|(pixel, block)| *pixel = block[lane]);
+            }
+        }
+    }
+}
+
+fn down<M: Mean>(rows: &mut [&mut [Pixel]], height: usize, half: usize, mean: M) {
+    let width = rows[0].len();
+    let last = height - 1;
+    let slots = half.saturating_add(1).min(height);
+    let mut ring = vec![[0; 4]; slots * width];
+    let mut sums = vec![[[M::Sum::default(); 4]; LANES]; width.div_ceil(LANES)];
+    let mut add = |line: &[Pixel], count: usize| {
+        sums.as_flattened_mut()
+            .as_flattened_mut()
+            .iter_mut()
+            .zip(line.as_flattened())
+            .for_each(|(sum, &value)| *sum = M::add(*sum, value, count));
+    };
+    add(rows[0], half + 1);
+    for row in 1..=half.min(last) {
+        add(rows[row], 1);
+    }
+    if half > last {
+        add(rows[last], half - last);
+    }
+    let (mut save_slot, mut leave_slot) = (0usize, 0usize);
+    for row in 0..height {
+        let save = save_slot * width;
+        let leave = leave_slot * width;
+        save_slot += 1;
+        if save_slot == slots {
+            save_slot = 0;
+        }
+        if row >= half {
+            leave_slot += 1;
+            if leave_slot == slots {
+                leave_slot = 0;
+            }
+        }
+        ring[save..save + width].copy_from_slice(rows[row]);
+        let leaving = &ring[leave..leave + width];
+        let (upper, lower) = rows.split_at_mut(row + 1);
+        let out_row = &mut *upper[row];
+        let (out_blocks, rest) = out_row.as_chunks_mut::<LANES>();
+        let (leaving_blocks, last_leaving) = leaving.as_chunks::<LANES>();
+        let (sum_blocks, last_sums) = sums.split_at_mut(out_blocks.len());
+        if row < last {
+            let next = (row + half + 1).min(last);
+            let (entering_blocks, last_entering) = lower[next - row - 1].as_chunks::<LANES>();
+            for (((s, out), ent), lvg) in sum_blocks.iter_mut().zip(out_blocks).zip(entering_blocks).zip(leaving_blocks) {
+                step(mean, s, out, ent, lvg);
+            }
+            if let [s] = last_sums {
+                let mut out = [[0; 4]; LANES];
+                step(mean, s, &mut out, &padded(last_entering), &padded(last_leaving));
+                rest.copy_from_slice(&out[..rest.len()]);
+            }
+        } else {
+            for ((s, out), lvg) in sum_blocks.iter_mut().zip(out_blocks).zip(leaving_blocks) {
+                step(mean, s, out, lvg, lvg);
+            }
+            if let [s] = last_sums {
+                let lvg = padded(last_leaving);
+                let mut out = [[0; 4]; LANES];
+                step(mean, s, &mut out, &lvg, &lvg);
+                rest.copy_from_slice(&out[..rest.len()]);
             }
         }
     }
@@ -293,5 +389,99 @@ mod tests {
         }
         assert!(Short::new(3).is_some());
         assert!(Short::new(257).is_none());
+    }
+
+    fn naive_box_blur(pixels: &mut [u8], width: usize, height: usize, kernel: usize, passes: usize) {
+        let k = kernel | 1;
+        let half = k / 2;
+        let row = width * 4;
+        let mut temp = vec![0u8; height * row];
+        let mean = |sum: u64| -> u8 {
+            if k <= usize::from(u8::MAX) || k > LARGEST_FLOAT_KERNEL {
+                ((sum + half as u64) / k as u64) as u8
+            } else {
+                ((sum as i32) as f32 * (1.0 / k as f32) + 8_388_608.0).to_bits() as u8
+            }
+        };
+        for _ in 0..passes {
+            for y in 0..height {
+                for x in 0..width {
+                    for c in 0..4 {
+                        let mut sum = 0u64;
+                        for dx in -(half as isize)..=(half as isize) {
+                            let sx = (x as isize + dx).clamp(0, width as isize - 1) as usize;
+                            sum += u64::from(pixels[y * row + sx * 4 + c]);
+                        }
+                        temp[y * row + x * 4 + c] = mean(sum);
+                    }
+                }
+            }
+            for y in 0..height {
+                for x in 0..width {
+                    for c in 0..4 {
+                        let mut sum = 0u64;
+                        for dy in -(half as isize)..=(half as isize) {
+                            let sy = (y as isize + dy).clamp(0, height as isize - 1) as usize;
+                            sum += u64::from(temp[sy * row + x * 4 + c]);
+                        }
+                        pixels[y * row + x * 4 + c] = mean(sum);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn box_blur_and_column_down_match_reference_across_edge_cases() {
+        let mut state = 0x517c_c1b7_2722_0a95u64;
+        let mut next = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 32) as u8
+        };
+        for &(w, h) in &[(1, 1), (1, 17), (17, 1), (15, 19), (16, 16), (33, 29), (65, 37)] {
+            for &kernel in &[3usize, 5, 15, 31, 255, 257] {
+                for &passes in &[1usize, 2, 3] {
+                    let src: Vec<u8> = (0..w * h * 4).map(|_| next()).collect();
+                    let mut got = src.clone();
+                    let mut want = src.clone();
+                    box_blur(&mut got, w, h, w * 4, kernel, passes);
+                    naive_box_blur(&mut want, w, h, kernel, passes);
+                    assert_eq!(got, want, "{w}x{h} k={kernel} p={passes}");
+
+                    if let Some(short) = Short::new(kernel | 1) {
+                        let mut col: Vec<Pixel> = src.as_chunks::<4>().0.to_vec();
+                        let mut row: Vec<Pixel> = col.clone();
+                        let half = (kernel | 1) / 2;
+                        let mut scratch = vec![[[0; 4]; LANES]; w];
+                        for _ in 0..passes {
+                            across(&mut col, w, half, short, &mut scratch);
+                            let mut rows: Vec<&mut [Pixel]> = col.chunks_exact_mut(w).collect();
+                            down(&mut rows, h, half, short);
+                            across(&mut row, w, half, short, &mut scratch);
+                            let kept = Kept::new(&row, w, half, 0, h);
+                            kept.down(&mut row, short, |_| {});
+                        }
+                        assert_eq!(col, row, "col vs row {w}x{h} k={kernel} p={passes}");
+                    }
+                }
+            }
+        }
+        let (w, h, bpr) = (35usize, 19usize, 35 * 4 + 12);
+        let mut got = vec![0xA5u8; h * bpr];
+        let mut src_packed = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w * 4 {
+                let v = next();
+                got[y * bpr + x] = v;
+                src_packed.push(v);
+            }
+        }
+        let mut want = src_packed;
+        box_blur(&mut got, w, h, bpr, 8193, 2);
+        naive_box_blur(&mut want, w, h, 8193, 2);
+        for y in 0..h {
+            assert_eq!(&got[y * bpr..y * bpr + w * 4], &want[y * w * 4..(y + 1) * w * 4]);
+            assert!(got[y * bpr + w * 4..(y + 1) * bpr].iter().all(|&b| b == 0xA5));
+        }
     }
 }

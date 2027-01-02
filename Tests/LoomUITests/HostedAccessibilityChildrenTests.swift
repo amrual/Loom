@@ -1,14 +1,14 @@
 import AppKit
 import LoomCompiler
 import LoomCore
-import LoomUI
+@testable import LoomUI
 import XCTest
 
 final class HostedAccessibilityChildrenTests: XCTestCase {
     func testHostOrderOverridesNativeEnumerationAndCanDeferToIt() throws {
         _ = NSApplication.shared
         let frame = NSRect(x: 0, y: 0, width: 240, height: 160)
-        let view = LoomView(document: Document(nodes: [Node(kind: .group)]), frame: frame, trust: .app)
+        let view = editorPage(frame)
         let window = makeWindow(view, frame: frame)
         defer { window.close() }
         view.usesAppKitAccessibility = true
@@ -41,7 +41,7 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
     func testHostParentCanRetainReplaceOrSuppressTheNativeParent() throws {
         _ = NSApplication.shared
         let frame = NSRect(x: 0, y: 0, width: 240, height: 160)
-        let view = LoomView(document: Document(nodes: [Node(kind: .group)]), frame: frame, trust: .app)
+        let view = editorPage(frame)
         view.usesAppKitAccessibility = true
         let window = makeWindow(frame: frame)
         defer { window.close() }
@@ -50,13 +50,13 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
         window.contentView = parent
         parent.addSubview(view)
         let native = try XCTUnwrap(view.accessibilityParent()) as AnyObject
-        view.hostAccessibilityParent = { fallback in fallback() }
+        view.hostedAccessibilityList = LoomHostedAccessibilityList(rows: { [] })
         XCTAssertTrue((view.accessibilityParent() as AnyObject?) === native)
-        view.hostAccessibilityParent = { _ in parent }
+        view.setAccessibilityParent(parent)
         XCTAssertTrue((view.accessibilityParent() as AnyObject?) === parent)
-        view.hostAccessibilityParent = { _ in nil }
+        view.hostedAccessibilityList = LoomHostedAccessibilityList(isEnabled: { false }, rows: { [] })
         XCTAssertNil(view.accessibilityParent())
-        view.hostAccessibilityParent = nil
+        view.hostedAccessibilityList = nil
         XCTAssertTrue((view.accessibilityParent() as AnyObject?) === native)
     }
 
@@ -84,8 +84,8 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
         var emitted: [String] = []
         let doc = try? LoomCompiler.compile(#"Text("x").onLink { target in emit("opened", [target]) }.id("shell")"#)
         if let doc {
-            let direct = LoomView.openPage(id: "direct.test", document: doc, frame: CGRect(x: 0, y: 0, width: 120, height: 40), trust: .app)
-            XCTAssertFalse(direct is LoomView)
+            let direct = LoomPlatformView.openPage(id: "direct.test", document: doc, frame: CGRect(x: 0, y: 0, width: 120, height: 40), trust: .app)
+            XCTAssertTrue(direct is LoomMacPageView)
             direct.onEmit = { name, args in if name == "opened", let s = args.first?.asString { emitted.append(s) } }
             XCTAssertTrue(direct.dispatchLink("https://t.me", id: "shell", directInput: true))
             XCTAssertEqual(emitted, ["https://t.me"])
@@ -100,14 +100,14 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
     func testDirectHostCanExposeItsRowAndGiveNativeChildrenAccessibilityHitPriority() throws {
         _ = NSApplication.shared
         let frame = CGRect(x: 0, y: 0, width: 240, height: 160)
-        let view = LoomView(document: Document(nodes: [Node(kind: .group)]), frame: frame, trust: .app)
+        let view = editorPage(frame)
         let window = makeWindow(view, frame: frame)
         defer { window.close() }
         let body = NSButton(frame: CGRect(x: 20, y: 20, width: 110, height: 30))
         body.title = "Editable body"
         view.addSubview(body)
         XCTAssertFalse(view.isAccessibilityElement())
-        view.hostAccessibilityIsElement = { true }
+        view.setAccessibilityElement(true)
         view.setAccessibilityRole(.group)
         view.setAccessibilityLabel("Preview")
         XCTAssertTrue(view.isAccessibilityElement())

@@ -19,7 +19,7 @@ public final class LoomShape: Sendable {
             return
         }
         isOrdered = false
-        keysHash = LoomShape.hash(keys)
+        keysHash = keys.hashValue
         if keys.count > LoomShape.linearLimit {
             var d: [String: Int] = [:]
             d.reserveCapacity(keys.count)
@@ -29,8 +29,6 @@ public final class LoomShape: Sendable {
             lookup = nil
         }
     }
-
-    private static func hash(_ keys: [String]) -> Int { keys.hashValue }
 
     static func ascend(_ keys: [String]) -> Bool {
         for i in keys.indices.dropFirst() where !(keys[i - 1] < keys[i]) { return false }
@@ -71,7 +69,7 @@ public final class LoomShape: Sendable {
         self === other || keys.count == other.keys.count && keys.count > LoomShape.sharedLimit && InternKey(keys: keys) == InternKey(keys: other.keys)
     }
 
-    func hash(into h: inout Hasher) { h.combine(keysHash ?? LoomShape.hash(keys)) }
+    func hash(into h: inout Hasher) { h.combine(keysHash ?? keys.hashValue) }
 
     public static let empty = LoomShape(id: 1, keys: [])
 
@@ -388,8 +386,6 @@ public struct LoomRecordFields {
     public subscript(key: String) -> Value? { record[key].flatMap { $0.isNull ? nil : $0 } }
     public func value(_ key: String) throws -> Value { guard let v = record[key] else { throw Mismatch() }; return v }
     public func text(_ key: String) throws -> String { try Self.text(value(key)) }
-    public func integer(_ key: String) throws -> Int { try Self.integer(value(key)) }
-    public func flag(_ key: String) throws -> Bool { try Self.flag(value(key)) }
     public func list<T>(_ key: String, _ make: (Value) throws -> T) throws -> [T] { try Self.list(value(key), make) }
     public func optional<T>(_ key: String, _ make: (Value) throws -> T) throws -> T? { try self[key].map(make) }
     public func optionalText(_ key: String) throws -> String? { try optional(key, Self.text) }

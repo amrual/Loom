@@ -19,19 +19,14 @@ use loom_render::{page_font::PageFont, runtime::Snapshot, scene_pictures::SceneP
 use safer_ffi::prelude::*;
 use std::sync::Arc;
 
-type ModelSource = extern "C" fn(char_p::Raw, u64);
-thread_local! { static MODEL_SOURCE: std::cell::Cell<Option<ModelSource>> = const { std::cell::Cell::new(None) }; }
+pub(super) type ModelSource = extern "C" fn(char_p::Raw, u64);
+thread_local! { pub(super) static MODEL_SOURCE: std::cell::Cell<Option<ModelSource>> = const { std::cell::Cell::new(None) }; }
 
 pub type OwnModels = Vec<(String, Arc<[u8]>)>;
 thread_local! { static OWN_MODELS: std::cell::RefCell<OwnModels> = const { std::cell::RefCell::new(Vec::new()) }; }
 
 pub fn set_own_models(models: OwnModels) {
     OWN_MODELS.set(models);
-}
-
-#[ffi_export]
-pub fn loom_host_page_model_source(source: Option<ModelSource>) {
-    MODEL_SOURCE.set(source);
 }
 
 const MOST_EFFECT_WORK: f32 = 2e7;

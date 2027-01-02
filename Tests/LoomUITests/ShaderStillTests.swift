@@ -105,7 +105,7 @@ final class ShaderStillTests: XCTestCase {
 
     @MainActor func testPicturesHoldRunningShadersAndEffectsThatWaitForTheirCapture() throws {
         guard LoomShaders.isAvailable, LoomShaders.shared.pipeline("gradient") != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }
-        func open(_ animated: Bool) throws -> LoomView {
+        func open(_ animated: Bool) throws -> LoomMacPageView {
             let document = try LoomCompiler.compile(##"""
             VStack(spacing: 0) {
                 MetalView("gradient", "#FF0000", "#0000FF", 0, animated: \##(animated)).frame(width: 32, height: 16).cornerRadius(6)
@@ -115,7 +115,7 @@ final class ShaderStillTests: XCTestCase {
                     .layerEffect("identity", passes: [["blur": 2]], animated: \##(animated))
             }
             """##, trust: .app)
-            let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 32, height: 64))
+            let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 32, height: 64))
             view.updateNow()
             return view
         }
@@ -154,8 +154,7 @@ final class ShaderStillTests: XCTestCase {
         XCTAssertLessThanOrEqual(cache.idleBytes, LoomStillShaderCache.idleLimit)
         XCTAssertNil(cache.acquire(1))
         _ = cache.insert(5, image)
-        cache.drain()
-        XCTAssertEqual(cache.count, 1)
+        XCTAssertEqual(cache.idleBytes, (LoomStillShaderCache.idleLimit / LoomStillShaderCache.cost(image)) * LoomStillShaderCache.cost(image))
         XCTAssertTrue(cache.acquire(5) === image)
     }
 }

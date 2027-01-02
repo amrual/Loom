@@ -117,7 +117,7 @@ open class SimpleLayer: LoomHostLayer {
     public var compositingFilter: String? { didSet { if compositingFilter != oldValue { bump() } } }
     open var zPosition: CGFloat = 0 { didSet { if zPosition != oldValue { changed(296) } } }
     public private(set) var affineTransform = LoomTransform.identity
-    var cullsBackface = false { didSet { if cullsBackface != oldValue { changed(297) } } }
+    var followsProjectedSlot = false
     public var edgeAntialiasingMask = EdgeMask.all { didSet { if edgeAntialiasingMask != oldValue { changed(298) } } }
 
     public init() {}
@@ -237,7 +237,7 @@ open class SimpleLayer: LoomHostLayer {
         return runs?.pose.number(property, over: keyframed, in: range, uncovered: true) ?? keyframed
     }
 
-    var isBackfaceHidden: Bool { cullsBackface && !LoomCubeGeometry.isFrontFacing(placedTransform) }
+    var isBackfaceHidden: Bool { followsProjectedSlot && isHidden }
     public var isMoving: Bool { slid != nil || runs?.moves == true || keyframes?.moves == true }
     public var shownOpacity: Double { isConcealed || isBackfaceHidden ? 0 : playedOpacity ?? faded ?? Double(opacity) }
     public var shownCornerRadius: CGFloat { played(.cornerRadius, over: cornerRadius, keyframed: keyframes?.pose.cornerRadius, in: 0 ... .greatestFiniteMagnitude) ?? cornerRadius }

@@ -110,6 +110,18 @@ mod tests {
     }
 
     #[test]
+    fn numbered_braces_take_their_argument_once_and_other_braces_stay() {
+        for (template, args, expected) in [
+            ("{0} replied to {1}", ["Ada", "{0}"], "Ada replied to {0}"),
+            ("{0}-{1} of %@", ["1", "9"], "1-9 of 1"),
+            ("{2} {x} {} {0", ["a", "b"], "{2} {x} {} {0"),
+            ("{0} files in {1}", ["3", "Docs"], "3 files in Docs"),
+        ] {
+            assert_eq!(fill(template, &args.map(String::from)).as_deref(), Some(expected), "{template}");
+        }
+    }
+
+    #[test]
     fn shrinking_replacements_can_follow_a_full_output() {
         let args = ["x".repeat(STRING_BYTES), String::new()];
         assert_eq!(fill("%@{1}", &args).unwrap().len(), STRING_BYTES);

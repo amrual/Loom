@@ -35,7 +35,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 static WAITING: LazyLock<Mutex<HashMap<usize, Sender<bool>>>> = LazyLock::new(Mutex::default);
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Default, PartialEq)]
 pub struct Settings {
     pub detects: bool,
     pub script: String,
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn windows_tells_the_settings_of_this_user() {
-        assert_eq!(settings(), settings());
+        assert!(settings() == settings());
         assert!(of_the_user().is_some() && of_the_machine().is_some());
     }
 

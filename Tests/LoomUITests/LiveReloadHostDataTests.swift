@@ -56,7 +56,7 @@ final class LiveReloadHostDataTests: LoomUITestCase {
             }
             """)
         }
-        let view = LoomView(document: try screen("Old"), initialState: ["draft": .string("unsent message")], frame: NSRect(x: 0, y: 0, width: 320, height: 300))
+        let view = openPage(document: try screen("Old"), initialState: ["draft": .string("unsent message")], frame: NSRect(x: 0, y: 0, width: 320, height: 300))
         let window = keepWindow(view, style: [.titled])
         view.updateNow()
         XCTAssertTrue(view.focusField(id: "draft"))
@@ -65,7 +65,7 @@ final class LiveReloadHostDataTests: LoomUITestCase {
         view.scroll(try XCTUnwrap(view.scrollElement(id: "first")), by: 125)
         view.scroll(try XCTUnwrap(view.scrollElement(id: "second")), by: 80)
         let next = try screen("New")
-        LoomView.replaceAppearance { view.reload(context: LoomUIContext(theme: .dark, localize: { $0 }), document: next) }
+        LoomMacPageView.replaceAppearance { view.reload(context: LoomUIContext(theme: .dark, localize: { $0 }), document: next) }
         XCTAssertEqual(view.scrollElement(id: "first")?.scrollOffset.y, 125)
         XCTAssertEqual(view.scrollElement(id: "second")?.scrollOffset.y, 80)
         let editor = try XCTUnwrap(window.firstResponder as? NSText)
@@ -83,14 +83,14 @@ final class LiveReloadHostDataTests: LoomUITestCase {
             """)
         }
         for (direction, distance, expected) in [(NSUserInterfaceLayoutDirection.leftToRight, CGFloat(70), CGFloat(70)), (.rightToLeft, -680, 0)] {
-            let view = LoomView(document: try screen("Old"), frame: NSRect(x: 0, y: 0, width: 320, height: 300))
+            let view = openPage(document: try screen("Old"), frame: NSRect(x: 0, y: 0, width: 320, height: 300))
             view.userInterfaceLayoutDirection = direction
             keepWindow(view, style: [.titled])
             view.updateNow()
-            view.scroll(try XCTUnwrap(view.element(id: "strip")), byX: distance)
+            view.scroll(try XCTUnwrap(view.element(id: "strip")), by: distance)
             XCTAssertEqual(view.element(id: "strip")?.scrollOffset.x, expected)
             let next = try screen("New")
-            LoomView.replaceAppearance { view.reload(context: LoomUIContext(theme: .dark, localize: { $0 }), document: next) }
+            LoomMacPageView.replaceAppearance { view.reload(context: LoomUIContext(theme: .dark, localize: { $0 }), document: next) }
             XCTAssertEqual(view.element(id: "strip")?.scrollOffset.x, expected)
         }
     }
@@ -100,8 +100,7 @@ final class LiveReloadHostDataTests: LoomUITestCase {
         let libs = libraries(session)
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = libs
-        let view = LoomView(document: try document("Old", session), context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        view.trust = .app
+        let view = openPage(document: try document("Old", session), context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
         shown(view)
         session.rows = [.string("a"), .string("b")]
         session.publish()

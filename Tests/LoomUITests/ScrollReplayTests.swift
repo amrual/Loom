@@ -22,8 +22,10 @@ private struct GlideCorrection: EventReading {
     let distance: CGFloat
 
     init(_ stage: EventStage) throws {
-        let shown = try stage.element(.scroll).scrollOffset.y
-        distance = stage.view.layerScrollMotion.freeGlide.map { abs(shown - $0.offset(at: stage.clock)) } ?? 0
+        let model = try stage.element(.scroll).scrollOffset.y
+        let row = try XCTUnwrap(ShownRows(stage).rows.min { $0.key < $1.key })
+        let shown = CGFloat((0...row.key).reduce(0) { $0 + stage.page.height(ofRow: $1) }) - row.value.upperBound
+        distance = abs(model - shown)
     }
 
     func difference(from swift: GlideCorrection) -> String? { nil }

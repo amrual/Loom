@@ -34,18 +34,14 @@ struct LoomScrollIndex {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     public func firstScroll() -> Element? {
-        prepareScrollLookup(); return scrollIndex.first(in: runtime)
+        updateIfPending(); return scrollIndex.first(in: runtime)
     }
 
     public func heightOutside(_ scroll: any LoomScrollMetrics) -> CGFloat {
-        #if os(macOS) && !LOOM_PORTABLE
-        rustPage?.flushPendingSync()
-        let height = rustPage?.laidOutSize?.height ?? bounds.height
-        #else
         let height = bounds.height
-        #endif
         return max(0, height - scroll.frame.height)
     }
 
@@ -58,3 +54,4 @@ extension LoomView {
         return true
     }
 }
+#endif

@@ -1,4 +1,4 @@
-use crate::{Record, Value, json};
+use loom_compiler::{Record, Value, json};
 use std::{fs::File, io::Read};
 
 /// Commands of the Swift `DevInspectorCommand`, in the same order.

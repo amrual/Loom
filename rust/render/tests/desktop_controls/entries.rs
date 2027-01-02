@@ -405,3 +405,19 @@ fn a_scaled_entry_or_time_picker_tells_the_place_where_it_is_drawn() {
         assert_eq!(open(r#"TimePicker(time: ["hours": 9, "minutes": 5])"#).page.time_frame(), Some(place), "{modifiers}");
     }
 }
+
+#[test]
+fn copy_reports_handled_only_when_it_copies_selected_text() {
+    let rules = Segmented { clusters: letters, words: letters };
+    let mut screen = ready(entry("[0, 2]", ".disabled(on)"));
+    let key = screen.page.edit_input(Typed::Key { code: code("c").unwrap(), letter: Some("c"), flags: COMMAND }, &rules, &Rows::default(), System::Linux, screen.surface, &mut Host, true).unwrap();
+    assert_eq!((key.handled, key.copied.as_deref()), (true, Some("12")));
+    let selector = screen.page.edit_input(Typed::Key { code: u16::MAX, letter: Some("copy:"), flags: COMMAND }, &rules, &Rows::default(), System::Linux, screen.surface, &mut Host, true).unwrap();
+    assert_eq!((selector.handled, selector.copied.as_deref()), (true, Some("12")));
+    screen.turn_on(true);
+    let locked = screen.page.edit_input(Typed::Key { code: code("c").unwrap(), letter: Some("c"), flags: COMMAND }, &rules, &Rows::default(), System::Linux, screen.surface, &mut Host, true).unwrap();
+    assert_eq!((locked.handled, locked.copied.as_deref()), (true, Some("12")));
+    let mut empty = ready(plain());
+    let none = empty.page.edit_input(Typed::Key { code: code("c").unwrap(), letter: Some("c"), flags: COMMAND }, &rules, &Rows::default(), System::Linux, empty.surface, &mut Host, true).unwrap();
+    assert_eq!((none.handled, none.copied), (false, None));
+}

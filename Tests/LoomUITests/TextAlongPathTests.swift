@@ -1,3 +1,4 @@
+import CLoomMacDisplay
 import AppKit
 import CoreText
 import XCTest
@@ -11,24 +12,24 @@ final class TextAlongPathTests: XCTestCase {
         super.tearDown()
     }
 
-    func render(_ source: String) throws -> (LoomView, NSWindow, TextLayer) {
-        let view = try loomView(source, width: 400, height: 400, images: FakeImageSource(), encoded: true)
+    func render(_ source: String) throws -> (LoomMacPageView, NSWindow, CALayer) {
+        let view = try openPage(source, width: 400, height: 400, images: FakeImageSource(), encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
-        return (view, window, try XCTUnwrap(textLayers(in: view.rustPage?.shownContent).first))
+        return (view, window, try XCTUnwrap(view.attachmentLayers(id: "ring").first))
     }
 
-    private func textLayers(in layer: CALayer?) -> [TextLayer] { [layer as? TextLayer].compactMap { $0 } + (layer?.sublayers ?? []).flatMap { textLayers(in: $0) } }
 
     func testClustersSitOnThePathAtTheirShapedAdvances() throws {
         TextLayer.reducesMotion = { true }
-        let (_, window, layer) = try render("""
+        let (view, window, layer) = try render("""
         ZStack(alignment: .topLeading) {
             Text("office · WiW ffi").font(size: 15).id("ring").alongPath(rect: [10, 10, 284, 316], radius: 34, offset: 40)
         }
         """)
-        let letters = try XCTUnwrap(layer.pathLetters)
-        let box = try XCTUnwrap(layer.box)
+        let letters = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
+        let element = try XCTUnwrap(view.element(id: "ring"))
+        let box = view.text.box(element, maxWidth: element.frame.width)
         let pens = TextPathLetters.pens(box)
         XCTAssertGreaterThan(letters.clusters.count, 8)
         let distances = letters.clusters.map(\.distance)
@@ -41,7 +42,7 @@ final class TextAlongPathTests: XCTestCase {
             XCTAssertEqual(atan2(c.layer.transform.m12, c.layer.transform.m11), 0, accuracy: 0.001)
             XCTAssertNil(c.layer.animation(forKey: TextPathLetters.animationKey))
         }
-        XCTAssertEqual(layer.glyphs?.opacity, 0)
+        XCTAssertNil(layer.contents)
         _ = window
     }
 
@@ -52,7 +53,7 @@ final class TextAlongPathTests: XCTestCase {
             Text("مرحبا بالعالم").font(size: 15).id("ring").alongPath(rect: [0, 0, 284, 316], radius: 34)
         }
         """)
-        let letters = try XCTUnwrap(layer.pathLetters)
+        let letters = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
         let gaps = zip(letters.clusters.map(\.distance).sorted().dropFirst(), letters.clusters.map(\.distance).sorted()).map { $0 - $1 }
         XCTAssertGreaterThan(letters.clusters.count, 8)
         XCTAssertGreaterThan((gaps.max() ?? 0) - (gaps.min() ?? 0), 1)
@@ -66,7 +67,7 @@ final class TextAlongPathTests: XCTestCase {
             Text("UQAR EBVW").font(size: 13).id("ring").alongPath(rect: [0, 0, 284, 316], radius: 34, speed: 18)
         }
         """)
-        let letters = try XCTUnwrap(layer.pathLetters)
+        let letters = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
         for c in letters.clusters {
             let move = try XCTUnwrap(c.layer.animation(forKey: TextPathLetters.animationKey) as? CAKeyframeAnimation)
             XCTAssertEqual(move.duration, CFTimeInterval((928 + 68 * Double.pi) / 18), accuracy: 0.0001)
@@ -78,23 +79,28 @@ final class TextAlongPathTests: XCTestCase {
     }
 
     func testTextWithoutAlongPathMakesNoPathLayers() throws {
-        let view = try loomView("ZStack { Text(\"plain\").id(\"ring\") }", width: 400, height: 400, encoded: true)
+        let view = try openPage("ZStack { Text(\"plain\").id(\"ring\") }", width: 400, height: 400, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
-        XCTAssertEqual(view.renderedTextSnapshot().matches("plain").count, 1)
-        XCTAssertTrue(textLayers(in: try XCTUnwrap(view.rustPage?.shownContent)).allSatisfy { $0.pathLetters == nil })
+        let finder = LoomPageFinder(projection: LoomTextFindProjection())
+        let result = expectation(description: "plain text")
+        finder.onResult = { if $0["status"] == "complete" { XCTAssertEqual($0["count"], 1); result.fulfill() } }
+        finder.find("plain", in: view)
+        wait(for: [result], timeout: 2)
+        XCTAssertTrue(view.attachmentLayers(id: "ring").allSatisfy { !(LoomMacKeptPaint($0) is TextPathLetters) })
         _ = window
     }
 
     func testCentreAnchorRepeatAndTrackingPlaceCopiesAroundTheRing() throws {
         TextLayer.reducesMotion = { true }
-        let (_, window, layer) = try render("""
+        let (view, window, layer) = try render("""
         ZStack(alignment: .topLeading) {
             Text("UQAR EBVW").font(size: 13).monospaced().id("ring").alongPath(rect: [0, 0, 284, 316], radius: 34, offset: 108, anchor: "center", repeat: 2, tracking: 3)
         }
         """)
-        let letters = try XCTUnwrap(layer.pathLetters)
-        let box = try XCTUnwrap(layer.box)
+        let letters = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
+        let element = try XCTUnwrap(view.element(id: "ring"))
+        let box = view.text.box(element, maxWidth: element.frame.width)
         let first = letters.clusters.filter { $0.copy == 0 }
         let second = letters.clusters.filter { $0.copy == 1 }
         XCTAssertEqual(first.count, 8)
@@ -113,7 +119,7 @@ final class TextAlongPathTests: XCTestCase {
             Text("UQAR EBVW").font(size: 13).monospaced().id("ring").alongPath(rect: [0, 0, 284, 316], radius: 34, offset: 108, repeat: 2, tracking: 3)
         }
         """)
-        let baseline = try XCTUnwrap(baselineLayer.pathLetters?.clusters.filter { $0.copy == 0 }.min { $0.distance < $1.distance })
+        let baseline = try XCTUnwrap((LoomMacKeptPaint(baselineLayer) as? TextPathLetters)?.clusters.filter { $0.copy == 0 }.min { $0.distance < $1.distance })
         let lineBox = box.size.height / CGFloat(box.lines.count)
         let centredDrop = topCentre.layer.anchorPoint.y * topCentre.layer.bounds.height
         let baselineDrop = baseline.layer.anchorPoint.y * baseline.layer.bounds.height
@@ -131,14 +137,14 @@ final class TextAlongPathTests: XCTestCase {
         }
         on recolor() { tint = "#FF0000" }
         """)
-        let old = try XCTUnwrap(layer.pathLetters)
+        let old = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
         let spec = try XCTUnwrap(old.placed)
         Thread.sleep(forTimeInterval: 0.3)
         let travelled = try XCTUnwrap(old.travelled(spec))
         XCTAssertGreaterThan(travelled, 18 * 0.25)
         view.runtime.handle("recolor", [])
         view.updateNow()
-        let rebuilt = try XCTUnwrap(layer.pathLetters)
+        let rebuilt = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
         XCTAssertFalse(rebuilt === old)
         XCTAssertGreaterThanOrEqual(rebuilt.carried, travelled)
         XCTAssertLessThan(rebuilt.carried, travelled + 18)
@@ -154,7 +160,7 @@ final class TextAlongPathTests: XCTestCase {
             Text("AB").id("ring").alongPath(rect: [0, 0, 100, 100], speed: 10)
         }
         """)
-        let letters = try XCTUnwrap(layer.pathLetters)
+        let letters = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
         let move = try XCTUnwrap(letters.clusters[0].layer.animation(forKey: TextPathLetters.animationKey))
         let local = letters.container.convertTime(CACurrentMediaTime(), from: nil)
         XCTAssertEqual(move.beginTime, local, accuracy: 0.5)
@@ -170,8 +176,9 @@ final class TextAlongPathTests: XCTestCase {
             Text("\(long)").id("ring").alongPath(rect: [0, 0, 284, 316], radius: 34)
         }
         """)
-        XCTAssertNil(layer.pathLetters)
-        XCTAssertNotEqual(layer.glyphs?.opacity ?? 1, 0)
+        XCTAssertNil((LoomMacKeptPaint(layer) as? TextPathLetters))
+        XCTAssertNotNil(layer.contents)
+        XCTAssertNotEqual(layer.opacity, 0)
         _ = window
     }
 
@@ -182,7 +189,7 @@ final class TextAlongPathTests: XCTestCase {
             Text("UQAR").id("ring").alongPath(rect: [0, 0, 284, 316], radius: 34, speed: 18)
         }
         """)
-        let letters = try XCTUnwrap(layer.pathLetters)
+        let letters = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
         let spec = try XCTUnwrap(letters.placed)
         let root = try XCTUnwrap(view.layer)
         root.pauseAnimations()
@@ -204,7 +211,7 @@ final class TextAlongPathTests: XCTestCase {
         """)
         view.runtime.set("width", .double(1e300))
         view.updateNow()
-        let letters = try XCTUnwrap(layer.pathLetters)
+        let letters = try XCTUnwrap((LoomMacKeptPaint(layer) as? TextPathLetters))
         XCTAssertFalse(letters.clusters.isEmpty)
         XCTAssertTrue(letters.clusters.allSatisfy { $0.layer.position.x.isFinite && $0.layer.position.x <= 200 })
     }

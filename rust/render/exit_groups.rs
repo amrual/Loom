@@ -1287,14 +1287,25 @@ pub(super) fn walk(
     }
     let lift = scene.body() - scene.airborne;
     let raised = scene.airborne > 0 && scope == (lift..scene.body());
-    let sources: Vec<_> = scene.exits.sources.iter().filter(|source| {
+    let mut matching = scene.exits.scope_sources(if raised { 0 } else { scope.start }).filter(|source| {
         if raised {
-            source.scope == 0 && source.start >= lift
+            source.start >= lift
         } else {
-            source.scope == scope.start && (scope.start != 0 || source.start < lift)
+            scope.start != 0 || source.start < lift
         }
-    }).collect();
+    });
+    let first = matching.next();
     let ghosts = ghosts.filter(|_| !raised);
+    let has_sample = ghosts.is_some()
+        && !scene.exits.samples.is_empty()
+        && scene.exits.samples.iter().any(|sample| sample.scope == Some(scope.start));
+    if first.is_none() && !has_sample {
+        let outer = batch.scope.replace(scope.clone());
+        let drawn = draw(batch, scope);
+        (batch.scope, batch.row) = (outer, 0..0);
+        return drawn;
+    }
+    let sources: Vec<_> = first.into_iter().chain(matching).collect();
     let outer = batch.scope.replace(scope.clone());
     let drawn = sliced(batch, scene, scope, &sources, ghosts, alpha, [0; 5], &mut draw);
     (batch.scope, batch.row) = (outer, 0..0);
@@ -1380,16 +1391,35 @@ fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
             batch.marks.lifted.push((span, source.id));
         }
     }
+    let outer_clip = stage(|s| s.clips.last().copied());
+    let source_count = sources().len();
+    let mut seen_ids = (source_count >= 4 && batch.sources.len() + source_count >= 16).then(|| {
+        batch.sources.iter().filter(|kept| kept.session == scene.session_id).map(|kept| kept.id).collect::<std::collections::HashSet<u64>>()
+    });
     for source in sources().filter(|source| !row.contains(&source.start)) {
+        if source.is_unseen {
+            continue;
+        }
         let Range { start, end } = items(&(source.start..source.end))?;
         let held = boundary(source.start)?.1.end..boundary(source.end)?.1.start;
-        let joined = joined(&batch.joined, scene, source);
-        let arrivals: Vec<_> = batch.arrivals.iter()
-            .filter(|(at, slot, _)| (source.start..source.end).contains(at) && (start..=end).contains(slot))
-            .map(|(_, slot, child)| (*slot - start, child.clone()))
-            .collect();
-        if end < start || end == start && joined.is_empty() && arrivals.is_empty() || source.is_unseen || batch.sources.iter().any(|kept| kept.session == scene.session_id && kept.id == source.id) {
+        let joined = if batch.joined.is_empty() { Vec::new() } else { joined(&batch.joined, scene, source) };
+        let arrivals: Vec<_> = if batch.arrivals.is_empty() {
+            Vec::new()
+        } else {
+            batch.arrivals.iter()
+                .filter(|(at, slot, _)| (source.start..source.end).contains(at) && (start..=end).contains(slot))
+                .map(|(_, slot, child)| (*slot - start, child.clone()))
+                .collect()
+        };
+        let is_seen = match &seen_ids {
+            Some(ids) => ids.contains(&source.id),
+            None => batch.sources.iter().any(|kept| kept.session == scene.session_id && kept.id == source.id),
+        };
+        if end < start || end == start && joined.is_empty() && arrivals.is_empty() || is_seen {
             continue;
+        }
+        if let Some(ids) = &mut seen_ids {
+            ids.insert(source.id);
         }
         let mut scales = Vec::new();
         if batch.depth == 0 {
@@ -1419,8 +1449,8 @@ fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
         }
         let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, marks, scene, source, start..end) };
         let cuts = moving_cuts(batch, marks, scene, source, start..end);
-        let dims = dims(batch, marks, source, &(start..end));
-        batch.sources.push(captured(batch, scene, source, start..end, base, held, alpha, Marked { joined, arrivals, scales, fades, colors, matched, slides, dims, cuts, entered: source.entered }));
+        let dims = if batch.marks.fades.len() <= marks[2] { Vec::new() } else { dims(batch, marks, source, &(start..end)) };
+        batch.sources.push(captured(batch, scene, source, start..end, base, held, alpha, outer_clip, Marked { joined, arrivals, scales, fades, colors, matched, slides, dims, cuts, entered: source.entered }));
     }
     for source in sources().filter(|source| source.is_unseen) {
         hold_unseen(batch, scene, source, alpha, draw)?;
@@ -1722,25 +1752,33 @@ struct Marked {
     entered: Option<Pose>,
 }
 
-fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSource, items: Range<usize>, base: usize, held: Range<usize>, alpha: f64, marked: Marked) -> Source {
+fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSource, items: Range<usize>, base: usize, held: Range<usize>, alpha: f64, outer: Option<gpui::Bounds<gpui::Pixels>>, marked: Marked) -> Source {
     let Range { start, end } = items;
     let Marked { joined, arrivals, scales, fades, colors, matched, slides, dims, mut cuts, entered } = marked;
-    let mut lenses = lenses(batch, base, scene, source, start..end);
-    hold_turns(&slides, &mut cuts, &mut lenses);
+    let mut lenses = if batch.lenses.len() <= base { Vec::new() } else { lenses(batch, base, scene, source, start..end) };
+    if !slides.is_empty() {
+        hold_turns(&slides, &mut cuts, &mut lenses);
+    }
     for (span, cut, _) in cuts.iter_mut().filter(|(_, cut, _)| matches!(cut.round, Some((_, Closing::Drawn(_))))) {
         let next = slides.partition_point(|(moving, _)| moving.end <= span.start);
         cut.opens &= slides.get(next).is_some_and(|(moving, _)| moving.start < span.end);
     }
-    let is_drawn = |(at, wave): &&(usize, Wave)| {
-        (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
+    let waves = if batch.waves.is_empty() {
+        Vec::new()
+    } else {
+        let is_drawn = |(at, wave): &&(usize, Wave)| {
+            (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
+        };
+        batch.waves.iter().filter(is_drawn).copied().collect()
     };
-    let sweeps = sweeps(batch, start..end, &arrivals);
+    let sweeps = if batch.sweeps.is_empty() { Vec::new() } else { sweeps(batch, start..end, &arrivals) };
+    let has_held = !held.is_empty();
     Source {
         session: scene.session_id,
-        exact: exacts(batch, held.clone()),
-        uncut: uncut(batch, held.clone(), &cuts, start..end),
-        wholes: wholes(batch, held, &sweeps, start..end),
-        waves: batch.waves.iter().filter(is_drawn).copied().collect(),
+        exact: if has_held { exacts(batch, held.clone()) } else { Vec::new() },
+        uncut: if has_held && !cuts.is_empty() { uncut(batch, held.clone(), &cuts, start..end) } else { Vec::new() },
+        wholes: if has_held { wholes(batch, held, &sweeps, start..end) } else { Vec::new() },
+        waves,
         space: batch.exit_space,
         effects: Source::effects(batch, scene, source),
         page_alpha: batch.pose.alpha,
@@ -1749,13 +1787,13 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         joined,
         alpha,
         id: source.id,
-        stops: batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect(),
+        stops: if batch.stops.is_empty() { Vec::new() } else { batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect() },
         items: start..end,
         arrivals,
-        blurs: blurs(batch, scene, source, start..end),
-        media: batch.exit_media.range(start..end).map(|(&at, hosted)| (at - start, hosted.clone())).collect(),
-        paths: batch.exit_paths.range(start..end).map(|(_, path)| (Rc::as_ptr(&path.contours), path.clone())).collect(),
-        drops: batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect(),
+        blurs: if batch.exit_blurs.is_empty() { Vec::new() } else { blurs(batch, scene, source, start..end) },
+        media: if batch.exit_media.is_empty() { std::collections::BTreeMap::new() } else { batch.exit_media.range(start..end).map(|(&at, hosted)| (at - start, hosted.clone())).collect() },
+        paths: if batch.exit_paths.is_empty() { std::collections::BTreeMap::new() } else { batch.exit_paths.range(start..end).map(|(_, path)| (Rc::as_ptr(&path.contours), path.clone())).collect() },
+        drops: if batch.exit_drops.is_empty() { std::collections::BTreeMap::new() } else { batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect() },
         alphas: batch.exit_alphas.capture(start..end),
         scales,
         fades,
@@ -1766,10 +1804,10 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         cuts,
         sweeps,
         turns: Turns::default(),
-        outer: stage(|s| s.clips.last().copied()),
+        outer,
         saved: None,
         entered,
-        ghosts: batch.marks.ghosts.iter().filter(|(span, _)| start <= span.start && span.end <= end).cloned().collect(),
+        ghosts: if batch.marks.ghosts.is_empty() { Vec::new() } else { batch.marks.ghosts.iter().filter(|(span, _)| start <= span.start && span.end <= end).cloned().collect() },
         lifts: source.lifts,
     }
 }
@@ -1798,9 +1836,10 @@ pub(super) fn keep_settled(
         drawn?;
         let end = count();
         if start < end {
+            let outer_clip = stage(|s| s.clips.last().copied());
             let nested: Vec<_> = batch.arrivals[arrivals..].iter().map(|(_, slot, child)| (*slot - start, child.clone())).collect();
             let marked = |source| Marked { arrivals: nested.clone(), slides: slides(batch, marks, scene, source, start..end), dims: dims(batch, marks, source, &(start..end)), cuts: moving_cuts(batch, marks, scene, source, start..end), ..Marked::default() };
-            let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, scene, source, start..end, base, wholes..batch.wholes.len(), alpha, marked(source))).collect();
+            let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, scene, source, start..end, base, wholes..batch.wholes.len(), alpha, outer_clip, marked(source))).collect();
             preserve(&mut kept);
             batch.sources.truncate(before);
             batch.sources.extend(kept.into_iter().filter(|kept| kept.saved.is_some()));
@@ -1983,7 +2022,14 @@ impl Groups {
                 collect(frame, &mut active, 0);
                 self.previous.retain(|(src, _)| active.contains(&(src.session, src.id)));
             }
-            self.previous.retain(|(old, _)| !sources.iter().any(|src| (src.session, src.id) == (old.session, old.id)));
+            if !self.previous.is_empty() && !sources.is_empty() {
+                if self.previous.len().saturating_mul(sources.len()) > 64 {
+                    let replacing: std::collections::HashSet<_> = sources.iter().map(|src| (src.session, src.id)).collect();
+                    self.previous.retain(|(old, _)| !replacing.contains(&(old.session, old.id)));
+                } else {
+                    self.previous.retain(|(old, _)| !sources.iter().any(|src| (src.session, src.id) == (old.session, old.id)));
+                }
+            }
             self.previous.extend(sources.into_iter().filter_map(|mut src| {
                 let is_in = |span: &Range<usize>, leaf: &Range<usize>| leaf.start <= span.start && span.end <= leaf.end;
                 if src.saved.is_none() && src.cuts.is_empty() && src.arrivals.is_empty() {

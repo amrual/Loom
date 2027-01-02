@@ -2,7 +2,8 @@ use super::*;
 
 const UI: &str = r#"{"name": "ui", "functions": [
     {"name": "ui.pass", "kind": "action", "access": "app"},
-    {"name": "ui.focus", "parameters": ["id", "selectAll"], "optional": 1, "kind": "action", "access": "app"}
+    {"name": "ui.focus", "parameters": ["id", "selectAll"], "optional": 1, "kind": "action", "access": "app"},
+    {"name": "ui.unfocus", "kind": "action", "access": "app"}
 ]}"#;
 
 fn compiled(source: &str) -> Vec<u8> {
@@ -26,15 +27,17 @@ impl Program for Keys {
     }
 
     fn call(&mut self, page: &Page, _: Call, name: &str, args: &[Input<'_>]) {
-        if let ("ui.focus", Some(Input::Text(id))) = (name, args.first()) {
-            page.focus_field(id, matches!(args.get(1), Some(Input::Bool(true))));
+        match (name, args.first()) {
+            ("ui.focus", Some(Input::Text(id))) => page.focus_field(id, matches!(args.get(1), Some(Input::Bool(true)))),
+            ("ui.unfocus", _) => page.end_typing(),
+            _ => (),
         }
     }
 }
 
-fn bound() -> [NamedBinding<'static, 'static>; 2] {
+fn bound() -> [NamedBinding<'static, 'static>; 3] {
     let function = |name, max_arguments| NamedBinding { name, kind: FunctionKind::Action, access: Trust::App, min_arguments: 0, max_arguments, replies: &[] };
-    [function("ui.pass", 0), function("ui.focus", 2)]
+    [function("ui.pass", 0), function("ui.focus", 2), function("ui.unfocus", 0)]
 }
 
 fn embed(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) {
@@ -243,6 +246,24 @@ fn a_passed_key_or_paste_stays_out_of_the_field_that_took_the_focus() {
     }
 }
 
+#[test]
+fn a_passed_key_or_paste_still_acts_on_the_field_when_the_handler_ends_the_focus() {
+    let source = r#"
+        state first = ""
+        on fieldKey(name) { if name == "return" { ui.unfocus() }; ui.pass() }
+        on paste(id, text) { ui.unfocus(); ui.pass() }
+        TextField("First", text: $first).id("first").frame(width: 200, height: 30).onChange { emit("first", newValue) }.onTap { emit("sent", first) }
+    "#;
+    let heard = run(source, &[
+        &|page, _| page.focus_field("first", false),
+        &|page, _| ["a", "b", "enter", "z"].into_iter().for_each(|key| press(page, key)),
+        &|page, _| page.focus_field("first", false),
+        &|_, _| field::paste_keyboard("cd", false),
+        &|page, _| press(page, "z"),
+    ]);
+    assert_eq!(heard, ["first a", "first ab", "sent ab", "first abcd"]);
+}
+
 const GAME: &str = r##"
     Physics(gravity: [0, 1500], bounds: false) {
         Rect().fill("#3a7d44").frame(width: 200, height: 40).offset(x: 0, y: 100).body(.static)
@@ -307,3 +328,5 @@ fn a_held_menu_key_opens_nothing() {
     ]);
     assert_eq!(heard, ["held", "menu"]);
 }
+
+mod inside;

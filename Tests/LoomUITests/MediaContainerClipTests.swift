@@ -50,8 +50,7 @@ final class MediaContainerClipTests: LoomUITestCase {
         let frame = CGRect(x: 0, y: 0, width: 328, height: 723)
         for content in [viewport, "ScrollView { \(viewport) }.fillWidth().fillHeight()"] {
             let doc = try LoomCompiler.compile("state top = 54\n" + content)
-            let view = LoomView(document: try Document(data: doc.encoded()), frame: frame)
-            view.mediaFollowsScroll = true
+            let view = openPage(document: try Document(data: doc.encoded()), frame: frame)
             let slot = LoomViewSlot(EmptyControl().view)
             view.media = { _, _ in slot }
             keepWindow(view, frame: frame, deferred: true)

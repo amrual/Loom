@@ -24,15 +24,14 @@ public enum LoomAccessibilityDisplay {
     }
 
     static func adopt(_ runtime: LoomRustSession) {
-        if settings.adopt(runtime) || LoomRustPage.isOn { _ = observer }
+        _ = settings.adopt(runtime)
+        _ = observer
     }
 
     public static func refresh() {
         settings.refresh()
-        guard LoomRustPage.isOn else { return }
         let reduced = reduceMotion()
         for owner in LoomRustSession.owners {
-            (owner as? LoomRustPage)?.reducesMotion = reduced
             (owner as? LoomMacPageView)?.reducedMotion = reduced
         }
     }

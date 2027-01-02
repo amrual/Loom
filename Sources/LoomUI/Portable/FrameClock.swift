@@ -340,7 +340,6 @@ final class LoomFrameClock {
         let previous = LoomFrameCommit.transaction
         if previous.targetTime == nil { LoomFrameCommit.transaction = LoomAnimationTransaction(targetTime: now) }
         defer { LoomFrameCommit.transaction = previous }
-        if batchesFrames { LoomRetiredContents.release() }
         let traced = LoomGlideTrace.enabled
         let began = traced ? LoomHostClock.now : 0
         var spent: [String] = []

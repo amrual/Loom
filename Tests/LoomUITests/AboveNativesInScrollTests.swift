@@ -31,11 +31,10 @@ final class AboveNativesInScrollTests: LoomUITestCase {
         super.tearDown()
     }
 
-    private func makeView(_ source: String, inScrolls: Bool = true, framed: FramedBox? = nil, configure: (LoomView) -> Void = { _ in }) throws -> (LoomView, FlippedContainer) {
+    private func makeView(_ source: String, inScrolls: Bool = true, framed: FramedBox? = nil, configure: (LoomMacPageView) -> Void = { _ in }) throws -> (LoomMacPageView, FlippedContainer) {
         let size = NSSize(width: 300, height: 400)
         let container = FlippedContainer(frame: NSRect(origin: .zero, size: size))
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: .app)
-        view.hostedViewsFollowScroll = true
+        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: .app)
         view.aboveNativesInScrolls = inScrolls
         configure(view)
         view.media = { [weak self] e, _ in
@@ -57,7 +56,7 @@ final class AboveNativesInScrollTests: LoomUITestCase {
         view.hitTest(view.convert(p, to: view.superview))
     }
 
-    private func isBlack(_ view: LoomView, _ x: Int, _ y: Int) throws -> Bool {
+    private func isBlack(_ view: LoomMacPageView, _ x: Int, _ y: Int) throws -> Bool {
         let pixels = try picture(of: XCTUnwrap(view.layer), view.bounds, scale: 1, bytesPerRow: 1200), at = y * 1200 + x * 4
         return pixels[at..<(at + 3)].allSatisfy { $0 < 40 } && pixels[at + 3] > 200
     }

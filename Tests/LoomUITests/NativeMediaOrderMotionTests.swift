@@ -31,8 +31,8 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
     ]
 
     func testDarkMaterialIsTheWholeSystemMaterial() throws {
-        let view = try hostedView("Rect().frame(width: 120, height: 30).color(\"clear\").backdrop(material: \"dark\").id(\"m\")", media: { _, _ in nil })
-        let layer = try XCTUnwrap(view.element(id: "m")?.renderObject as? LoomLayer)
+        let view = try hostedPage("Rect().frame(width: 120, height: 30).color(\"clear\").backdrop(material: \"dark\").id(\"m\")", media: { _, _ in nil })
+        let layer = try XCTUnwrap(view.mountedLayer("m"))
         let material = try XCTUnwrap(layer.surface?.material)
         XCTAssertEqual(material.key?.material, LoomMaterialTemplates.darkRaw, Self.behaviors[0])
         XCTAssertTrue(LoomMaterialTemplates.isFull(LoomMaterialTemplates.darkRaw), Self.behaviors[0])
@@ -40,8 +40,8 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
     }
 
     func testSelectionMaterialIsTheWholeSystemMaterial() throws {
-        let view = try hostedView("Circle().frame(width: 30, height: 30).backdrop(material: \"selection\", appearance: \"dark\").cornerRadius(15).id(\"m\")", media: { _, _ in nil })
-        let layer = try XCTUnwrap(view.element(id: "m")?.renderObject as? LoomLayer)
+        let view = try hostedPage("Circle().frame(width: 30, height: 30).backdrop(material: \"selection\", appearance: \"dark\").cornerRadius(15).id(\"m\")", media: { _, _ in nil })
+        let layer = try XCTUnwrap(view.mountedLayer("m"))
         let material = try XCTUnwrap(layer.surface?.material)
         XCTAssertEqual(material.key?.material, LoomMaterialTemplates.selectionRaw)
         XCTAssertEqual(material.key?.dark, true)
@@ -59,14 +59,14 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
     }.frame(width: 300, height: 300)
     """
 
-    private func hosted(_ view: LoomView, _ made: [String: OrderedMedia]) -> [String] {
+    private func hosted(_ view: LoomMacPageView, _ made: [String: OrderedMedia]) -> [String] {
         view.subviews.compactMap { v in made.first(where: { $0.value.view === v })?.key }
     }
 
     func testSwappedSiblingsFollowThePaintOrder() throws {
         var made: [String: OrderedMedia] = [:]
         var created = 0
-        let view = try hostedView(Self.swapped, configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
+        let view = try hostedPage(Self.swapped, media: { e, _ in
             created += 1
             let m = OrderedMedia(e.style.image)
             made[e.style.image] = m
@@ -86,7 +86,7 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
 
     func testANewViewIsInsertedUnderItsLaterSibling() throws {
         var made: [String: OrderedMedia] = [:]
-        let view = try hostedView(Self.swapped.replacingOccurrences(of: "state order = [\"a\", \"b\"]", with: "state order = [\"b\"]"), configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
+        let view = try hostedPage(Self.swapped.replacingOccurrences(of: "state order = [\"a\", \"b\"]", with: "state order = [\"b\"]"), media: { e, _ in
             let m = OrderedMedia(e.style.image)
             made[e.style.image] = m
             return m
@@ -107,7 +107,7 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
             }
         }.frame(width: 300, height: 300)
         """
-        let view = try hostedView(source, configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
+        let view = try hostedPage(source, media: { e, _ in
             let m = OrderedMedia(e.style.image)
             made[e.style.image] = m
             return m
@@ -117,7 +117,7 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
 
     func testWithoutTheFlagCreationOrderStays() throws {
         var made: [String: OrderedMedia] = [:]
-        let view = try hostedView(Self.swapped, media: { e, _ in
+        let view = try hostedPage(Self.swapped, media: { e, _ in
             let m = OrderedMedia(e.style.image)
             made[e.style.image] = m
             return m

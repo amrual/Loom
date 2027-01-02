@@ -5,10 +5,10 @@ import XCTest
 @testable import LoomUI
 
 final class ShapingBatchTests: XCTestCase {
-    private func make(_ source: String) throws -> LoomView {
+    private func make(_ source: String) throws -> LoomMacPageView {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 260, height: 900), rendersInitially: false)
-        view.textSystem.sharedBoxes = nil
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 260, height: 900), rendersInitially: false)
+        view.text.sharedBoxes = nil
         view.updateNow()
         return view
     }
@@ -29,14 +29,14 @@ final class ShapingBatchTests: XCTestCase {
         """
     }
 
-    private func texts(_ view: LoomView, rows: Int, columns: Int = 3) throws -> [String: CGRect] {
+    private func texts(_ view: LoomMacPageView, rows: Int, columns: Int = 3) throws -> [String: CGRect] {
         var found: [String: CGRect] = [:]
         for row in 0..<rows {
             for column in 0..<columns {
                 let id = "text\(column)-\(row)"
                 let element = try XCTUnwrap(view.element(id: id), id)
-                let box = try XCTUnwrap(view.textBox(element), id)
-                found["\(id) \(box.string as String) \(box.lines.count) \(box.truncated) \(box.size)"] = try XCTUnwrap(view.rustPage?.frame(of: id))
+                let box = try XCTUnwrap(view.text.box(element, maxWidth: element.frame.width), id)
+                found["\(id) \(box.string as String) \(box.lines.count) \(box.truncated) \(box.size)"] = try XCTUnwrap(view.pageRect(id, skipHidden: false, layoutOnly: true))
             }
         }
         return found
@@ -82,10 +82,10 @@ final class ShapingBatchTests: XCTestCase {
         }
         """
         let view = try make(source)
-        let layouts = view.textSystem.layouts
+        let layouts = view.text.layouts
         view.runtime.set("round", .int(1))
         view.updateNow()
-        XCTAssertEqual(view.textSystem.layouts - layouts, 20)
+        XCTAssertEqual(view.text.layouts - layouts, 20)
     }
 
     func testSkippingTheNaturalWidthKeepsLineLimitsAndHardBreaks() throws {
@@ -142,12 +142,12 @@ final class ShapingBatchTests: XCTestCase {
         for row in 0..<20 {
             for column in 0..<2 {
                 let element = try XCTUnwrap(view.element(id: "text\(column)-\(row)"))
-                let box = try XCTUnwrap(view.textBox(element))
+                let box = try XCTUnwrap(view.text.box(element, maxWidth: element.frame.width))
                 let line = try XCTUnwrap(box.lines.last)
                 count += 1
                 XCTAssertTrue(box.truncated)
                 let text = (box.string as String).components(separatedBy: "\n")[0] + "\u{2026}"
-                let expected = LoomCoreTextBackend.Label(text, font: view.textSystem.cachedFont(FontSpec(size: 13))).line
+                let expected = LoomCoreTextBackend.Label(text, font: view.text.cachedFont(FontSpec(size: 13))).line
                 XCTAssertEqual(LoomTypesetter.lineWidth(line), LoomTypesetter.lineWidth(expected), accuracy: 0.5)
             }
         }

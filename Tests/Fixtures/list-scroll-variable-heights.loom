@@ -5,9 +5,9 @@ ScrollView {
         List(spacing: SPACING) {
             for item in items key item.id {
                 if item.h > 0 {
-                    Rect().fill(item.c).frame(height: item.h).fillWidth()
+                    Rect().fill(item.c).frame(height: item.h).fillWidth().id("row\(item.id)")
                 }
             }
         }
     }
-}
+}.id("feed")

@@ -4,29 +4,25 @@ import LoomAssetWire
 import LoomBridge
 
 public enum LoomAssetProcessor {
-    public static func answer(_ requestData: Data) -> Data? {
-        guard let request = LoomAssetWireMessage.decodeRequest(requestData) else { return nil }
-        let reply: Data? = switch request.operation {
-        case .installedPackage, .localization:
-            (try? autoreleasepool { try propertyList(request.input, operation: request.operation) }).flatMap {
-                LoomAssetEnvelope(kind: .reply, operation: request.operation, requestId: request.requestId,
-                                  generation: request.generation, body: $0)?.encode()
-            }
-        case .archive, .json, .widgetState, .storeRegistry, .storeBlob, .pluginMetadata, .widgetCallback:
-            answered(requestData)
+    public static func answer(_ data: Data) -> Data? {
+        guard let operation = LoomAssetEnvelope.operation(in: data),
+              data.count <= LoomAssetEnvelope.headerBytes + operation.maxInputBytes else { return nil }
+        if operation != .installedPackage && operation != .localization {
+            let bytes = [UInt8](data)
+            return (try? loom_asset_answer(bytes, bytes.count).bytes()).map { Data($0) }
         }
-        return reply ?? LoomAssetWireMessage.encodeFailureReply(.malformed, operation: request.operation, requestId: request.requestId,
+        guard let request = LoomAssetEnvelope.decode(data), request.kind == .request else { return nil }
+        let reply: Data? = autoreleasepool {
+            if operation == .installedPackage {
+                guard let files = try? LoomAssetArchiveParser.installedFiles(request.body) else { return nil }
+                return LoomAssetWireMessage.encodeFilesReply(files, operation: operation, requestId: request.requestId, generation: request.generation)
+            }
+            guard let payload = try? localization(request.body) else { return nil }
+            return LoomAssetEnvelope(kind: .reply, operation: operation, requestId: request.requestId,
+                                     generation: request.generation, body: payload)?.encode()
+        }
+        return reply ?? LoomAssetWireMessage.encodeFailureReply(.malformed, operation: operation, requestId: request.requestId,
                                                                 generation: request.generation)
-    }
-
-    private static func answered(_ requestData: Data) -> Data? {
-        let bytes = [UInt8](requestData)
-        return (try? loom_asset_answer(bytes, bytes.count).bytes()).map { Data($0) }
-    }
-
-    private static func propertyList(_ input: Data, operation: LoomAssetServiceInterface.Operation) throws -> Data {
-        if operation == .localization { return try localization(input) }
-        return try LoomAssetArchivePayload.encode(LoomAssetArchiveParser.installedFiles(input))
     }
 
     package static func localization(_ input: Data) throws -> Data {

@@ -51,22 +51,22 @@ final class RustWallpaperLayerTests: RustPageTestCase {
         return try XCTUnwrap(context.makeImage())
     }
 
-    private func show(_ mode: LoomWallpaperMode, isDark: Bool = false, in view: LoomView) {
+    private func show(_ mode: LoomWallpaperMode, isDark: Bool = false, in view: LoomMacPageView) {
         var theme = LoomTheme.light
         (theme.wallpaper, theme.isDark) = (mode, isDark)
-        view.theme = theme
+        view.replaceTheme(theme)
         finish(view)
     }
 
-    private func finish(_ view: LoomView) {
+    private func finish(_ view: LoomMacPageView) {
         view.updateNow()
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
         CATransaction.flush()
     }
 
-    private func parts(_ view: LoomView) throws -> Parts {
+    private func parts(_ view: LoomMacPageView) throws -> Parts {
         func all(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(all) }
-        let swift = Set(all(view.content).map(ObjectIdentifier.init))
+        let swift = Set(all(view.renderer.root).map(ObjectIdentifier.init))
         let drawn = all(try XCTUnwrap(view.layer)).filter { $0.contents != nil && !swift.contains(ObjectIdentifier($0)) }
         let pictures = drawn.filter { $0.name != "tile" }, picture = try XCTUnwrap(pictures.first)
         XCTAssertEqual(pictures.count, 1)
@@ -74,12 +74,12 @@ final class RustWallpaperLayerTests: RustPageTestCase {
         return Parts(tiles: drawn.filter { $0.name == "tile" }, picture: picture, image: picture.contents as! CGImage)
     }
 
-    private func pixels(_ view: LoomView) throws -> Data {
+    private func pixels(_ view: LoomMacPageView) throws -> Data {
         let image = try coreAnimationImage(of: XCTUnwrap(view.layer))
         return Data(bytes: try XCTUnwrap(image.bitmapData), count: image.bytesPerRow * image.pixelsHigh)
     }
 
-    private func checkAgainstAFreshPage(_ view: LoomView, _ mode: LoomWallpaperMode, isDark: Bool = false, _ step: String) throws {
+    private func checkAgainstAFreshPage(_ view: LoomMacPageView, _ mode: LoomWallpaperMode, isDark: Bool = false, _ step: String) throws {
         let shown = try pixels(view)
         XCTAssertGreaterThan(Set(shown).count, 8, step)
         _ = try playPage(source, size: view.bounds.size) { fresh in

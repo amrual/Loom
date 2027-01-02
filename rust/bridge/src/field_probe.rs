@@ -1,5 +1,5 @@
 use super::{super::{NO_RANGE, ShownRange}, code_text, field_rules, guard, lend};
-use loom_runtime::controls::{caret::location, characters::WordMap, field::TextEdit};
+use loom_runtime::controls::{characters::WordMap, field::TextEdit};
 
 fn unit(edit: &TextEdit, cuts: &[usize], offset: usize, action: u32, forward: bool, windows: bool) -> Option<ShownRange> {
     let rules = field_rules(None);
@@ -19,8 +19,6 @@ fn unit(edit: &TextEdit, cuts: &[usize], offset: usize, action: u32, forward: bo
 }
 
 control_calls! {
-    fn loom_field_location(text:*const u8, length:usize, old:*const u8, size:usize, start:usize, end:usize) -> usize = 0,
-        code_text(text, length, 0, |text| code_text(old, size, 0, |old| location(&field_rules(None), text, old, start..end).unwrap_or(0)));
     fn loom_field_unit(text:*const u8, size:usize, cuts:*const usize, count:usize, offset:usize, action:u32, forward:bool, windows:bool) -> ShownRange = NO_RANGE,
         lend(cuts, count, |cuts| code_text(text, size, NO_RANGE, |text| unit(&TextEdit::new(text, 0, false), cuts.unwrap_or_default(), offset, action, forward, windows).unwrap_or(NO_RANGE)));
 }

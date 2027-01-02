@@ -147,6 +147,76 @@ state pair: Pair = ["ann": 1, "bob": 2]
 }
 
 #[test]
+fn typed_dictionary_spread_and_merge_check_keys() {
+    let source = |value: &str| {
+        format!(
+            "state scores: [int: int] = [:]\nstate other: [int: int] = [:]\non add() {{ scores = {value} }}\nText(\"\")"
+        )
+    };
+    for value in [
+        r#"[...scores, "bob": 2]"#,
+        r#"["bob": 2, ...scores]"#,
+        r#"mergeRecord(scores, ["bob": 2])"#,
+    ] {
+        assert_eq!(diagnostic(&source(value)).message, "expected int, got string", "{value}");
+    }
+    assert_eq!(
+        diagnostic(r#"state scores: [int: int] = mergeRecord(["a": 1], ["b": 2])
+Text("")"#)
+        .message,
+        "expected int, got string"
+    );
+    assert_eq!(
+        diagnostic(
+            "enum Key { a, b }\nstate scores: [Key: int] = [:]\non add() { scores = [...scores, \"a\": 1] }\nText(\"\")"
+        )
+        .message,
+        "expected Key, got string"
+    );
+    assert_eq!(
+        diagnostic(
+            "type Pair { ann: int, bob: int }\nstate pair: Pair = [\"ann\": 1, \"bob\": 2]\nstate scores: [int: int] = [:]\non add() { scores = [...pair, \"cat\": 3] }\nText(\"\")"
+        )
+        .message,
+        "expected [int: int], got Pair"
+    );
+    assert!(compiled(&source("mergeRecord(scores, other)")).is_ok());
+    assert!(compiled(&source("mergeRecord(scores, [:])")).is_ok());
+}
+
+#[test]
+fn a_local_merge_record_closure_takes_its_own_arguments() {
+    let source = |assignment: &str| format!(r#"type Score {{ total: int }}
+state score: Score = ["total": 0]
+state scores: [string: int] = [:]
+Button("Add") {{
+    let mergeRecord = (a, b) => ["total": a + b]
+    {assignment}
+}}"#);
+    for target in ["score", "scores"] {
+        compiled(&source(&format!("{target} = mergeRecord(1, 2)"))).unwrap();
+    }
+    assert_eq!(
+        diagnostic(&source("scores = mergeRecord(1)")).message,
+        "wrong number of closure arguments for mergeRecord"
+    );
+    assert_eq!(
+        diagnostic(&source(r#"scores = [...scores, "bob": "two"]"#)).message,
+        "expected int, got string"
+    );
+}
+
+#[test]
+fn a_local_number_does_not_replace_the_merge_record_builtin() {
+    let source = r#"state scores: [string: int] = [:]
+Button("Add") {
+    let mergeRecord = 1
+    scores = mergeRecord(scores, ["bob": "two"])
+}"#;
+    assert_eq!(diagnostic(source).message, "expected int, got string");
+}
+
+#[test]
 fn a_rejected_name_is_reported_at_the_name() {
     let many = (0..17).map(|i| format!("p{i}")).collect::<Vec<_>>().join(", ");
     for (source, line, column, message) in [
@@ -156,6 +226,8 @@ fn a_rejected_name_is_reported_at_the_name() {
         ("enum Tab { all }\nenum Tab { all }\nText(\"\")", 2, 6, "duplicate type Tab"),
         ("component Row(title, title) { Text(title) }\nText(\"\")", 1, 22, "duplicate parameter title"),
         ("func sum(a, a) = a\nText(\"\")", 1, 13, "duplicate parameter a"),
+        ("on save(item, item) { }\nText(\"\")", 1, 15, "duplicate parameter item"),
+        ("exclusive on refresh(a, b, a) { }\nText(\"\")", 1, 28, "duplicate parameter a"),
         ("func same<T, T>(a: T) -> T = a\nText(\"\")", 1, 14, "invalid type parameter T"),
         ("on openingMeta { }\nText(\"\")", 1, 4, "on openingMeta is written by the compiler"),
         ("state shape = .box(size: 1, size: 2)\nText(\"\")", 1, 29, "duplicate argument size"),
@@ -193,4 +265,40 @@ fn one_name_for_the_item_and_index_of_a_loop_is_a_warning_at_the_second_name() {
         let source = source.replace("str(x)", "\"a\"").replace("n += x", "n += 1");
         assert!(warnings(&source).is_empty(), "{source}");
     }
+}
+
+#[test]
+fn a_ternary_with_nil_or_optional_list_coalesces_into_a_typed_list() {
+    let source = |expr: &str| {
+        format!(
+            "state flag: bool = true\nstate maybe: [int]? = nil\nstate items: [int] = []\nButton(\"x\") {{\n    items = {expr}\n}}"
+        )
+    };
+    compiled(&source("(flag ? [1, 2] : nil) ?? [3]")).unwrap();
+    compiled(&source("(flag ? nil : [1, 2]) ?? [3]")).unwrap();
+    compiled(&source("(flag ? maybe : [1, 2]) ?? [3]")).unwrap();
+    compiled(&source("(flag ? (flag ? [1] : nil) : nil) ?? [2]")).unwrap();
+    assert_eq!(diagnostic(&source("(flag ? [\"bad\"] : nil) ?? [3]")).message, "expected int, got string");
+    assert_eq!(diagnostic(&source("(flag ? [1, 2] : \"bad\") ?? [3]")).message, "expected [int], got string");
+    assert_eq!(diagnostic(&source("(flag ? [1, 2] : nil) ?? [\"bad\"]")).message, "expected int, got string");
+}
+
+#[test]
+fn bare_return_in_a_typed_action_function_checks_the_return_type() {
+    let rejected = diagnostic(
+        "state n = 0\nasync func pick(flag: bool) -> int {\n    if flag {\n        return\n    }\n    return 1\n}\nButton(\"x\") {\n    let r = await pick(true)\n    n = r\n}",
+    );
+    assert_eq!(rejected.message, "expected int, got nil");
+    assert_eq!(rejected.line, 4);
+    let sync_rejected = diagnostic(
+        "state n = 0\nfunc pick() -> int {\n    n += 1\n    if n == 1 {\n        return\n    }\n    return 2\n}\nButton(\"x\") {\n    let r = await pick()\n    n = r\n}",
+    );
+    assert_eq!(sync_rejected.message, "expected int, got nil");
+    assert_eq!(sync_rejected.line, 5);
+    let optional = "state n = 0\nasync func pick(flag: bool) -> int? {\n    if flag {\n        return\n    }\n    return 1\n}\nButton(\"x\") {\n    let r = await pick(true)\n    n = r ?? 0\n}";
+    assert!(compiled(optional).is_ok());
+    let untyped = "state n = 0\nasync func pick(flag: bool) {\n    if flag {\n        return\n    }\n    n = 1\n}\nButton(\"x\") { await pick(true) }";
+    assert!(compiled(untyped).is_ok());
+    let in_timer = "state n = 0\nasync func pick() -> int {\n    after(1) {\n        if n == 0 {\n            return\n        }\n        n = 2\n    }\n    return 1\n}\nButton(\"x\") {\n    let r = await pick()\n    n = r\n}";
+    assert!(compiled(in_timer).is_ok());
 }

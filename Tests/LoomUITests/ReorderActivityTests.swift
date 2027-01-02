@@ -8,22 +8,20 @@ final class ReorderActivityTests: LoomUITestCase {
     private var point = CGPoint.zero
     private var events: [String] = []
 
-    private func press(_ view: LoomView) {
+    private func press(_ view: LoomMacPageView) {
         point = CGPoint(x: 20, y: 20)
         send(.leftMouseDown, to: view, point, at: 0)
     }
 
-    private func drag(_ view: LoomView, to y: CGFloat) {
+    private func drag(_ view: LoomMacPageView, to y: CGFloat) {
         point.y = y
         send(.leftMouseDragged, to: view, point, at: 0)
         XCTAssertNotNil(rowHole(view))
     }
 
-    private func settle(_ view: LoomView) {
-        view.rustPage?.clock = { Date().timeIntervalSince1970 + 1 }
-        view.rustPage?.sync(.motion)
-        view.rustPage?.flushPendingSync()
-        view.rustPage?.clock = nil
+    private func settle(_ view: LoomMacPageView) {
+        _ = view.display.advance(to: Date().timeIntervalSince1970 + 1)
+        view.updateNow()
     }
 
     private static let source = """
@@ -34,8 +32,8 @@ final class ReorderActivityTests: LoomUITestCase {
             }.onMove { emit("move", from, to) }
         }
         """
-    private func view(_ source: String = ReorderActivityTests.source, height: CGFloat = 120) throws -> LoomView {
-        let view = shown(try loomView(source, width: 200, height: height, trust: .app, encoded: true))
+    private func view(_ source: String = ReorderActivityTests.source, height: CGFloat = 120) throws -> LoomMacPageView {
+        let view = shown(try openPage(source, width: 200, height: height, trust: .app, encoded: true))
         events = []
         view.onEmit = { [weak self] name, args in self?.events.append(name + ":" + args.map(\.text).joined(separator: ",")) }
         return view
@@ -43,39 +41,31 @@ final class ReorderActivityTests: LoomUITestCase {
 
     func testIdlePendingCancelAndUnclaimedRelease() throws {
         let view = try view()
-        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
         press(view)
-        XCTAssertTrue(view.isReordering)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
         send(.leftMouseUp, to: view, point, at: 0)
         XCTAssertEqual(events, ["tap:a"])
-        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
         press(view)
-        XCTAssertTrue(view.isReordering)
-        view.cancelPressForReorder()
-        XCTAssertFalse(view.isReordering)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
+        view.dropPress()
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
     }
 
-    func testARowDragsWhenPointerLockOrAPluginDeclinesItsPress() throws {
-        final class Plugin: LoomViewPlugin {
-            let claims: Bool
-            init(claims: Bool) { self.claims = claims }
-            func didRender(_ view: LoomView) {}
-            func detach(_ view: LoomView) {}
-            func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { claims }
-        }
-        for claim in [nil, false, true] as [Bool?] {
+    func testARowDragsWhenPointerLockDeclinesItsPress() throws {
+        for look in [true, false] {
             let source = Self.source.replacingOccurrences(of: ".id(row)", with: #".id(row).onPress { if pressed { emit("began") } else { emit("ended") } }"#)
-            let view = try view(claim == nil ? source.replacingOccurrences(of: "\n}", with: "\n    Rect().frame(height: 40).onLook { emit(\"look\") }\n}") : source, height: 160)
-            if let claim { view.plugins.append(Plugin(claims: claim)) }
+            let view = try view(look ? source.replacingOccurrences(of: "\n}", with: "\n    Rect().frame(height: 40).onLook { emit(\"look\") }\n}") : source, height: 160)
             view.window?.orderFrontRegardless()
             NSApplication.shared.sendEvent(event(view, .leftMouseDown, CGPoint(x: 20, y: 20)))
-            XCTAssertEqual(view.rustPress, claim != true)
-            XCTAssertEqual(events, claim == true ? [] : ["began:"])
+            XCTAssertNotNil(view.windowPress)
+            XCTAssertEqual(events, ["began:"])
             NSApplication.shared.sendEvent(event(view, .leftMouseDragged, CGPoint(x: 20, y: 85)))
-            XCTAssertEqual(rowHole(view), claim == true ? nil : 2)
+            XCTAssertEqual(rowHole(view), 2)
             NSApplication.shared.sendEvent(event(view, .leftMouseUp, CGPoint(x: 20, y: 85)))
             settle(view)
-            XCTAssertEqual(events, claim == true ? [] : ["began:", "ended:", "move:0,2"])
+            XCTAssertEqual(events, ["began:", "ended:", "move:0,2"])
         }
     }
 
@@ -83,37 +73,34 @@ final class ReorderActivityTests: LoomUITestCase {
         let view = try view()
         press(view)
         drag(view, to: 70)
-        XCTAssertTrue(view.isReordering)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
         drag(view, to: 85)
         send(.leftMouseUp, to: view, point, at: 0)
-        XCTAssertTrue(view.isReordering)
-        XCTAssertFalse(view.rustPress)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
+        XCTAssertFalse(view.windowPress != nil)
         settle(view)
-        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
         XCTAssertEqual(events, ["move:0,2"])
     }
 
     func testContextRefreshRevertsAHeldDragAndCommitsAReleasedDrop() throws {
         let view = try view()
         var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.kind == .forEach { found = $0 } }
+        view.tree.forEachDescendant { if found == nil, $0.kind == .forEach { found = $0 } }
         let list = try XCTUnwrap(found)
         let context = LoomUIContext(theme: .dark, localize: { $0 })
         dragFirstRowDown(view, to: 85)
         view.update(context: context)
-        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
         XCTAssertEqual(list.children.map { $0.key.text }, ["a", "b", "c"])
         XCTAssertEqual(events, [])
         view.updateNow()
-        let time = Date().timeIntervalSince1970
-        view.rustPage?.clock = { time }
-        defer { view.rustPage?.clock = nil }
         dragFirstRowDown(view, to: 85)
         send(.leftMouseUp, to: view, point, at: 0)
-        XCTAssertTrue(view.isReordering)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
         XCTAssertEqual(events, [])
         view.update(context: context)
-        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
         XCTAssertEqual(events, ["move:0,2"])
     }
 
@@ -126,7 +113,7 @@ final class ReorderActivityTests: LoomUITestCase {
             if dragging { drag(view, to: 70) }
             view.runtime.set("pending", .bool(true))
             view.updateNow()
-            XCTAssertFalse(view.isReordering)
+            XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
             send(.leftMouseUp, to: view, point, at: 0)
         }
         XCTAssertEqual(events, [])
@@ -152,10 +139,10 @@ final class ReorderActivityTests: LoomUITestCase {
         let view = try view()
         press(view)
         drag(view, to: 70)
-        XCTAssertTrue(view.isReordering)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
         view.runtime.set("rows", .list([.string("z")]))
         view.updateNow()
-        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
     }
 
     func testInsertingARowAboveADraggedRowCancelsTheDrag() throws {
@@ -165,12 +152,12 @@ final class ReorderActivityTests: LoomUITestCase {
         drag(view, to: 65)
         view.runtime.set("rows", .list([.string("x"), .string("a"), .string("b"), .string("c")]))
         view.updateNow()
-        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
         send(.leftMouseUp, to: view, point, at: 0)
         XCTAssertEqual(events, [])
     }
 
-    private func dragFirstRowDown(_ view: LoomView, to y: CGFloat = 100) {
+    private func dragFirstRowDown(_ view: LoomMacPageView, to y: CGFloat = 100) {
         press(view)
         drag(view, to: 70)
         drag(view, to: y)
@@ -180,20 +167,20 @@ final class ReorderActivityTests: LoomUITestCase {
         let view = try view()
         dragFirstRowDown(view, to: 85)
         send(.leftMouseUp, to: view, point, at: 0)
-        XCTAssertTrue(view.isReordering)
+        XCTAssertTrue(view.session.handle?.motion.map { $0.flags & 32 != 0 } == true)
         let ended = expectation(description: "native landing completed")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             CATransaction.flush()
             ended.fulfill()
         }
         wait(for: [ended], timeout: 3)
-        XCTAssertFalse(view.isReordering)
+        XCTAssertEqual(view.session.handle?.motion.map { $0.flags & 32 != 0 }, false)
         XCTAssertEqual(events, ["move:0,2"])
     }
 }
 
-func rowHole(_ view: LoomView) -> Int? {
-    view.rustPage?.flushPendingSync()
-    var row = view.rustPage?.observe([.string("rowHole")])
+func rowHole(_ view: LoomMacPageView) -> Int? {
+    view.updateNow()
+    var row = view.session.handle?.observe([.string("rowHole")])
     return row?.count()
 }

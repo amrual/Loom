@@ -17,7 +17,7 @@ pub use policy::{
     paced_rate, should_pace, top_rate,
 };
 pub use registry::{Due, FrameClockRegistry, Subscriber};
-pub use residual::{ResidualCurve, ResidualMotion, ResidualTrack, remaining, spring as residual_spring};
+pub use residual::{remaining, spring as residual_spring};
 pub use stroke::{Easing, Segment, StrokeKeyframes};
 pub use timing::{Kind, Preset, Timing, bezier, snapping_bezier};
 pub use track::{Curve, Key, ScalarTrack, Values};

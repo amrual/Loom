@@ -50,11 +50,16 @@ public enum LoomFlights {
         if keepingLandings, let page = host as? LoomPageFlightHost { page.cancelPending(launch.id, animated: false) }
         else if !keepingLandings || host.isPending(launch.id) { host.cancel(launch.id, animated: false) }
         guard !reduceMotion(), launch.isVisible else { return false }
+        #if LOOM_PORTABLE
         let known = host is LoomPageFlightHost ? [] : LoomView.flightViews(in: window).flatMap { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.pageSession, root: $0.runtime.root) }
+        #else
+        let known: [LoomFlightWeakElement] = []
+        #endif
         return host.launch(launch, known: known, concealsElement: concealsElement)
     }
 }
 
+#if LOOM_PORTABLE
 public extension LoomView {
     @discardableResult
     func launchFlight(_ id: String, snapshot: LoomPixelImage? = nil, snapshotFrame: CGRect? = nil, anchors: [String: CGPoint] = [:],
@@ -68,3 +73,4 @@ public extension LoomView {
         return LoomFlights.launch(launch, in: window, concealsElement: conceals ? source : nil)
     }
 }
+#endif

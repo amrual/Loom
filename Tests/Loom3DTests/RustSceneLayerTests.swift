@@ -21,9 +21,8 @@ final class RustSceneLayerTests: XCTestCase {
         Loom3D.install()
     }
 
-    private func open(_ source: String, trust: LoomTrust = .app, budget: LoomEffectBudget? = nil) throws -> (view: LoomView, window: NSWindow) {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 400, height: 300), trust: trust, rendersInitially: false)
-        view.effectBudget = budget
+    private func open(_ source: String) throws -> (view: LoomMacPageView, window: NSWindow) {
+        let view = LoomMacPageView.chrome(try LoomCompiler.compile(source), context: .init(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -33,7 +32,7 @@ final class RustSceneLayerTests: XCTestCase {
         return (view, window)
     }
 
-    private func update(_ view: LoomView) {
+    private func update(_ view: LoomMacPageView) {
         view.updateNow()
         view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }
         CATransaction.flush()
@@ -42,17 +41,14 @@ final class RustSceneLayerTests: XCTestCase {
     func testEverySceneIsShownByTheRustPage() throws {
         for content in ["Mesh(.box)", "Model(\"star.glb\")", "Emitter3D(image: \"resource:particles.png\", rate: 10)",
                         "Panel3D(.texture, width: 2) { Rect().frame(width: 40, height: 40) }"] {
-            for budget in [nil, .plugin] as [LoomEffectBudget?] {
-                let view = try open("Scene3D(shadows: false) { \(content) }.frame(width: 200, height: 120)", budget: budget).view
-                XCTAssertEqual(view.rustPage?.isLive, true, content)
-                XCTAssertTrue(view.rustDeferredLayout, content)
-                XCTAssertNil(view.plugin(LoomScenePlugin.self), content)
-            }
+            let view = try open("Scene3D(shadows: false) { \(content) }.frame(width: 200, height: 120)").view
+            XCTAssertNotNil(view.session.handle, content)
+            XCTAssertTrue(view.isCommitted, content)
         }
     }
 
     @available(macOS 14.0, *)
-    func testBothPagesTellTheTimeOfTheirSceneAndTakeItsActions() throws {
+    func testDirectPagesTellTheTimeOfTheirSceneAndTakeItsActions() throws {
         let document = try LoomCompiler.compile("""
             import g3d
             state time = -1.0
@@ -69,9 +65,9 @@ final class RustSceneLayerTests: XCTestCase {
         defer { LoomFrameClock.benchRate = rate; LoomFrameClock.assumeVisible = visible }
         for choice in ["off", "world"] {
             var context = LoomUIContext(theme: .light, localize: { $0 })
-            context.platform.directPage = choice
+            context.platform.directPage = choice == "off" ? nil : choice
             let app = LoomApplicationPage(id: "world", document: document, context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
-            XCTAssertEqual(app.view == nil, choice != "off")
+            XCTAssertTrue(app.platformView is LoomMacPageView)
             let host = try XCTUnwrap(app.platformView)
             let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -96,7 +92,12 @@ final class RustSceneLayerTests: XCTestCase {
         Loom3D.modelLoader = { name, _ in asked.insert(name) }
         defer { Loom3D.modelLoader = nil }
         for (trust, seconds) in [(LoomTrust.user, 0.5), (.app, 5)] {
-            let view = try open("Scene3D(shadows: false) { Model(\"\(trust).glb\") }.frame(width: 200, height: 120)", trust: trust).view
+            let document = try LoomCompiler.compile("Scene3D(shadows: false) { Model(\"\(trust).glb\") }.frame(width: 200, height: 120)")
+            let app = LoomApplicationPage(id: "model", document: document, context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: CGRect(x: 0, y: 0, width: 400, height: 300), trust: trust)
+            if trust != .app { XCTAssertNil(app.platformView); continue }
+            let view = try XCTUnwrap(app.platformView as? LoomMacPageView)
+            app.startSources()
+            update(view)
             let deadline = Date().addingTimeInterval(seconds)
             while asked.isEmpty, Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -116,9 +117,9 @@ final class RustSceneLayerTests: XCTestCase {
         let previous = Loom3D.modelLoader
         defer { Loom3D.modelLoader = previous }
         Loom3D.modelLoader = { _, _ in XCTFail("An explicit source must not fall through to the app") }
-        let document = try LoomCompiler.compile("Scene3D(shadows: false) { Mesh(.box) }")
         for trust in [LoomTrust.app, .user] {
-            let view = LoomView(document: document, models: Models(), trust: trust, rendersInitially: false)
+            let (page, view, _) = try openDirect("Scene3D(shadows: false) { Mesh(.box) }", trust: trust, models: Models())
+            defer { page.close() }
             let load = try XCTUnwrap(view.sceneModel)
             var answers: [Data?] = []
             load("here") { answers.append($0) }
@@ -203,7 +204,7 @@ final class RustSceneLayerTests: XCTestCase {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: down ? .keyDown : .keyUp, location: .zero, modifierFlags: [],
                                                         timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                         characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
-            view.routeGameKey(event, down: down)
+            if down { view.keyDown(with: event) } else { view.keyUp(with: event) }
         }
         XCTAssertEqual(view.runtime.value(of: "keys"), .list([.list([.string("w"), .bool(true)]), .list([.string("w"), .bool(false)])]))
     }
@@ -252,35 +253,14 @@ final class RustSceneLayerTests: XCTestCase {
             Mesh(.box).size(2).id("cube")
         }.frame(width: 400, height: 300)
         """).view
-        let page = try XCTUnwrap(view.rustPage)
-        XCTAssertNotNil(page.scenePointer(3, CGPoint(x: 200, y: 150)))
-        let renders = view.renderer.renders
-        XCTAssertNil(page.scenePointer(3, CGPoint(x: 201, y: 150)))
-        XCTAssertEqual(view.renderer.renders, renders)
-        XCTAssertEqual(view.runtime.value(of: "hits")?.asInt, 1)
-    }
-
-    func testEscapeReleasesCaptureAndAnUnusedKeyReachesThePage() throws {
-        let (view, window) = try open("""
-        state keys = ""
-        on key(name) { keys = keys + name + "," }
-        Scene3D(shadows: false) { Mesh(.box) }.frame(width: 400, height: 300)
-        """)
-        var released = 0
-        view.pointerLockState = LoomPointerLock(element: view.runtime.root, point: .zero, window: window,
-                                                capture: LoomPointerCapture(lock: {}, unlock: { released += 1 }))
-        defer { view.releasePointerLock() }
-        XCTAssertTrue(view.pointerLocked)
-        func key(_ code: UInt16, _ characters: String) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                           windowNumber: window.windowNumber, context: nil, characters: characters,
-                                           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        let window = try XCTUnwrap(view.window)
+        for x in [200, 201] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(CGPoint(x: x, y: 150), to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+            let renders = view.renderPasses
+            view.mouseMoved(with: event)
+            if x == 201 { XCTAssertEqual(view.renderPasses, renders) }
         }
-        view.keyDown(with: try key(53, "\u{1b}"))
-        XCTAssertFalse(view.pointerLocked)
-        XCTAssertEqual(released, 1)
-        view.routeGameKey(try key(0, "a"), down: true)
-        XCTAssertEqual(view.runtime.value(of: "keys"), .string("escape,a,"))
+        XCTAssertEqual(view.runtime.value(of: "hits")?.asInt, 1)
     }
 
     func testControlAndRightClicksDoNotTapAScene() throws {

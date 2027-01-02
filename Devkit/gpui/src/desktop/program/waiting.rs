@@ -13,11 +13,16 @@ pub(super) enum Typed {
 impl Drop for Typed {
     fn drop(&mut self) {
         if let Self::Text { text, .. } | Self::Up { name: text, .. } = self {
-            let mut bytes = std::mem::take(text).into_bytes();
-            bytes.fill(0);
-            std::hint::black_box(&bytes);
+            wipe(text);
         }
     }
+}
+
+fn wipe(text: &mut String) -> Vec<u8> {
+    let mut bytes = std::mem::take(text).into_bytes();
+    bytes.fill(0);
+    std::hint::black_box(&bytes);
+    bytes
 }
 
 impl Typed {
@@ -166,5 +171,12 @@ mod tests {
             waiting.follow(false, has_opened, 1.1);
             assert_eq!((waiting.holds(), names(&waiting)), (false, left));
         }
+    }
+
+    #[test]
+    fn a_text_that_is_let_go_is_overwritten() {
+        let mut text = String::from("secret");
+        assert_eq!(wipe(&mut text), [0; 6]);
+        assert!(text.is_empty());
     }
 }

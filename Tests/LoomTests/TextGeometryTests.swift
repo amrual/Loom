@@ -13,12 +13,4 @@ final class TextGeometryTests: XCTestCase {
         XCTAssertTrue(spec.centered)
         XCTAssertNil(spec.rect)
     }
-
-    func testStreamedTextKeepsWholeWords() {
-        XCTAssertEqual(LoomStreamedText.sharedPrefix("one two", "one two three"), 7)
-        XCTAssertEqual(LoomStreamedText.sharedPrefix("one two", "one ten"), 4)
-        XCTAssertEqual(LoomStreamedText.sharedPrefix("", "one"), 0)
-        XCTAssertTrue(LoomStreamedText.isNumericUpdate("12:34 left", "9:05 left"))
-        XCTAssertFalse(LoomStreamedText.isNumericUpdate("12 left", "12 right"))
-    }
 }

@@ -431,3 +431,48 @@ fn plain_instances_match_the_scalar_calculation() {
         assert_eq!(actual.extra, expected.extra);
     }
 }
+
+#[test]
+fn non_finite_or_overflowing_facing_is_rejected() {
+    for facing in [
+        [f32::INFINITY, 0., 0.],
+        [f32::NEG_INFINITY, 0., 0.],
+        [1e20, 0., 0.],
+        [f32::NAN, 0., 0.],
+        [0., 0., 0.],
+    ] {
+        let emitter = Emitter::new(&EmitterSpec {
+            facing: Some(facing),
+            ..Default::default()
+        });
+        assert_eq!(emitter.spec().facing, None, "{facing:?}");
+    }
+    let valid = Emitter::new(&EmitterSpec {
+        facing: Some([0., 3., 4.]),
+        ..Default::default()
+    });
+    assert_eq!(valid.spec().facing, Some([0., 0.6, 0.8]));
+}
+
+#[test]
+fn vortex_field_falls_back_when_axis_length_is_not_finite() {
+    let fallback = Field::new("vortex", [0.; 3], [0., 1., 0.], 2., None)
+        .unwrap()
+        .acceleration([3., 0., 0.]);
+    assert_eq!(fallback, [0., 0., -6.]);
+    for axis in [
+        [1e20, 0., 0.],
+        [1e20, 1e20, 0.],
+        [f32::MAX, 0., 0.],
+        [f32::INFINITY, 0., 0.],
+        [f32::NEG_INFINITY, 0., 0.],
+        [f32::INFINITY, 1., 0.],
+        [f32::NAN, 0., 0.],
+        [0., 1e-5, 0.],
+    ] {
+        let field = Field::new("vortex", [0.; 3], axis, 2., None).unwrap();
+        assert_eq!(field.acceleration([3., 0., 0.]), fallback, "{axis:?}");
+    }
+    let finite_large = Field::new("vortex", [0.; 3], [1e19, 0., 0.], 2., None).unwrap();
+    assert_eq!(finite_large.acceleration([0., 3., 0.]), [0., 0., 6.]);
+}

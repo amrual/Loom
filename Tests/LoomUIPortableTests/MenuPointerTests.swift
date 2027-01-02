@@ -5,6 +5,7 @@ import LoomCore
 import XCTest
 
 final class MenuPointerTests: XCTestCase {
+    #if LOOM_PORTABLE
     func testRowsMatchIndividualLookupInEntryOrder() throws {
         let view = LoomView(document: try LoomCompiler.compile("""
         ZStack(alignment: .topLeading) {
@@ -63,6 +64,7 @@ final class MenuPointerTests: XCTestCase {
         XCTAssertEqual(hit(width: 20), 0)
         XCTAssertNil(hit(width: 50))
     }
+    #endif
 
     private func openingRelease(opened: Int?, covered: Bool = true, path: [Int?]) -> Bool {
         var opening = LoomOpeningRow(under: opened, covered: covered)

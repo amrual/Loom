@@ -42,7 +42,7 @@ final class FixedAlphaColorTests: XCTestCase {
         XCTAssertEqual(layer.backgroundColor?.alpha, 1)
         var next = LoomTheme.dark
         next.colors["glass"] = CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 0.3)
-        view.theme = next
+        view.replaceTheme(next)
         view.updateNow()
         XCTAssertEqual(layer.backgroundColor, CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
     }

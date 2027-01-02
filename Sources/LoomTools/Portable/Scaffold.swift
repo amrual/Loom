@@ -8,7 +8,7 @@ package enum LoomToolRequest {
         var request = fields
         request["operation"] = operation
         let input = try [UInt8](JSONSerialization.data(withJSONObject: request))
-        return try send(["step", "contracts", "profile", "live", "mockup", "toolSpecs", "readBytes"].contains(operation) ? 1 : 0, input)
+        return try send(["step", "contracts", "profile", "live", "mock", "mockup", "toolSpecs", "readBytes", "inspector"].contains(operation) ? 1 : 0, input)
     }
 
     package final class DemoTransfer {
@@ -44,13 +44,5 @@ package enum LoomToolRequest {
             request["libraries"] = try registry.libraries.values.map { try JSONSerialization.jsonObject(with: LoomLibraryManifest.data($0)) }
         }
         return request
-    }
-
-    static func usage(_ command: String, _ flags: [String], developer: Bool) -> String {
-        do {
-            return String(decoding: try run("usage", ["command": command, "flags": flags, "developer": developer]), as: UTF8.self)
-        } catch {
-            return String(describing: error)
-        }
     }
 }

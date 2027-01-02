@@ -24,8 +24,7 @@ final class SelectionMaterialTests: LoomUITestCase {
         try XCTSkipIf(LoomMaterialTemplates.reduceTransparency())
         _ = freshKey(dark: false)
         let source = "ZStack { Circle().backdrop(material: \"selection\", appearance: \"light\").cornerRadius(15).frame(width: 30, height: 30).id(\"m\") }"
-        let view = try loomView(source, width: 60, height: 60)
-        view.trust = .app
+        let view = try openPage(source, width: 60, height: 60, trust: .app)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 60, height: 60), deferred: true)
         view.updateNow()
         let layer = try XCTUnwrap(view.element(id: "m")?.renderObject as? LoomLayer)

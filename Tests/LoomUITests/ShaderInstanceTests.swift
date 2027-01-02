@@ -130,9 +130,7 @@ final class ShaderInstanceTests: XCTestCase {
         MetalView("atlas", instances: [["x": 2, "y": 2, "width": 4, "height": 4, "cell": 1], ["x": 6, "y": 2, "width": 4, "height": 4]],
             textures: [["asset": "pair", "grid": [2, 1], "filter": "nearest"]]).frame(width: 8, height: 4).id("target")
         """#, trust: .app)
-        let view = LoomView(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        clock.advance()
+        let view = openPage(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app)
         let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertNotNil(state.inputs?.bindings.first ?? nil)
         XCTAssertEqual(state.instances, [])
@@ -149,24 +147,28 @@ final class ShaderInstanceTests: XCTestCase {
         state x = 0
         MetalView("quad", instances: [["key": "a", "x": x, "y": 4, "width": 2, "height": 2]]).frame(width: 64, height: 8).animation(duration: 1, curve: "linear").id("target")
         """#, trust: .user)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 64, height: 8), trust: .user, rendersInitially: false)
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 64, height: 8), trust: .user, rendersInitially: false)
         let window = makeWindow(frame: view.frame)
-        view.adoptBacking(of: window)
+        _ = view.prepareScale(.init(percent: 100, backing: window.backingScaleFactor))
         window.contentView = view
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        clock.advance()
-        settle()
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
+        view.updateNow()
         let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
+        state.useManualTime(clock)
+        clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
+        settle()
         XCTAssertGreaterThan(state.draws, 0)
         view.runtime.set("x", .int(60))
+        view.updateNow()
         func centre() throws -> Double {
             let picture = try state.picture(), row = bytes(picture)[(4 * picture.width / 64 * picture.width * 4)...].prefix(picture.width * 4)
             let ink = (0 ..< picture.width).filter { row[row.startIndex + $0 * 4 + 3] > 127 }
             return Double(try XCTUnwrap(ink.first) + XCTUnwrap(ink.last) + 1) / 2 * 64 / Double(picture.width)
         }
-        for _ in 0..<30 { clock.advance() }
+        for _ in 0..<30 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertEqual(try centre(), 30, accuracy: 2.5)
-        for _ in 0..<40 { clock.advance() }
+        for _ in 0..<40 { clock.advanceManual(to: clock.frameTarget + clock.framePeriod) }
         XCTAssertEqual(try centre(), 60)
     }
     #endif

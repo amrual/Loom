@@ -10,8 +10,6 @@ typedef struct { double start, track, visible, content; } LoomScrollBar;
 
 typedef struct { double x, y, width, height; } LoomControlRect;
 
-typedef struct { uint8_t target, momentum, delivery, phase, inertia; bool resolved, claims, needsHit; } LoomWheelRoute;
-LoomWheelRoute loom_route_wheel(uint64_t phase, uint64_t momentum, bool target, bool resolved, bool coasting, bool claims, int8_t hit);
 typedef struct { double offset, recovery; bool handled, stop; } LoomEditorScroll;
 LoomEditorScroll loom_editor_wheel(uint64_t id, double offset, double limit, double delta, uint64_t phase, uint64_t momentum, bool bouncing);
 typedef struct { double time, x, y, scale, opacity; } LoomPathFrame;

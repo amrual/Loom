@@ -10,9 +10,9 @@ private final class FramedMedia: LoomHostFramedControl {
 }
 
 final class RootResizeTests: XCTestCase {
-    private func host(_ source: String, size: NSSize = NSSize(width: 300, height: 200)) throws -> (LoomView, NSWindow, FramedMedia) {
+    private func host(_ source: String, size: NSSize = NSSize(width: 300, height: 200)) throws -> (LoomMacPageView, NSWindow, FramedMedia) {
         let media = FramedMedia()
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(origin: .zero, size: size), trust: .app)
+        let view = openPage(document: try LoomCompiler.compile(source), frame: NSRect(origin: .zero, size: size), trust: .app)
         view.media = { _, _ in media }
         let window = makeWindow(view, deferred: true)
         view.updateNow()
@@ -27,14 +27,14 @@ final class RootResizeTests: XCTestCase {
         }.fillWidth().fillHeight()
         """)
         defer { window.close() }
-        let renders = view.renderer.renders
+        let renders = view.renderPasses
         let mark = try XCTUnwrap(view.element(id: "mark"))
-        let layer = try XCTUnwrap(mark.renderObject as? CALayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "mark"))
         for width in [320, 360, 280] as [CGFloat] {
             view.setFrameSize(NSSize(width: width, height: 240))
-            XCTAssertEqual(view.renderer.renders, renders)
-            XCTAssertEqual(view.raisedView?.frame, view.bounds)
-            XCTAssertEqual(view.renderer.root.frame, view.bounds)
+            XCTAssertEqual(view.renderPasses, renders)
+            XCTAssertEqual(view.display.upperRoot.frame, view.bounds)
+            XCTAssertEqual(view.content.frame, view.bounds)
             XCTAssertEqual(view.rect(of: mark), CGRect(x: 20, y: 10, width: 40, height: 30))
             XCTAssertEqual(layer.bounds.size, CGSize(width: 40, height: 30))
             XCTAssertEqual(media.view.frame, NSRect(x: 10, y: 20, width: 30, height: 40), "a host-framed native keeps the frame its host gave it")
@@ -49,9 +49,9 @@ final class RootResizeTests: XCTestCase {
         }.fillWidth().fillHeight()
         """)
         defer { window.close() }
-        let renders = view.renderer.renders
+        let renders = view.renderPasses
         view.setFrameSize(NSSize(width: 360, height: 200))
-        XCTAssertGreaterThan(view.renderer.renders, renders)
+        XCTAssertGreaterThan(view.renderPasses, renders)
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "bar"))).width, 360)
     }
 
@@ -62,9 +62,9 @@ final class RootResizeTests: XCTestCase {
         }.fillWidth().fillHeight()
         """)
         defer { window.close() }
-        let renders = view.renderer.renders
+        let renders = view.renderPasses
         view.setFrameSize(NSSize(width: 400, height: 200))
-        XCTAssertGreaterThan(view.renderer.renders, renders)
+        XCTAssertGreaterThan(view.renderPasses, renders)
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "dot"))).midX, 200)
     }
 
@@ -76,9 +76,9 @@ final class RootResizeTests: XCTestCase {
         """)
         defer { window.close() }
         media.view.autoresizingMask = [.width]
-        let renders = view.renderer.renders
+        let renders = view.renderPasses
         view.setFrameSize(NSSize(width: 360, height: 200))
-        XCTAssertGreaterThan(view.renderer.renders, renders, "AppKit moved a native, so the update takes the full path")
+        XCTAssertGreaterThan(view.renderPasses, renders, "AppKit moved a native, so the update takes the full path")
     }
 
     func testLayoutPlansReuseAResultOnlyForTheSameArguments() throws {

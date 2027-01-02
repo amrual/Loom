@@ -15,7 +15,7 @@ final class SegmentsWheelTests: XCTestCase {
     }
     """
 
-    private func make() throws -> (LoomView, Element, CGPoint) {
+    private func make() throws -> (LoomMacPageView, Element, CGPoint) {
         let view = try rendered(Self.source, width: 260, height: 400)
         let page = try XCTUnwrap(view.firstScroll())
         let segments = try XCTUnwrap(view.element(id: "s"))
@@ -52,46 +52,36 @@ final class SegmentsWheelTests: XCTestCase {
     }
 
     func testTrackpadReplaySkipsTheSegmentQueueEvenWhenAnEventComesBack() throws {
-        let (view, _, p) = try make()
+        let (view, _, _) = try make()
         let first = wheel(dy: -1, phase: 1), second = wheel(dy: -2, phase: 2), last = wheel(dy: -3, phase: 2)
         var seen: [NSEvent] = []
         view.shouldScroll = { [weak view] event in
             seen.append(event)
-            if event === first, seen.count == 1 { view?.scrollWheelAfterReveal(event, at: p) }
+            if event === first, seen.count == 1 { view?.scrollWheel(with: event) }
             return false
         }
-        for event in [first, second, last] { view.scrollWheelAfterReveal(event, at: p) }
+        for event in [first, second, last] { view.scrollWheel(with: event) }
         XCTAssertEqual(seen.map(ObjectIdentifier.init), [first, second, last].map(ObjectIdentifier.init))
-        XCTAssertEqual(view.rustPage?.heldSegmentEvents.count, 0)
     }
 
     func testClosingTheWindowDropsHeldSegmentEventsAndTheirMotion() throws {
         let (view, _, p) = try make()
         let window = makeWindow(view)
         defer { window.contentView = nil; window.close() }
-        view.scrollWheelAfterReveal(wheel(dx: -2, phase: 1), at: p)
-        XCTAssertEqual(view.rustPage?.heldSegmentEvents.count, 1)
+        view.scrollWheel(with: wheel(dx: -2, phase: 1), at: p)
         NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
-        XCTAssertEqual(view.rustPage?.heldSegmentEvents.count, 0)
-        view.scrollWheelAfterReveal(wheel(dx: -3, phase: 2), at: p)
+        view.scrollWheel(with: wheel(dx: -3, phase: 2), at: p)
         XCTAssertEqual(try segmentInteraction(view, "s").offset, 0)
     }
 
     func testReplacingThePageDropsHeldSegmentEventsBeforeTheNextWheel() throws {
         let (view, _, p) = try make()
-        weak var held: NSEvent?
-        autoreleasepool {
-            let event = wheel(dx: -2, phase: 1)
-            held = event
-            view.scrollWheelAfterReveal(event, at: p)
-        }
-        XCTAssertNotNil(held)
-        XCTAssertEqual(view.rustPage?.heldSegmentEvents.count, 1)
-        view.discardDrawing(view.runtime.root)
-        XCTAssertNil(held)
-        view.syncRustPage(.open)
-        XCTAssertEqual(view.rustPage?.heldSegmentEvents.count, 0)
-        view.scrollWheelAfterReveal(wheel(dx: -3, phase: 2), at: p)
+        view.scrollWheel(with: wheel(dx: -2, phase: 1), at: p)
+        let original = view.session.handle?.id
+        let document = try LoomCompiler.compile(Self.source + "\n.background(\"#ffffff\")")
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: document)
+        XCTAssertNotEqual(view.session.handle?.id, original)
+        view.scrollWheel(with: wheel(dx: -3, phase: 2), at: p)
         XCTAssertEqual(try segmentInteraction(view, "s").offset, 0)
     }
 

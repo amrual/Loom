@@ -8,6 +8,7 @@ use crate::span_storage::SpanStorage;
 use std::sync::Arc;
 
 const UNKNOWN: u32 = u32::MAX;
+const FORWARDED: TableRange = TableRange { start: u32::MAX, count: u32::MAX };
 const MAX_PRESERVED_KEYS: usize = 4096;
 const MAX_PRESERVED_TEXT: usize = 64 * 1024;
 const MAX_SCRATCH_TEXT: usize = 128 * 1024;
@@ -38,7 +39,6 @@ pub(super) struct SweepScratch {
     keys: Vec<StringId>,
     records: Vec<RecordRange>,
     strings: Vec<u32>,
-    record_map: Vec<u32>,
     spans_map: Vec<u32>,
     lists: Map<u64, u32>,
     shapes: Map<u64, u32>,
@@ -70,10 +70,6 @@ impl SweepScratch {
         if self.strings.capacity() > MAX_SCRATCH_VEC {
             self.strings.shrink_to(MAX_SCRATCH_VEC);
         }
-        self.record_map.clear();
-        if self.record_map.capacity() > MAX_SCRATCH_VEC {
-            self.record_map.shrink_to(MAX_SCRATCH_VEC);
-        }
         self.spans_map.clear();
         if self.spans_map.capacity() > MAX_SCRATCH_VEC {
             self.spans_map.shrink_to(MAX_SCRATCH_VEC);
@@ -104,7 +100,6 @@ pub(crate) struct Sweep<'a> {
     mark: ArenaMark,
     young: Young,
     strings: Vec<u32>,
-    records: Vec<u32>,
     spans: Vec<u32>,
     lists: Map<u64, u32>,
     shapes: Map<u64, u32>,
@@ -165,8 +160,6 @@ impl Arena {
         let spans = self.spans.after(mark.spans);
         scratch.strings.clear();
         scratch.strings.resize(scratch.ends.len(), UNKNOWN);
-        scratch.record_map.clear();
-        scratch.record_map.resize(scratch.records.len(), UNKNOWN);
         scratch.spans_map.clear();
         scratch.spans_map.resize(spans.count(), UNKNOWN);
         scratch.lists.clear();
@@ -181,14 +174,12 @@ impl Arena {
             chunks,
         };
         let strings = std::mem::take(&mut scratch.strings);
-        let records = std::mem::take(&mut scratch.record_map);
         let spans_map = std::mem::take(&mut scratch.spans_map);
         let lists = std::mem::take(&mut scratch.lists);
         let shapes = std::mem::take(&mut scratch.shapes);
         self.rewind(mark);
         Sweep {
             strings,
-            records,
             spans: spans_map,
             lists,
             shapes,
@@ -329,7 +320,6 @@ impl Arena {
         };
         Sweep {
             strings: vec![UNKNOWN; young.ends.len()],
-            records: vec![UNKNOWN; young.records.len()],
             spans: vec![UNKNOWN; young.spans.count()],
             lists: Map::default(),
             shapes: Map::default(),
@@ -423,7 +413,6 @@ impl Drop for Sweep<'_> {
             scratch.keys = std::mem::take(&mut self.young.keys);
             scratch.records = std::mem::take(&mut self.young.records);
             scratch.strings = std::mem::take(&mut self.strings);
-            scratch.record_map = std::mem::take(&mut self.records);
             scratch.spans_map = std::mem::take(&mut self.spans);
             scratch.lists = std::mem::take(&mut self.lists);
             scratch.shapes = std::mem::take(&mut self.shapes);
@@ -666,14 +655,14 @@ impl Sweep<'_> {
             return id;
         };
         let at = at as usize;
-        let mapped = self.records[at];
-        if mapped != UNKNOWN {
-            return DYNAMIC | mapped;
+        let old = self.young.records[at];
+        if old.shape == FORWARDED {
+            return old.first_value;
         }
-        let (keys, values) = self.young.records[at].parts();
+        let (keys, values) = old.parts();
         let made = RecordRange::new(self.shape(keys), self.items(values));
         let next = self.arena.records.len() as u32;
-        self.records[at] = next;
+        self.young.records[at] = RecordRange { shape: FORWARDED, first_value: DYNAMIC | next };
         self.arena.records.push(made);
         self.count(size_of::<(TableRange, TableRange)>());
         DYNAMIC | next
@@ -963,6 +952,35 @@ mod tests {
         arena.sweep(mark).values(&mut held[3..4]);
         assert_eq!(read(&arena, held[3]), wanted[3]);
         assert!(arena.used_bytes() < used);
+    }
+
+    #[test]
+    fn repeated_roots_share_the_moved_record_across_sweeps_and_compaction() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let empty = Input::Record(&[]);
+        let first = empty.value(&constants, &mut arena).unwrap();
+        let mark = arena.mark();
+        let row = Input::Record(&[("child", empty), ("id", Input::Int(7))]);
+        for _ in 0..1024 {
+            row.value(&constants, &mut arena).unwrap();
+        }
+        let last = row.value(&constants, &mut arena).unwrap();
+        let bare = empty.value(&constants, &mut arena).unwrap();
+        let mut kept = [bare, last, first, last, bare];
+        let read = |arena: &Arena, value| Values { constants: &constants, arena }.text(value).unwrap();
+        let expected = kept.map(|v| read(&arena, v));
+        for compact in [false, false, true] {
+            let mut sweep = if compact { arena.compact(mark) } else { arena.sweep(mark) };
+            sweep.values(&mut kept[..3]);
+            sweep.values(&mut kept[3..]);
+            drop(sweep);
+            assert_eq!(kept.map(|v| read(&arena, v)), expected);
+            assert_eq!(kept[0], kept[4]);
+            assert_eq!(kept[1], kept[3]);
+            assert_ne!(kept[0], kept[2]);
+            assert_eq!(arena.records.len(), 4);
+        }
     }
 
     fn import_test_lazy(arena: &mut Arena, constants: &Constants<'_>, base_id: i64, rows: usize) -> Value {

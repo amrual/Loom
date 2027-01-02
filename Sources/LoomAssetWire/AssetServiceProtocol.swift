@@ -16,16 +16,7 @@ public enum LoomAssetServiceInterface {
         case widgetCallback = 9
 
         public var maxInputBytes: Int {
-            switch self {
-            case .archive: return LoomAssetArchivePayload.maximumInputBytes
-            case .installedPackage: return 32 << 20
-            case .pluginMetadata: return LoomAssetValuePayload.Limits.pluginMetadata.inputBytes
-            case .json: return LoomAssetValuePayload.Limits.json.inputBytes
-            case .widgetState: return LoomAssetValuePayload.Limits.widgetState.inputBytes
-            case .widgetCallback: return LoomAssetValuePayload.Limits.widgetCallback.inputBytes
-            case .storeRegistry, .localization: return LoomAssetValuePayload.Limits.storeRegistry.inputBytes
-            case .storeBlob: return LoomAssetValuePayload.Limits.storeBlob.inputBytes
-            }
+            valueLimits?.inputBytes ?? (self == .archive ? LoomAssetArchivePayload.maximumInputBytes : 32 << 20)
         }
 
         public var valueLimits: LoomAssetValuePayload.Limits? {

@@ -479,3 +479,122 @@ fn loop_and_event_locals_complete_members_and_feed_contract_without_extra_compil
             .ends_with("unknown field missing on Item")
     );
 }
+
+#[test]
+fn focused_field_reads_its_own_slot_when_pixels_are_present() {
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: true,
+    };
+    let source = r#"state query: string = ""
+VStack {
+    Text(focusedField)
+    Text(str(floor(12px)))
+    TextField("Search", text: $query).id("search").padding(24px)
+}"#;
+    let document = compile(source, &options).unwrap().document;
+    let focus_slot = document.state.iter().position(|s| &*s.name == "$focusedField").unwrap();
+    let scale_slot = document.state.iter().position(|s| &*s.name == "#scale").unwrap();
+    assert_ne!(focus_slot, scale_slot);
+    let text_expr = document
+        .nodes
+        .iter()
+        .find(|n| n.kind == loom_compiler::NodeKind::Text)
+        .and_then(|n| match n.prop(loom_compiler::PropKey::Text) {
+            Some(loom_compiler::PropValue::Expr(id)) => Some(&document.exprs[*id as usize]),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(text_expr.deps(), &[focus_slot]);
+    let mut slots: Vec<_> = document.state.iter().map(|s| s.initial.clone()).collect();
+    slots[scale_slot] = loom_compiler::Value::Double(2.0);
+    slots[focus_slot] = loom_compiler::Value::string("search");
+    let mut steps = 0;
+    assert_eq!(
+        loom_compiler::vm::eval(text_expr, &slots, &document.exprs, &mut steps),
+        loom_compiler::Value::string("search")
+    );
+
+    let without_state = compile("VStack { Text(focusedField); Rect().padding(12px) }", &options)
+        .unwrap()
+        .document;
+    let focus_slot = without_state.state.iter().position(|s| &*s.name == "$focusedField").unwrap();
+    let scale_slot = without_state.state.iter().position(|s| &*s.name == "#scale").unwrap();
+    assert_ne!(focus_slot, scale_slot);
+    let expr = without_state
+        .nodes
+        .iter()
+        .find(|n| n.kind == loom_compiler::NodeKind::Text)
+        .and_then(|n| match n.prop(loom_compiler::PropKey::Text) {
+            Some(loom_compiler::PropValue::Expr(id)) => Some(&without_state.exprs[*id as usize]),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(expr.deps(), &[focus_slot]);
+    let mut slots: Vec<_> = without_state.state.iter().map(|s| s.initial.clone()).collect();
+    slots[scale_slot] = loom_compiler::Value::Double(3.0);
+    slots[focus_slot] = loom_compiler::Value::string("field");
+    assert_eq!(
+        loom_compiler::vm::eval(expr, &slots, &without_state.exprs, &mut steps),
+        loom_compiler::Value::string("field")
+    );
+
+    let plain_options = Options { pixels: false, ..options };
+    let plain = compile("state query: string = \"\"\nVStack { Text(focusedField) }", &plain_options)
+        .unwrap()
+        .document;
+    let plain_focus = plain.state.iter().position(|s| &*s.name == "$focusedField").unwrap();
+    assert_eq!(plain_focus, 1);
+    let plain_expr = plain
+        .nodes
+        .iter()
+        .find(|n| n.kind == loom_compiler::NodeKind::Text)
+        .and_then(|n| match n.prop(loom_compiler::PropKey::Text) {
+            Some(loom_compiler::PropValue::Expr(id)) => Some(&plain.exprs[*id as usize]),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(plain_expr.deps(), &[plain_focus]);
+}
+
+#[test]
+fn action_for_each_uses_builtin_count_when_shadowed() {
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let cases = [
+        "state items = [\"a\", \"b\"]\nstate seen = []\nButton(\"Run\") { let count = xs => 0\nfor x in items { seen.append(x) } }",
+        "state items = [\"a\", \"b\"]\nstate seen = []\nVStack { let count = xs => 0\nButton(\"Run\") { for x in items { seen.append(x) } } }",
+        "state items = [\"a\", \"b\"]\nstate seen = []\ncomponent C(count) { Button(\"Run\") { for x in items { seen.append(x) } } }\nC(count: (a, b) => a + b)",
+    ];
+    for source in cases {
+        let document = compile(source, &options).unwrap_or_else(|e| panic!("{source}: {e}")).document;
+        let condition = document
+            .actions
+            .iter()
+            .flat_map(|action| &action.ops)
+            .find_map(|op| match op {
+                loom_compiler::ActionOp::IfElse { cond, .. } => Some(&document.exprs[*cond as usize]),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing loop condition for {source}"));
+        assert!(
+            condition.code.iter().any(|instr| matches!(instr, loom_compiler::Instr::Call(loom_compiler::Builtin::Count, 1))),
+            "{source}: expected Builtin::Count in {:?}",
+            condition.code
+        );
+    }
+}

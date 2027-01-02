@@ -182,7 +182,10 @@ impl<P> FrameStore<P> {
         let frame = FrameKey { key: key.to_owned(), width, height };
         let now = self.now;
         let id = if source.repeats() { ClockId::Shared(owner, name.to_owned()) } else { ClockId::Own(owner, element) };
-        if matches!(id, ClockId::Own(..)) && self.elements.get(&at).is_some_and(|known| known.frame.key != frame.key) {
+        if matches!(id, ClockId::Own(..))
+            && (self.elements.get(&at).is_some_and(|known| known.frame.key != frame.key)
+                || self.clocks.get(&id).is_some_and(|clock| !clock.key.is_empty() && clock.key != frame.key))
+        {
             self.clocks.remove(&id);
         }
         let is_new = self.elements.get(&at).is_none_or(|known| known.clock != id || known.frame != frame);
@@ -232,6 +235,9 @@ impl<P> FrameStore<P> {
             let mine = Held { frame: frame.clone(), first, last, every };
             let settled = before.as_ref().filter(|playing| playing.is_settled && playing.held == mine).map(|playing| playing.piece);
             let clock = self.clocks.entry(id.clone()).or_insert_with(Clock::default);
+            if clock.key != frame.key {
+                clock.key.clone_from(&frame.key);
+            }
             let pass_seconds = (last - first + 1) as f64 / f64::from(info.rate);
             let at_position = |seconds: f64| position_at(seconds, pass_seconds, step_seconds, length);
             let mut number = 0;
@@ -363,7 +369,7 @@ impl<P> FrameStore<P> {
         let turn = self.turns.get(&owner).copied().unwrap_or(0);
         if !moving { self.budget.stills += width as usize * 4 * height as usize; }
         let name = self.elements.remove(&at).map(|known| known.name).filter(|known| known == name).unwrap_or_else(|| name.to_owned());
-        self.elements.insert(at, Element { name, clock: id, frame: frame.clone(), picture: None, index: None, ahead, turn, told, has_failed });
+        self.elements.insert(at, Element { name, clock: id, frame: frame.clone(), picture: None, index: None, ahead, turn, told, has_failed, shown_in_view: true });
         if let Some((first, step, mut count)) = ask {
             let size = frame.width as usize * 4 * frame.height as usize;
             let flight = self.in_flight();
@@ -424,7 +430,6 @@ impl<P> FrameStore<P> {
         self.leaving((owner, element));
         self.refused.remove(&(owner, element));
         self.unplay((owner, element));
-        self.clocks.remove(&ClockId::Own(owner, element));
         self.reels_changed |= self.elements.remove(&(owner, element)).is_some();
         if self.elements.is_empty() { self.sweep(); }
     }

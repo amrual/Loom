@@ -12,6 +12,7 @@ final class LoomRenderedTextState {
     #endif
 }
 
+#if LOOM_PORTABLE
 extension LoomView {
     public func renderedTextSnapshot(maximumGlyphs: Int = 262_144) -> LoomRenderedTextSnapshot {
         precondition(Thread.isMainThread)
@@ -41,3 +42,4 @@ extension LoomView {
     }
     func dropRenderedText() { renderedTextState?.invalidate() }
 }
+#endif

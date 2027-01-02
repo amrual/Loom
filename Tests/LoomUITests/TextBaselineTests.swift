@@ -14,20 +14,20 @@ final class TextBaselineTests: LoomUITestCase {
 
     private func capCentre(text: String, size: Int, weight: String, box: Int, counter: Bool, family: LoomFontFamily?) throws -> (centre: CGFloat, inLine: CGFloat, height: CGFloat, font: NSFont) {
         let source = "VStack(alignment: .leading) { HStack(spacing: 0) { Text(\"\(text)\").font(size: \(size), weight: .\(weight)).lineLimit(1).padding(h: 5)\(counter ? ".counter()" : "").id(\"label\") }.justify(.center).pixelCenter(\"round\").frame(minWidth: \(box), height: \(box)).id(\"pill\") }"
-        let view = try loomView(source, width: 300, height: 200, encoded: true)
+        let view = try openPage(source, width: 300, height: 200, encoded: true)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 200), deferred: true)
         if let family {
             var theme = view.theme
             theme.fontFamily = family
-            view.theme = theme
+            view.replaceTheme(theme)
         }
         view.updateNow()
         let e = try XCTUnwrap(view.element(id: "label")), container = try XCTUnwrap(view.element(id: "pill"))
         let layer = try XCTUnwrap(view.attachmentLayers(id: "label").flatMap { [$0] + ($0.sublayers ?? []) }.first { $0.contents != nil })
         let origin = try XCTUnwrap(layer.superlayer).convert(layer.frame, to: view.layer).minY - view.rect(of: e).minY
-        let text = counter ? view.textSystem.counterBox(e) : try XCTUnwrap(view.textBox(e))
+        let text = counter ? view.text.counterBox(e) : try XCTUnwrap(view.text.box(e, maxWidth: e.frame.width))
         let baseline = origin + text.origins[0].y
-        let font = view.textSystem.theme.font(text.key.font)
+        let font = view.text.theme.font(text.key.font)
         XCTAssertEqual(container.frame.height, CGFloat(box))
         return (e.frame.minY + baseline - font.capHeight / 2, baseline - font.capHeight / 2 - e.frame.height / 2, e.frame.height, font)
     }

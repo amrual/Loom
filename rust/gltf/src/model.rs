@@ -215,9 +215,6 @@ fn maps(
         let normals = o.object("normalTexture");
         if let Some(ti) = select(normals, "normalTexture", textures) {
             m.normal = textures.load(ti, store, resolve, false)?;
-            if m.normal >= 0 && m.normal != m.texture {
-                textures.raise(m.normal as usize)
-            }
             m.scale = normals
                 .and_then(|n| n.get("scale"))
                 .and_then(Value::number)
@@ -1046,6 +1043,20 @@ fn build_payload(
     }
     for (i, (m, &o)) in materials.iter_mut().zip(&material_list).enumerate() {
         maps(m, o, i, &mut textures, &store, resolve)?
+    }
+    let shared: std::collections::HashSet<i32> = materials
+        .iter()
+        .flat_map(|m| [m.texture, m.surface.emission_texture, m.finish])
+        .filter(|&id| id >= 0)
+        .collect();
+    for m in &mut materials {
+        if m.normal >= 0 && m.normal != m.texture {
+            if shared.contains(&m.normal) {
+                m.normal = textures.raise_copy(m.normal as usize)
+            } else {
+                textures.raise(m.normal as usize)
+            }
+        }
     }
     let mut users = std::collections::HashMap::<usize, Vec<_>>::new();
     let mut builder = Builder {

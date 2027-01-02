@@ -3,7 +3,7 @@ use crate::scroll::ControlRect;
 use crate::{FAILED_ANSWER, LoomBridgeAnswer, keep, with};
 use loom_runtime::controls::{
     Point,
-    keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
+    input_keys,
     menu::{MenuKey, UnicodeMenuText},
     menu_stack::{Change, Due, KeyAction, Loaded, MenuStack, Pointer, Row, Spot},
     submenu::{Activation, Focus, Rows},
@@ -23,7 +23,6 @@ pub struct RowText {
     id: u64,
     source: u64,
     title: u32,
-    searchable: u32,
     equivalent: u32,
     flags: u8,
 }
@@ -91,7 +90,7 @@ pub fn event(
         EXITED => exited(id, level, event.exit),
         DUE => due(id, spots, path),
         ACTIVATE => index(row).map_or(Step::NONE, |row| activate(id, level, row, event.mouse, path)),
-        SHORTCUT => index(row).map_or(Step::NONE, |row| shortcut(id, level, row)),
+        SHORTCUT => on(id, |stack| shortcut(stack, level, text)),
         KEY => seen_key(id, event.seen, event.stroke, text),
         CHILD => child(id, level, row, event.child),
         LOADED => loaded(id, level, row, event.arrival),
@@ -211,7 +210,7 @@ fn rows(id: u64, level: usize, opening: Opening, rows: &[RowText], mut text: &st
         .map(|r| {
             Some(Row {
                 title: texts(&mut text, r.title)?.to_owned(),
-                searchable: texts(&mut text, r.searchable)?.to_owned(),
+                searchable: String::new(),
                 equivalent: texts(&mut text, r.equivalent)?.to_owned(),
                 id: r.id,
                 source: r.source,
@@ -385,14 +384,17 @@ fn check_hover(id: u64, inside: bool) -> f64 {
     .unwrap_or(-2.)
 }
 
-fn shortcut(id: u64, level: usize, row: usize) -> Step {
-    on(id, |stack| {
-        let waits = stack.shortcut(level, row, now());
-        Step {
-            opens: waits,
-            ..Step::changed(stack, Change::default())
-        }
-    })
+fn shortcut(stack: &mut MenuStack, level: usize, key: &str) -> Step {
+    let Some(row) = stack.equivalent(level, key) else {
+        return Step { action: TAKEN, ..Step::changed(stack, Change::default()) };
+    };
+    let change = stack.light(level, Some(row), true);
+    Step {
+        action: EQUIVALENT,
+        row: row as isize,
+        opens: stack.shortcut(level, row, now()),
+        ..Step::changed(stack, change)
+    }
 }
 
 fn lead(stack: &MenuStack, level: usize, row: usize, path: &mut [usize]) {
@@ -454,44 +456,26 @@ fn due(id: u64, spots: &[PointerSpot], path: &mut [usize]) -> Step {
 #[derive(Clone, Copy, Default)]
 pub struct Stroke {
     pub time: f64,
-    pub name: u32,
-    pub characters: u32,
-    pub prefix: u32,
+    pub modifiers: u32,
+    pub code: u16,
     pub rtl: bool,
-    pub with_command: bool,
     pub repeated: bool,
     pub shortcut: bool,
-    pub enter: bool,
+    pub down: bool,
 }
 
-fn key(id: u64, stroke: Stroke, mut text: &str) -> Step {
-    let (Some(name), Some(characters), Some(prefix)) = (
-        texts(&mut text, stroke.name),
-        texts(&mut text, stroke.characters),
-        texts(&mut text, stroke.prefix),
-    ) else {
-        return Step::NONE;
-    };
-    let modifiers = prefix.chars().fold(0, |flags, c| {
-        flags
-            | match c {
-                '⌃' => CONTROL,
-                '⌥' => OPTION,
-                '⇧' => SHIFT,
-                '⌘' => COMMAND,
-                _ => 0,
-            }
-    });
+fn key(id: u64, stroke: Stroke, text: &str) -> Step {
+    let name = input_keys::navigation(stroke.code).unwrap_or_default();
     on(id, |stack| {
         let change = stack.key(
             &UnicodeMenuText,
             MenuKey {
                 name,
-                characters,
-                flags: if stroke.with_command { COMMAND } else { 0 },
+                characters: text,
+                flags: stroke.modifiers,
                 repeat: stroke.repeated,
-                return_flags: stroke.enter.then_some(modifiers),
-                shortcut: stroke.shortcut.then_some(""),
+                return_flags: stroke.down.then_some(stroke.modifiers),
+                shortcut: stroke.shortcut.then_some(text),
             },
             stroke.rtl,
             stroke.time,
@@ -501,7 +485,7 @@ fn key(id: u64, stroke: Stroke, mut text: &str) -> Step {
             KeyAction::Consume | KeyAction::Back | KeyAction::Search => (TAKEN, -1),
             KeyAction::Close => (CLOSE, -1),
             KeyAction::Activate(row) => (PICK, row as isize),
-            KeyAction::Shortcut => (EQUIVALENT, -1),
+            KeyAction::Shortcut => return shortcut(stack, stack.count() - 1, text),
             KeyAction::Select => (SELECTED, -1),
         };
         Step {
@@ -597,7 +581,7 @@ mod tests {
 
     fn row(title: &str, equivalent: &str, flags: u8, id: u64) -> RowText {
         let length = |s: &str| s.len() as u32;
-        RowText { id, source: 0, title: length(title), searchable: length(title), equivalent: length(equivalent), flags }
+        RowText { id, source: 0, title: length(title), equivalent: length(equivalent), flags }
     }
 
     fn open(rows: &[RowText], text: &str) -> u64 {
@@ -605,20 +589,19 @@ mod tests {
     }
 
     fn two() -> u64 {
-        open(&[row("Alpha", "", ENABLED, 1), row("Beta", "", ENABLED, 2)], "AlphaAlphaBetaBeta")
+        open(&[row("Alpha", "", ENABLED, 1), row("Beta", "", ENABLED, 2)], "AlphaBeta")
     }
 
     fn key(name: &str, characters: &str, repeated: bool) -> (Event, String) {
         let stroke = Stroke {
-            name: name.len() as u32,
-            characters: characters.len() as u32,
+            code: if name == "return" { 36 } else { input_keys::code(name).unwrap_or(0) },
             repeated,
-            enter: name == "return",
+            down: true,
             time: 1.,
             ..Stroke::default()
         };
         let stroke = Event { stroke, ..of(KEY) };
-        (stroke, format!("{name}{characters}"))
+        (stroke, characters.to_owned())
     }
 
     fn press(stack: u64, name: &str, characters: &str, repeated: bool) -> Step {
@@ -628,12 +611,50 @@ mod tests {
 
     #[test]
     fn rows_that_arrive_for_a_row_that_went_open_nothing() {
-        let stack = open(&[row("Move", "", ENABLED | SUBMENU, 1)], "MoveMove");
+        let stack = open(&[row("Move", "", ENABLED | SUBMENU, 1)], "Move");
         let load = send(stack, Event { row: 0, child: Child { can_load: true, empty: true, keyboard: false }, ..of(CHILD) }, &[], "").load;
         assert!(load != 0);
-        send(stack, of(ROWS), &[row("Mute", "", ENABLED, 2)], "MuteMute");
+        send(stack, of(ROWS), &[row("Mute", "", ENABLED, 2)], "Mute");
         let late = send(stack, Event { row: 0, arrival: Arrival { request: load, under: -1, nonempty: true, ..Arrival::default() }, ..of(LOADED) }, &[], "");
         assert!(!late.opens && late.action == 0);
+        assert!(crate::free(stack));
+    }
+
+    #[test]
+    fn return_follows_a_reader_who_moves_when_another_reader_reacts() {
+        let stack = open(&[row("Seen", "", ENABLED | SUBMENU, 1)], "Seen");
+        let readers = |names: [&str; 2]| {
+            let rows = names.map(|name| row(name, "", ENABLED, 0));
+            let text = names.concat();
+            send(stack, Event { level: 1, opening: Opening { parent: 0, ..Opening::default() }, ..of(ROWS) }, &rows, &text);
+        };
+        readers(["Alice", "Bob"]);
+        assert_eq!(press(stack, "down", "", false).selected, 0);
+        for (names, expected) in [(["Bob", "Alice"], 1), (["Bob", "Alice"], 1), (["Alice", "Bob"], 0)] {
+            readers(names);
+            assert_eq!(press(stack, "return", "", false).row, expected);
+        }
+        readers(["Bob", "Carol"]);
+        assert_eq!(press(stack, "return", "", false).action, TAKEN);
+        assert!(crate::free(stack));
+    }
+
+    #[test]
+    fn a_moderators_open_menu_follows_the_reactor_even_when_names_match() {
+        let reactor = |source| RowText { source, ..row("Alex", "", ENABLED | SUBMENU, 0) };
+        let names = "AlexAlexAlexAlex";
+        let stack = open(&[reactor(1), reactor(2)], names);
+        assert_eq!(press(stack, "down", "", false).selected, 0);
+        let child = Event { level: 1, opening: Opening { parent: 0, ..Opening::default() }, ..of(ROWS) };
+        send(stack, child, &[row("Profile", "", ENABLED, 0)], "ProfileProfile");
+        for (sources, expected) in [([1, 2], 0), ([2, 1], 1), ([2, 1], 1), ([1, 2], 0)] {
+            let update = send(stack, of(ROWS), &sources.map(reactor), names);
+            assert_eq!((update.dismiss, update.child_parent), (-1, expected));
+            assert_eq!(send(stack, of(STATE), &[], "").selected, expected);
+        }
+        let gone = send(stack, of(ROWS), &[reactor(2)], "AlexAlex");
+        assert_eq!(gone.dismiss, 1);
+        assert_eq!(press(stack, "return", "", false).action, TAKEN);
         assert!(crate::free(stack));
     }
 
@@ -698,6 +719,56 @@ mod tests {
     }
 
     #[test]
+    fn typing_a_topic_name_one_key_at_a_time_picks_the_same_topic_as_one_text_event() {
+        let choose = |topic: &str, keys: &[&str]| {
+            let rows = [row("QA", "", ENABLED, 1), row(topic, "", ENABLED, 2)];
+            let stack = open(&rows, &format!("QA{topic}"));
+            for key in keys {
+                press(stack, "", key, false);
+            }
+            let picked = press(stack, "return", "", false).row;
+            assert!(crate::free(stack));
+            picked
+        };
+        for mark in ["&", "/", "_", "+", "-"] {
+            let topic = format!("Q{mark}A");
+            assert_eq!(choose(&topic, &[&topic]), 1);
+            assert_eq!(choose(&topic, &["Q", mark, "A"]), 1, "{topic}");
+            assert_eq!(choose(&topic, &["Q", mark, mark, "A"]), 1);
+            assert_eq!(choose(&topic, &[mark, "Q", "A"]), 0);
+        }
+        assert_eq!(choose("Quiz", &["Q", "&", "A"]), 0);
+    }
+
+    #[test]
+    fn the_shortcut_lights_the_last_enabled_match_and_starts_one_deadline() {
+        let rows = [row("A", "⌘C", ENABLED, 1), row("B", "⌘C", ENABLED, 2), row("C", "⌘C", 0, 3)];
+        let stack = open(&rows, "A⌘CB⌘CC⌘C");
+        let event = Event { stroke: Stroke { shortcut: true, ..Stroke::default() }, ..of(KEY) };
+        let first = send(stack, event, &[], "⌘C");
+        assert_eq!((first.action, first.selected, first.opens), (EQUIVALENT, 1, true));
+        let second = send(stack, of(SHORTCUT), &[], "⌘C");
+        assert_eq!((second.row, second.opens), (1, false));
+        assert!(crate::free(stack));
+    }
+
+    #[test]
+    fn search_uses_the_title_and_return_uses_the_native_flags() {
+        use loom_runtime::controls::keyboard::{COMMAND, SHIFT};
+        let stack = open(&[row("🔕Mute", "", ENABLED, 1), row("Send", "⇧⌘↩", ENABLED, 2)], "🔕MuteSend⇧⌘↩");
+        assert_eq!(press(stack, "", "m", false).selected, 0);
+        for code in [36, 76] {
+            let mut event = of(KEY);
+            event.stroke.code = code;
+            event.stroke.modifiers = COMMAND | SHIFT | (1 << 16) | (1 << 21);
+            assert_eq!(send(stack, event, &[], "").action, TAKEN);
+            event.stroke.down = true;
+            assert_eq!(send(stack, event, &[], "").row, 1);
+        }
+        assert!(crate::free(stack));
+    }
+
+    #[test]
     fn the_rows_that_are_lit_are_read_from_the_stack() {
         let stack = two();
         press(stack, "down", "", false);
@@ -724,7 +795,7 @@ mod tests {
         assert_eq!(press(stack, "return", "", true).action, 6);
         assert_eq!(press(stack, "return", "", false).action, 8);
         assert!(crate::free(stack));
-        let stack = open(&[row("Send", "↩", ENABLED, 1)], "SendSend↩");
+        let stack = open(&[row("Send", "↩", ENABLED, 1)], "Send↩");
         assert_eq!(press(stack, "return", "", true).action, 6);
         assert_eq!(press(stack, "return", "", false).action, 8);
         assert!(crate::free(stack));
@@ -736,7 +807,7 @@ mod tests {
             r#"ZStack { Rect().frame(width: 80, height: 80).id("menu.0") }"#,
         );
         let opening = Event { opening: Opening { parent: -1, ..Opening::default() }, ..Event::default() };
-        let row = RowText { id: 1, source: 0, title: 0, searchable: 0, equivalent: 0, flags: 4 };
+        let row = RowText { id: 1, source: 0, title: 0, equivalent: 0, flags: 4 };
         let stack = event(0, &opening, &[row], &[], "", &mut []).stack.id;
         let submenu = ControlRect { x: 0., y: 0., width: 0., height: 0. };
         let at = |x| Event {

@@ -2,20 +2,20 @@ import AppKit
 import XCTest
 import LoomCompiler
 import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class FloatingLayoutTests: XCTestCase {
-    private func page(_ source: String = "Rect().fill(.background)") throws -> LoomView {
-        LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 320, height: 240), trust: .app)
+    private func page(_ source: String = "Rect().fill(.background)") throws -> LoomMacPageView {
+        openPage(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 320, height: 240), trust: .app)
     }
 
-    private func preview(_ body: LoomView, in window: NSWindow) throws -> TestSheet {
+    private func preview(_ body: LoomMacPageView, in window: NSWindow) throws -> TestSheet {
         let preview = TestSheet(body, try LoomCompiler.compile(#"state modal = nil Media("modal:content").fillWidth().fillHeight().id("modal.content")"#), ["animated": false, "focus": .null, "keys": false])
         preview.open(in: window)
         return preview
     }
 
-    private func host(_ page: LoomView) -> NSWindow {
+    private func host(_ page: LoomMacPageView) -> NSWindow {
         let window = makeWindow(page, frame: page.bounds)
         page.updateNow()
         addTeardownBlock { window.close() }
@@ -86,14 +86,11 @@ final class FloatingLayoutTests: XCTestCase {
         """)
         source.addSubview(body)
         body.updateNow()
-        let entry = try XCTUnwrap(body.element(id: "entry")?.renderObject as? KeyEntryLayer)
-        let time = try XCTUnwrap(body.element(id: "time")?.renderObject as? TimePickerLayer)
-        let code = try XCTUnwrap(body.element(id: "code")?.renderObject as? CodeFieldLayer)
-        let fields: [(NSAccessibilityElement, LoomKeyFieldResponder)] = [
-            (entry.accessibilityEntry, entry.responder),
-            (try XCTUnwrap(time.fieldAccessibilityElements.first), time.responder),
-            (try XCTUnwrap(code.accessibilityCells.first), code.responder)
-        ]
+        let fields = try ["entry", "time", "code"].map { id in
+            let item = try XCTUnwrap(spokenElement(body, of: try XCTUnwrap(body.element(id: id))))
+            let field = id == "entry" ? item : try XCTUnwrap(item.accessibilityChildren()?.first as? LoomAccessibilityElement)
+            return (field, body)
+        }
         XCTAssertTrue(fields.allSatisfy { $0.1.acceptsFirstResponder })
         let preview = try preview(body, in: window)
         for (field, responder) in fields {
@@ -127,7 +124,7 @@ final class FloatingLayoutTests: XCTestCase {
             XCTAssertNil(page.textInputResponder(id: id))
             XCTAssertFalse(page.focusField(id: id))
             XCTAssertFalse(page.secretField(id).focus())
-            page.moveFocus(forward: true)
+            _ = page.automationKey("tab")
             page.secretField(id).submit()
             XCTAssertTrue(window.firstResponder === source)
         }
@@ -146,7 +143,7 @@ final class FloatingLayoutTests: XCTestCase {
 
     func testATitleMovesWithTheTrackOfItsCarrier() throws {
         let document = try LoomCompiler.compile(#"state run = 0 on retitle() { run = run + 1 } VStack { Text("Title").id("title"); Text("Other").id("other"); Rect().keyframes(opacity: run > 0 ? [0, 1] : [], duration: 0.2, restart: run).id("modal.motion.title") }"#)
-        let page = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 320, height: 240), trust: .app)
+        let page = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 320, height: 240), trust: .app)
         _ = host(page)
         ModalFrame(page).play("retitle", [], onto: ["title": ["title"]])
         XCTAssertEqual(["title", "other"].map { page.attachmentLayers(id: $0).map { $0.animationKeys() ?? [] } }, [[["loom.mirror.opacity"]], [[]]])
@@ -183,7 +180,7 @@ final class FloatingLayoutTests: XCTestCase {
 
         frame.set(["shown": .bool(false)])
         XCTAssertNil(host.superview)
-        XCTAssertTrue(page.renderer.presentations.isEmpty)
+        XCTAssertFalse(page.hasPresentedHost)
         frame.set(["shown": .bool(true)])
         let restored = try XCTUnwrap(container())
         XCTAssertTrue(host.superview === page)

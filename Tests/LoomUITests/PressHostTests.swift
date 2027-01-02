@@ -6,7 +6,7 @@ import XCTest
 
 final class PressHostTests: LoomUITestCase {
     func testWindowMovingBackToItsOriginalPositionCancelsTheTap() throws {
-        let view = shown(try loomView("""
+        let view = shown(try openPage("""
         state taps = 0
         ZStack(alignment: .topLeading) { Rect().frame(width: 80, height: 60).margin(leading: 100, top: 50).onTap { taps += 1 } }
         """, width: 400, height: 300, encoded: true))

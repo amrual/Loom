@@ -121,13 +121,6 @@ final class TextLineGeometryTests: XCTestCase {
         XCTAssertEqual(line.directionRuns.filter(\.isToken).count, 1)
     }
 
-    func testWordsAndParagraphsAroundACharacter() {
-        XCTAssertEqual(LoomShownTextSelection.word(in: "hello big world", atUTF16: 7), NSRange(location: 6, length: 3))
-        XCTAssertEqual(LoomShownTextSelection.word(in: "hello", atUTF16: 4), NSRange(location: 0, length: 5))
-        XCTAssertEqual(LoomShownTextSelection.paragraph(in: "one\ntwo\nthree", atUTF16: 5), NSRange(location: 4, length: 3))
-        XCTAssertEqual(LoomShownTextSelection.paragraph(in: "one\ntwo\nthree", atUTF16: 9), NSRange(location: 8, length: 5))
-    }
-
     private func quoted(_ text: String, _ range: NSRange, header: String? = nil, width: CGFloat, limit: Int = .max) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) {
         var quote = LoomQuote(id: "q", color: .token("accent"))
         quote.header = header

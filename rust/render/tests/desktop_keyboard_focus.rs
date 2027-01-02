@@ -371,6 +371,38 @@ fn arrows_move_the_focused_slider() {
 }
 
 #[test]
+fn glass_controls_take_the_same_keys() {
+    let source = r#"
+        state on = false
+        state step = 0
+        state tab = 1
+        VStack(spacing: 10) {
+            Toggle(isOn: $on).onChange { emit("switch", str(newValue)) }.id("toggle")
+            StepSlider(value: step, steps: ["S", "M", "L"]).frame(width: 200).onChange { step = newValue; emit("step", str(newValue)) }.id("step")
+            Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").onTap { emit("tab", str(tab)) }.id("tabs")
+            ZStack {}.frame(width: 80, height: 40).glass(radius: 20, interactive: true).onTap { emit("glass") }.id("glass")
+        }.frame(width: 400, height: 300)
+    "#;
+    let surface = Surface { viewport: Size { width: 400., height: 300. }, accessibility: true, renders_frames: true, ..Surface::default() };
+    let mut screen = FocusScreen { screen: Screen::open(source, surface) };
+    screen.screen.take();
+    assert_eq!(screen.press(&["tab", "space", "enter"]), ["switch true", "switch false"]);
+    assert_eq!(screen.press(&["tab", "right", "right", "left"]), ["step 1", "step 2", "step 1"]);
+    assert_eq!(screen.press(&["tab", "space", "right"]), ["tab 2"]);
+    let tabs = screen.focused_control().unwrap();
+    let control = screen.screen.place("tabs");
+    let ring = screen.focus_ring().unwrap().frame;
+    assert_eq!((ring.x, ring.y, ring.width, ring.height), (control.x - 3., control.y - 3., control.width + 6., control.height + 6.));
+    assert_eq!(screen.told().iter().filter(|row| row.is_focused).map(|row| row.label.as_str()).collect::<Vec<_>>(), ["Three"]);
+    assert_eq!(screen.press(&["tab", "space"]), ["glass"]);
+    let glass = screen.screen.page.focused_identity().unwrap();
+    assert_eq!(screen.screen.page.glass_press_pose(glass, screen.screen.now), None);
+    assert_ne!(screen.focused_control(), Some(tabs));
+    screen.click(control.x + control.width / 2., control.y + control.height / 2.);
+    assert_eq!(screen.focused_control(), None);
+}
+
+#[test]
 fn the_focus_ring_follows_the_control_and_stays_in_its_scroll_view() {
     let mut screen = FocusScreen::open(
         r#"
@@ -612,6 +644,11 @@ fn tab_leaves_a_time_picker_after_its_last_part_and_before_its_first() {
     screen.press(&["tab"]);
     assert!(!screen.editing());
     assert_eq!(screen.focused_id().as_deref(), Some("after"));
+    screen.press(&["shift+tab"]);
+    assert!(screen.editing());
+    screen.screen.take();
+    screen.enter_text("2");
+    assert_eq!(screen.screen.take(), ["time 9 2"]);
     screen.press(&["shift+tab"]);
     assert!(screen.editing());
     screen.press(&["shift+tab"]);

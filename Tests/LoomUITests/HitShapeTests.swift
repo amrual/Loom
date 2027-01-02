@@ -5,15 +5,15 @@ import XCTest
 @testable import LoomUI
 
 final class HitShapeTests: XCTestCase {
-    private func view(_ source: String) throws -> LoomView {
-        let view = try loomView(source, width: 200, height: 200, trust: .app, encoded: true)
+    private func view(_ source: String) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 200, height: 200, trust: .app, encoded: true)
         let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         return view
     }
 
-    private func click(_ view: LoomView, _ p: CGPoint) throws {
+    private func click(_ view: LoomMacPageView, _ p: CGPoint) throws {
         view.mouseDown(with: event(view, .leftMouseDown, p))
         view.mouseUp(with: event(view, .leftMouseUp, p))
         view.updateNow()
@@ -33,7 +33,7 @@ final class HitShapeTests: XCTestCase {
     }
     """
 
-    private func value(_ view: LoomView, _ name: String) -> Value? { view.runtime.value(of: name) }
+    private func value(_ view: LoomMacPageView, _ name: String) -> Value? { view.runtime.value(of: name) }
 
     func testTapsHoverAndCursorFollowTheInscribedCircle() throws {
         let view = try view(source)
@@ -48,8 +48,9 @@ final class HitShapeTests: XCTestCase {
         XCTAssertEqual(value(view, "over"), .bool(true))
         view.mouseMoved(with: event(view, .mouseMoved, CGPoint(x: 115, y: 95)))
         XCTAssertEqual(value(view, "over"), .bool(false))
-        XCTAssertEqual(view.resolvedCursor(at: CGPoint(x: 60, y: 50)), NSCursor.openHand)
-        XCTAssertNil(view.resolvedCursor(at: CGPoint(x: 115, y: 95)))
+        var inside = view.session.handle?.observe([.string("cursor"), .int(60), .int(50), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
+        XCTAssertEqual(inside?.text(), "openHand")
+        XCTAssertNil(view.session.handle?.observe([.string("cursor"), .int(115), .int(95), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)]))
         view.runtime.set("shape", "rect")
         view.updateNow()
         try click(view, CGPoint(x: 115, y: 95))

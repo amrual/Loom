@@ -23,7 +23,7 @@ private final class ShakeInput: LoomNativeTextInput {
 final class ShakeWholeTests: LoomUITestCase {
     private var inputs: [String: ShakeInput] = [:]
 
-    private func makeView() throws -> LoomView {
+    private func makeView() throws -> LoomMacPageView {
         let doc = try LoomCompiler.compile("""
         state a = "125"
         state b = ""
@@ -49,7 +49,7 @@ final class ShakeWholeTests: LoomUITestCase {
             self?.inputs[element.style.placeholder] = input
             return input
         }
-        let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = openPage(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         view.wantsLayer = true
         return shown(view)
     }
@@ -59,7 +59,7 @@ final class ShakeWholeTests: LoomUITestCase {
         let window = try XCTUnwrap(view.window)
         let inside = try XCTUnwrap(inputs["amount"])
         let outside = try XCTUnwrap(inputs["other"])
-        let card = try XCTUnwrap(view.rustPage?.layers(id: "card").first)
+        let card = try XCTUnwrap(view.attachmentLayers(id: "card").first)
         view.shakeWhole(id: "card")
         let fieldLayer = try XCTUnwrap(inside.field.layer)
         for layer in [card, fieldLayer] {

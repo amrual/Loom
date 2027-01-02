@@ -5,8 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class LayerProjectionTests: XCTestCase {
-    private func makeView() throws -> LoomView {
-        let view = try loomView("Text(\"Hello\")", width: 100, height: 80)
+    private func makeView() throws -> LoomMacPageView {
+        let view = try openPage("Text(\"Hello\")", width: 100, height: 80)
         view.wantsLayer = true
         view.layoutSubtreeIfNeeded()
         return view
@@ -33,12 +33,12 @@ final class LayerProjectionTests: XCTestCase {
         host.frame = CGRect(x: 30, y: 20, width: 100, height: 80)
         own.addSublayer(host)
         let rect = CGRect(x: 40, y: 50, width: 10, height: 5)
-        XCTAssertEqual(view.projectedRect(fromView: rect), rect)
+        XCTAssertEqual(own.convert(rect, to: view.content), rect)
         view.mountRenderedLayers(in: host)
-        let projected = view.projectedRect(fromView: rect)
+        let projected = own.convert(rect, to: view.content)
         XCTAssertEqual(projected, view.content.convert(rect, from: own))
         XCTAssertNotEqual(projected, rect)
         XCTAssertEqual(view.projectedPoint(fromView: rect.origin), view.content.convert(rect.origin, from: own))
-        XCTAssertEqual(view.viewRect(fromProjection: projected), rect)
+        XCTAssertEqual(view.content.convert(projected, to: own), rect)
     }
 }

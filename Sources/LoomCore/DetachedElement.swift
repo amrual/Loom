@@ -84,11 +84,6 @@ extension Element {
         dirty = [.layout, .paint]
     }
 
-    package func setMediaOpacity(_ value: CGFloat) {
-        updateStyle { $0.opacity = value }
-        styleStamp &+= 1
-    }
-
     package func place(_ size: CGSize) {
         frame = CGRect(origin: .zero, size: size)
         (needsLayout, subtreeNeedsLayout) = (false, false)
@@ -121,11 +116,8 @@ extension Element {
         }
         if flags & 64 != 0 {
             guard let columns = reader.count() else { return false }
-            if columns > 0 {
-                guard let cell = reader.double(), let gap = reader.double(), let rowGap = reader.double(),
-                      let width = reader.double(), let height = reader.double() else { return false }
-                gridGeometry = GridGeometry(columns: columns, cellWidth: cell, spacing: gap, rowSpacing: rowGap, width: width, cellHeight: height)
-            } else { gridGeometry = nil }
+            if columns > 0, reader.slice(5 * 8) == nil { return false }
+            gridColumns = columns
             guard let total = reader.double(),
                   let count = reader.count(), var positions = reader.slice(8 * count), var heights = reader.slice(8 * count),
                   let headers: [Int] = reader.items(minimum: 4, { $0.count() }) else { return false }
@@ -142,7 +134,6 @@ extension Element {
                       let sticky: [Int32] = reader.items(minimum: 4, { $0.count().flatMap(Int32.init(exactly:)) }) else { return false }
                 stickyNodes = sticky
                 lazyState.pageInstance = id
-                lazyState.pinsHeaders = pins != 0
                 if pins != 0 {
                     lazyState.headerPage = runtime.pageSession
                     lazyState.headerScroll = sequence(first: self, next: { $0.layoutParent }).first(where: { $0.kind.isScroll })
@@ -174,11 +165,6 @@ extension Element {
         guard let rendered else { return }
         self.rendered = rendered
         (needsLayout, subtreeNeedsLayout, awaitsMeasure) = (!measured, false, !measured)
-    }
-
-    package func lendSlot() -> () -> Void {
-        let (style, above) = (storedStyle, parent)
-        return { [unowned self] in (storedStyle, parent) = (style, above); invalidateLayout() }
     }
 
     package var styleCopy: Style { storedStyle }
@@ -287,7 +273,7 @@ extension LoomRustReader {
         return elements.first
     }
 
-    package mutating func readLeaf(into style: inout Style, keeping kept: LoomRustSpans? = nil, keepsRounding: Bool = false, inspecting: Bool = false, vectors: [LoomVector] = [], wire: ((Prop) -> Void)? = nil) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
+    package mutating func readLeaf(into style: inout Style, keepsRounding: Bool = false, inspecting: Bool = false, vectors: [LoomVector] = [], wire: ((Prop) -> Void)? = nil) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
         guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let own = count() else { return nil }
         for _ in 0 ..< own {
             guard let code = integer(2) else { return nil }
@@ -300,7 +286,7 @@ extension LoomRustReader {
                 if code == LoomNativeMotion.property { guard let motion = hostedMotion() else { return nil }; style.hostedMotion = StyleBox(motion); continue }
                 guard skipValue() else { return nil }; continue
             }
-            guard let v = key == .spans && kept != nil ? spans(kept!) : value() else { return nil }
+            guard let v = value() else { return nil }
             if key == .binding { style.apply(.value, v); if kind == .text || kind == .textField || kind.isFieldInput { style.apply(.text, v) } }
             else { style.apply(key, v, vectors: vectors) }
         }

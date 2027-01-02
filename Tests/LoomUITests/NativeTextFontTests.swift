@@ -22,21 +22,20 @@ final class NativeTextFontTests: XCTestCase {
     }
     """
 
-    private func mount(_ theme: LoomTheme, scale: CGFloat, documentSource: String? = nil) throws -> (LoomView, Window) {
+    private func mount(_ theme: LoomTheme, scale: CGFloat, documentSource: String? = nil) throws -> (LoomMacPageView, Window) {
         let document = try Document(data: LoomCompiler.compile(documentSource ?? source, trust: .app).encoded())
-        let view = LoomView(document: document, context: .init(theme: theme, localize: { $0 }), frame: frame, trust: .app, rendersInitially: false)
-        view.shapesOffMain = false
+        let view = openPage(document: document, context: .init(theme: theme, localize: { $0 }), frame: frame, trust: .app, rendersInitially: false)
         let window = Window(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.rasterScale = scale
         window.contentView = view
-        XCTAssertFalse(view.committed)
-        view.adoptBacking(of: window)
+        XCTAssertFalse(view.isCommitted)
+        _ = view.prepareScale(.init(percent: 100, backing: window.backingScaleFactor))
         view.updateNow()
-        XCTAssertTrue(view.committed)
+        XCTAssertTrue(view.isCommitted)
         return (view, window)
     }
 
-    private func box(_ view: LoomView, _ id: String) throws -> TextBox { try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: id))), id) }
+    private func box(_ view: LoomMacPageView, _ id: String) throws -> TextBox { try XCTUnwrap(view.element(id: id).map { view.text.box($0, maxWidth: $0.frame.width) }, id) }
 
     private func font(_ box: TextBox) throws -> String {
         let line = try XCTUnwrap(box.lines.first)
@@ -46,7 +45,7 @@ final class NativeTextFontTests: XCTestCase {
         return CTFontCopyPostScriptName(font) as String
     }
 
-    private func snapshot(_ view: LoomView, _ scale: CGFloat) throws -> Data {
+    private func snapshot(_ view: LoomMacPageView, _ scale: CGFloat) throws -> Data {
         view.layoutSubtreeIfNeeded()
         CATransaction.flush()
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(frame.width * scale), pixelsHigh: Int(frame.height * scale),
@@ -92,8 +91,7 @@ final class NativeTextFontTests: XCTestCase {
             .record(["text": .string("Heading: "), "color": .string("#ff0000ff")]),
             .record(["text": .string("A long colored preview that needs truncation"), "color": .string("#008000ff")])
         ])
-        let view = LoomView(document: document, context: context, initialState: ["spans": spans], frame: frame, trust: .app, rendersInitially: false)
-        view.shapesOffMain = false
+        let view = openPage(document: document, context: context, initialState: ["spans": spans], frame: frame, trust: .app, rendersInitially: false)
         view.updateNow()
 
         var ellipsis: UniChar = 0x2026
@@ -121,7 +119,7 @@ final class NativeTextFontTests: XCTestCase {
         XCTAssertEqual(spanColor.blueComponent, 0, accuracy: 0.01)
 
         theme.setNativeRichTruncationInk(NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1).cgColor, for: "nativeCaption")
-        view.theme = theme
+        view.replaceTheme(theme)
         view.updateNow()
         let explicitColor = try tokenColor()
         XCTAssertEqual(explicitColor.redComponent, 0, accuracy: 0.01)
@@ -140,9 +138,8 @@ final class NativeTextFontTests: XCTestCase {
             .record(["text": .string("You: "), "color": .string("#ff0000ff")]),
             .record(["text": .string("آخر تحديث في قائمة المواضيع ونتائج عمل الفريق"), "color": .string("#008000ff")])
         ])
-        let view = LoomView(document: document, context: .init(theme: theme, localize: { $0 }),
+        let view = openPage(document: document, context: .init(theme: theme, localize: { $0 }),
                             initialState: ["spans": spans], frame: frame, trust: .app, rendersInitially: false)
-        view.shapesOffMain = false
         view.updateNow()
         let caption = try box(view, "caption")
         let ink = NSColor.black.cgColor
@@ -257,7 +254,7 @@ final class NativeTextFontTests: XCTestCase {
         for (theme, expectedFont, scale) in appearances {
             window.rasterScale = scale
             view.viewDidChangeBackingProperties()
-            view.theme = theme
+            view.replaceTheme(theme)
             view.updateNow()
             XCTAssertTrue(view.runtime === runtime)
             XCTAssertTrue(view.element(id: "file") === file)

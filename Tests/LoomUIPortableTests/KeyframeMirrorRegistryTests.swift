@@ -92,6 +92,7 @@ final class KeyframeMirrorRegistryTests: XCTestCase {
         XCTAssertEqual(mirrors.map(\.id), ["a"])
     }
 
+    #if LOOM_PORTABLE
     func testThePageLimitsAMirrorByItsTrustAndForgetsItWithoutARemoval() throws {
         for (trust, limits) in [(LoomTrust.untrusted, (10.0, Float(100), 30.0)), (.app, (600, .infinity, 200))] {
             let source = "Rect().frame(width: 10, height: 10).keyframes(opacity: [1, 0], duration: 0.3).id(\"fade\")"
@@ -113,4 +114,5 @@ final class KeyframeMirrorRegistryTests: XCTestCase {
             XCTAssertEqual(target.applied.last?.options.maximumDuration, limits.0)
         }
     }
+    #endif
 }

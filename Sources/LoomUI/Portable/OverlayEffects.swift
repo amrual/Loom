@@ -66,7 +66,9 @@ protocol LoomOverlayEffectHost: LoomPageView {
     func finishOverlay(after duration: Double, _ work: @escaping () -> Void)
 }
 
+#if LOOM_PORTABLE
 extension LoomView: LoomOverlayEffectHost {}
+#endif
 
 extension LoomOverlayEffects {
     static let installed: Void = {
@@ -102,13 +104,6 @@ extension LoomOverlayEffectHost {
         return { send(then, []) }
     }
 
-    private func overlayPlace(_ value: Value) -> Value {
-        #if os(macOS) && !LOOM_PORTABLE
-        if self is LoomView, let id = value.asString { return pageRect(id: id, skipHidden: true).map(LoomDocumentModal.rectValue) ?? .null }
-        #endif
-        return value
-    }
-
     private func runOverlayEffect(_ name: String, _ plan: OverlayEffectPlan, then: @escaping () -> Void) -> Bool {
         guard let host = layer, let overlay = overlayLayer, overlay.count < OverlayEffectPlan.limit(for: trust), let effect = overlayEffects?(name, plan.frame.size) else { return false }
         let key = overlay.add(effect, plan, in: host.bounds, finish: then)
@@ -122,7 +117,7 @@ extension LoomOverlayEffectHost {
     func playOverlayEffect(_ name: String, at id: String, options: Value, call: LoomCall) {
         let then = Self.handler(options, call: call)
         updateNow()
-        guard let plan = OverlayEffectPlan(rowPage?.observe([.string("effectPlay"), overlayPlace(.string(id)), options, .bool(isRightToLeftLayout)])),
+        guard let plan = OverlayEffectPlan(rowPage?.observe([.string("effectPlay"), .string(id), options, .bool(isRightToLeftLayout)])),
               runOverlayEffect(name, plan, then: then) else { then(); return }
     }
 
@@ -130,7 +125,7 @@ extension LoomOverlayEffectHost {
         let then = Self.handler(options, call: call)
         updateNow()
         guard !(LoomStandardLibrary.reduceMotionOverride ?? LoomPlatformView.input.reducesMotion),
-              let plan = OverlayEffectPlan(rowPage?.observe([.string("effectFly"), overlayPlace(from), overlayPlace(.string(id)), options])), runOverlayEffect(name, plan, then: then) else { then(); return }
+              let plan = OverlayEffectPlan(rowPage?.observe([.string("effectFly"), from, .string(id), options])), runOverlayEffect(name, plan, then: then) else { then(); return }
     }
 }
 

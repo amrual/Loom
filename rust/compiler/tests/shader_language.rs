@@ -299,6 +299,11 @@ fn rejects_everything_outside_the_subset() {
         ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < min(int(u.time), 5000); i++) { a += 1; } return half4(a); }", "can run 5000"),
         ("LOOM_FILL(s) { return half4(any(position)); }", "any takes a bool vector"),
         ("LOOM_FILL(s) { return half4(any(position < float3(1))); }", "does not apply to float2 and float3"),
+        ("LOOM_FILL(s) { if (true == 1) { return half4(1); } return half4(0); }", "== does not apply to bool and int"),
+        ("LOOM_FILL(s) { if (1 == true) { return half4(1); } return half4(0); }", "== does not apply to int and bool"),
+        ("LOOM_FILL(s) { if (true != 0.0) { return half4(1); } return half4(0); }", "!= does not apply to bool and float"),
+        ("LOOM_FILL(s) { if (any(bool2(true) == float2(1))) { return half4(1); } return half4(0); }", "== does not apply to bool2 and float2"),
+        ("LOOM_FILL(s) { if (any(int2(1) != bool2(true))) { return half4(1); } return half4(0); }", "!= does not apply to int2 and bool2"),
         ("LOOM_FILL(s) { if (position < 1) { return half4(1); } return half4(0); }", "a condition is a bool; got bool2"),
         ("LOOM_FILL(s) { return half4(select(position, position, position.xyx < 1).x); }", "a bool2 for float2"),
         ("LOOM_FILL(s) { float a = 0; for (int i = 0; i < 2000; i++) { a += 1; } return half4(a); }", "at most 1024"),
@@ -338,6 +343,20 @@ fn rejects_everything_outside_the_subset() {
         let err = compile_shader(source, "s").expect_err(source);
         assert!(started.elapsed() < std::time::Duration::from_millis(200), "{source}");
         assert!(err.message.contains(expected), "{source}: {}", err.message);
+    }
+}
+
+#[test]
+fn compares_matching_bool_operands() {
+    for body in [
+        "if (true == false) { return half4(1); }",
+        "if (true != false) { return half4(1); }",
+        "if (any(bool2(true, false) == bool2(true, true))) { return half4(1); }",
+        "if (all(bool2(true) != false)) { return half4(1); }",
+        "if (any(true == bool2(true, false))) { return half4(1); }",
+    ] {
+        let source = format!("LOOM_FILL(s) {{ {body} return half4(0); }}");
+        compile_shader(&source, "s").unwrap_or_else(|e| panic!("{source}: {}", e.message));
     }
 }
 

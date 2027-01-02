@@ -174,7 +174,7 @@ fn tab_and_arrows_move_among_the_fields() {
         }
         screen.write("0");
     }
-    assert_eq!(screen.times(), ["11:12:0", "0:12:0", "0:0:0", "0:0:0", "0:0:0"]);
+    assert_eq!(screen.times(), ["11:12:0", "11:12:0", "0:12:0", "0:12:0", "0:0:0"]);
     assert_eq!(screen.name(), "0");
 }
 
@@ -244,7 +244,7 @@ fn tab_reaches_the_picker() {
     screen.press_key("escape");
     screen.traverse(true);
     screen.write("2");
-    assert_eq!(screen.times(), ["1:5", "2:5"]);
+    assert_eq!(screen.times(), ["9:1", "2:1"]);
     assert_eq!(screen.name(), "");
     for (modifiers, y) in [(".disabled(true)", 45.), (".hidden(true)", 15.)] {
         let mut screen = open_with(NINE, modifiers);
@@ -253,6 +253,20 @@ fn tab_reaches_the_picker() {
         screen.write("3");
         assert_eq!(screen.name(), "3", "{modifiers}");
         assert!(screen.times().is_empty(), "{modifiers}");
+    }
+}
+
+#[test]
+fn tab_goes_round_a_picker_that_is_the_only_stop() {
+    for (forward, expected) in [(true, [1, 2, 0, 1]), (false, [2, 1, 0, 2])] {
+        let mut screen = show(&format!("TimePicker(time: {NINE_AND_SECONDS}).frame(width: 120, height: 30)"));
+        screen.traverse(true);
+        for part in expected {
+            let drawn = screen.page.revision().unwrap();
+            screen.traverse(forward);
+            assert_ne!(screen.page.revision().unwrap(), drawn, "{forward} {part}");
+            assert_eq!(screen.fields().iter().position(|field| field.is_focused), Some(part), "{forward}");
+        }
     }
 }
 

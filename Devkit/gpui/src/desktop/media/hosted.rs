@@ -110,6 +110,16 @@ fn upload(id: u32, pixels: Pixmap, change: Option<[f32; 4]>) -> bool {
         s.last_ticket = ticket;
         media.host_ticket = ticket;
         media.size = (width, height);
+        #[cfg(feature = "redraw_log")]
+        {
+            let mut h = crate::desktop::redraw_log::hash_bytes(0xcbf2_9ce4_8422_2325u64, &id.to_le_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, &width.to_le_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, &height.to_le_bytes());
+            let bytes = pixels.bytes();
+            let sample = bytes.len().min(64);
+            h = crate::desktop::redraw_log::hash_bytes(h, &bytes[..sample]);
+            crate::desktop::redraw_log::picture_uploaded(h);
+        }
         media.replace_pixels(if shares { s.still_images.intern(pixels) } else { pixels });
         media.tick += 1;
         media.stamp = super::next_stamp();

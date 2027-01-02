@@ -1,3 +1,4 @@
+#if LOOM_PORTABLE
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -223,3 +224,4 @@ final class LoomViewSharedTests: XCTestCase {
         XCTAssertTrue(appView.bindLazyRowResources(to: appList, prepare: { _, _ in }, retire: { _ in }))
     }
 }
+#endif

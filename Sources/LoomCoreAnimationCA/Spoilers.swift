@@ -7,7 +7,6 @@ import LoomCore
 }
 
 public enum SpoilerDust {
-    package static let hideDuration = SpoilerDustPlan.fadeDuration
     package static let revealDuration = SpoilerDustPlan.fadeDuration
 
     package static let speckle: CGImage? = {
@@ -88,13 +87,5 @@ public enum SpoilerDust {
             (layer.speed, layer.timeOffset, layer.beginTime) = (1, 0, 0)
             layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
         }
-    }
-
-    package static func fade(_ layer: CALayer, from: Float, to: Float, duration: Double, curve: CAMediaTimingFunctionName) {
-        let a = CABasicAnimation("opacity", from: from, to: to, seconds: duration, curve: .init(name: curve))
-        a.isRemovedOnCompletion = false
-        a.fillMode = .forwards
-        layer.opacity = to
-        layer.add(a, forKey: "opacity")
     }
 }

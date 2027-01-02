@@ -54,6 +54,7 @@ impl Page {
             blurs: false,
             is_spoken: true,
             reduces_motion: true,
+            forbids_selection: false,
         };
         let (id, _) = loom_bridge::open_page(Opening {
             bytes: &bytes,

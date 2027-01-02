@@ -4,6 +4,7 @@ import LoomCore
 import LoomGeometry
 import LoomNavigation
 
+#if LOOM_PORTABLE
 public final class LoomNativeSlotRegistry {
     private final class Slot {
         let element: Element
@@ -22,8 +23,7 @@ public final class LoomNativeSlotRegistry {
 
         func takesUpdate(_ theme: LoomTheme) -> Bool {
             let stamp = LoomHostedStamp(style: element.styleStamp, theme: theme.identity, size: frame.size)
-            let refresh = LoomHostedRefresh(isStale: updated?.stamp != stamp, resizeOnly: false)
-            guard refresh.updates(place: element.kind == .media ? frame : nil, last: updated?.frame) else { return false }
+            guard element.kind != .media || updated?.stamp != stamp || updated?.frame != frame else { return false }
             updated = (stamp, frame)
             return true
         }
@@ -204,10 +204,24 @@ public final class LoomNativeSlotRegistry {
         if slot.host == nil { slot.setPlaying(false) }
     }
 }
+#endif
 
 package struct LoomPageSlots {
     struct CubeFace {
         let container: UInt64, index: Int, frame: CGRect, state: LoomCubeState
+    }
+    struct CubePresentation {
+        let reference: CGPoint, alpha: Double, pose: LoomTransform3D, visible: Bool, moving: Bool
+
+        init?(_ r: inout LoomRustReader) {
+            guard r.byte() == 0xC1, let flags = r.byte(), flags & 0xF8 == 0,
+                  let x = r.double(), let y = r.double(), let alpha = r.double(),
+                  x.isFinite, y.isFinite, alpha.isFinite, (0...1).contains(alpha) else { return nil }
+            let values = flags & 1 == 0 ? [] : (0..<16).compactMap { _ in r.double() }
+            guard r.isAtEnd, values.count == (flags & 1 == 0 ? 0 : 16), values.allSatisfy(\.isFinite),
+                  let pose = flags & 1 == 0 ? LoomTransform3D.identity : LoomTransform3D(loom: .list(values.map(Value.double))) else { return nil }
+            (reference, self.alpha, self.pose, visible, moving) = (CGPoint(x: x, y: y), alpha, pose, flags & 2 != 0, flags & 4 != 0)
+        }
     }
     struct Clip {
         enum Kind: UInt8 { case bounds, strip, scroll, host, page, detached, own }
@@ -215,7 +229,7 @@ package struct LoomPageSlots {
     }
     package struct Mount {
         var rank: Int; let element: Element, ancestors: [Element], scrolls: [(Element, ArraySlice<Int>)], clips: [Clip], opacity: Double
-        let pin: UInt64, flags: UInt8, level: Float, pathOpacity: Double?, pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, tracks: [LoomSlotTrack]
+        let pin: UInt64, flags: UInt8, level: Float, pathOpacity: Double?, pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, cubePresentation: CubePresentation?, tracks: [LoomSlotTrack]
         var isRaised: Bool { flags & 2 != 0 }
         var isAtRest: Bool { flags & 1 == 0 && pose == nil && tracks.allSatisfy { $0.kind == 9 } }
     }
@@ -233,9 +247,11 @@ package struct LoomPageSlots {
     }
 
     mutating func invalidate() { cursor = 0 }
-    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], controls: Bool = false, tracking: Bool = false, moving: Bool = false, presented: [(key: Int, element: Element)] = [], still: Set<UInt64> = [], follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
+    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], controls: Bool = false, tracking: Bool = false, moving: Bool = false, presented: [(key: Int, element: Element)] = [], still: Set<UInt64> = [], drawnFaces: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
         let same = page === source
-        guard var data = page.observe([.string(controls ? "mediaUpdates" : moving ? "movingMedia" : "mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls), .list(presented.map { .int($0.key) }), .bool(false), .list(still.map { .int(Int(truncatingIfNeeded: $0)) })]),
+        var request: [Value] = [.string(controls ? "mediaUpdates" : moving ? "movingMedia" : "mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls), .list(presented.map { .int($0.key) }), .bool(false), .list(still.map { .int(Int(truncatingIfNeeded: $0)) })]
+        if drawnFaces { guard controls else { return nil }; request.append(.bool(true)) }
+        guard var data = page.observe(request),
               let next = data.integer(8), let count = data.count(), let released = data.count() else { return nil }
         (edits, movesOnly) = (tracking && same && released != Int(UInt32.max) ? [] : nil, released == 0)
         if same, next == cursor, count == 0, released == 0, data.isAtEnd { return false }
@@ -261,7 +277,7 @@ package struct LoomPageSlots {
             stale.remove(id)
             if kind == .textField, r.isAtEnd { fields[id] = rank; continue }
             guard let index = r.count(), let pin = r.integer(8), let frame = r.rect(), let opacity = r.double(), let flags = r.byte(), let own = r.counts(), let count = r.count() else { return nil }
-            var chain: [Element] = [], clips: [Clip] = [], scrolls: [(Element, ArraySlice<Int>)] = [], style = Style(), pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, tracks: [LoomSlotTrack] = []
+            var chain: [Element] = [], clips: [Clip] = [], scrolls: [(Element, ArraySlice<Int>)] = [], style = Style(), pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, cubePresentation: CubePresentation?, tracks: [LoomSlotTrack] = []
             for _ in 0..<count {
                 guard let tag = r.byte() else { return nil }
                 if tag == 3 {
@@ -304,8 +320,13 @@ package struct LoomPageSlots {
             guard let still = r.double(), let level = r.double(), let locals = r.values(), let size = r.count(), var props = r.slice(size),
                   let leaf = props.readLeaf(into: &style, keepsRounding: true, wire: { wires.append($0) }), leaf.kind == kind else { return nil }
             if !r.isAtEnd {
-                guard let container = r.integer(8), let side = r.count(), let bounds = r.rect(), let state = r.value().flatMap(LoomCubeState.init), r.isAtEnd else { return nil }
-                cube = CubeFace(container: container, index: side, frame: bounds, state: state)
+                if drawnFaces {
+                    guard let presentation = CubePresentation(&r) else { return nil }
+                    cubePresentation = presentation
+                } else {
+                    guard let container = r.integer(8), let side = r.count(), let bounds = r.rect(), let state = r.value().flatMap(LoomCubeState.init), r.isAtEnd else { return nil }
+                    cube = CubeFace(container: container, index: side, frame: bounds, state: state)
+                }
             }
             if kind == .media && scale != 1 { style.apply(.anchor, .null) }
             if document.hasScrollPaths { style.apply(.scrollPath, .null) }
@@ -318,7 +339,7 @@ package struct LoomPageSlots {
             let e = Element.hostedTarget(former, node: Int32(index), props: wires, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: kind)
             e.adoptSlot(frame, under: chain.first); scrolls.append((e, own[...]))
             edits?.append(e)
-            mounts[id] = Mount(rank: rank, element: e, ancestors: chain, scrolls: scrolls, clips: clips, opacity: opacity, pin: pin, flags: flags, level: Float(level), pathOpacity: hasPath ? faded : nil, pose: pose, slide: slide, cube: cube, tracks: tracks)
+            mounts[id] = Mount(rank: rank, element: e, ancestors: chain, scrolls: scrolls, clips: clips, opacity: opacity, pin: pin, flags: flags, level: Float(level), pathOpacity: hasPath ? faded : nil, pose: pose, slide: slide, cube: cube, cubePresentation: cubePresentation, tracks: tracks)
         }
         guard data.isAtEnd else { return nil }
         for id in stale { if let old = mounts.removeValue(forKey: id) { remove(old.element) } }

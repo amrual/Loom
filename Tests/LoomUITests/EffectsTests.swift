@@ -5,17 +5,17 @@ import XCTest
 @testable import LoomUI
 
 final class EffectsTests: XCTestCase {
-    func render(_ source: String, images: [String: CGImage] = [:]) throws -> (LoomView, NSWindow) {
+    func render(_ source: String, images: [String: CGImage] = [:]) throws -> (LoomMacPageView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         var theme = LoomTheme.light
         theme.images = { images[$0] }
-        let view = LoomView(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let view = openPage(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }
 
-    func layer(_ view: LoomView, id: String) throws -> LoomLayer {
+    func layer(_ view: LoomMacPageView, id: String) throws -> LoomLayer {
         try XCTUnwrap(element(view, id: id).renderObject as? LoomLayer)
     }
 
@@ -150,7 +150,7 @@ final class EffectsTests: XCTestCase {
     func testAProtectedViewIsHiddenUntilItsCaptureMaskArrivesAndKeepsItsShape() throws {
         guard LoomCaptureMask.isAvailable else { throw XCTSkip("capture masks need macOS 10.15") }
         for shape in ["cornerRadius(topLeading: 16, topTrailing: 4).clip()", "mask { Circle().fill(\"red\") }"] {
-            let view = LoomView(document: try LoomCompiler.compile("""
+            let view = openPage(document: try LoomCompiler.compile("""
             ZStack { ZStack { Rect().fill("red").frame(width: 80, height: 60) }.\(shape).preventsCapture().frame(width: 40, height: 40).id("photo") }
             """), frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app, rendersInitially: false)
             view.updateNow()
@@ -166,8 +166,8 @@ final class EffectsTests: XCTestCase {
 }
 
 final class EffectMotionTests: LoomUITestCase {
-    private func render(_ box: String, onScreen: Bool = false) throws -> LoomView {
-        let view = try loomView("""
+    private func render(_ box: String, onScreen: Bool = false) throws -> LoomMacPageView {
+        let view = try openPage("""
         state on = false
         ZStack(alignment: .topLeading) { \(box).animation(duration: 1, curve: "linear").id("box") }
         """, width: 200, height: 100, trust: .app)
@@ -179,11 +179,11 @@ final class EffectMotionTests: LoomUITestCase {
         return view
     }
 
-    private func layer(_ view: LoomView) throws -> LoomLayer {
+    private func layer(_ view: LoomMacPageView) throws -> LoomLayer {
         try XCTUnwrap(view.element(id: "box")?.renderObject as? LoomLayer)
     }
 
-    private func turn(_ view: LoomView, on: Bool = true) {
+    private func turn(_ view: LoomMacPageView, on: Bool = true) {
         set(view, "on", .bool(on))
     }
 
@@ -231,7 +231,7 @@ final class EffectMotionTests: LoomUITestCase {
     }
 
     func testTheShadowOfAListRowGrowsTogetherWithTheRow() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state on = false
         ScrollView { List { VStack { Rect().frame(width: 10, height: on ? 60 : 20); if on { Rect().frame(width: 5, height: 5) } }.fillWidth().background("yellow").shadow(6).id("box") } }
         """, width: 200, height: 100, trust: .app)
@@ -269,7 +269,7 @@ final class EffectMotionTests: LoomUITestCase {
     }
 
     func testAMatchedGradientGrowsOutOfTheOldView() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state on = false
         ZStack(alignment: .topLeading) {
             if on {

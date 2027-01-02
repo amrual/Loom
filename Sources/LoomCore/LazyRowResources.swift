@@ -35,12 +35,11 @@ final class LazyRowResources {
     var bindings: [ObjectIdentifier: Binding] = [:]
     var pageLists: [Int32: Binding] = [:]
     var pageRows: [UInt64: Lease] = [:]
-    var removals: [ObjectIdentifier: Element] = [:]
     var recycled: [Lease] = []
     var preparing = false
     var retiringBatches = 0
 
-    var awaitsRetirement: Bool { !removals.isEmpty || !recycled.isEmpty }
+    var awaitsRetirement: Bool { !recycled.isEmpty }
     var isActive: Bool { !bindings.isEmpty || !pageLists.isEmpty || !pageRows.isEmpty || awaitsRetirement || retiringBatches > 0 }
 
     func prepare(_ id: UInt64, binding: Binding, key: Value, item: Value) {
@@ -52,18 +51,9 @@ final class LazyRowResources {
         preparing = false
     }
 
-    func detach(_ root: Element) {
-        var bound = sequence(first: root, next: { $0.parent }).contains { bindings[ObjectIdentifier($0)] != nil }
-        root.forEachInSubtree { element in
-            if element.isLazy, self.bindings.removeValue(forKey: ObjectIdentifier(element)) != nil { bound = true }
-        }
-        if bound { removals[ObjectIdentifier(root)] = root }
-    }
-
-    func takeRetiring(_ removed: [Element]) -> [Lease] {
+    func takeRetiring() -> [Lease] {
         var leases: [Lease] = []
         swap(&leases, &recycled)
-        for root in removed { removals.removeValue(forKey: ObjectIdentifier(root)) }
         return leases
     }
 }
@@ -77,9 +67,9 @@ package final class LoomLazyRowRetirement<Request> {
 
     package var isRetiring: Bool { depth > 0 }
 
-    package func retire(_ removed: [Element], from runtime: LoomRustSession) {
+    package func retire(from runtime: LoomRustSession) {
         depth += 1
-        runtime.finishLazyRowRemovals(removed)
+        runtime.finishLazyRowRemovals()
         depth -= 1
     }
 

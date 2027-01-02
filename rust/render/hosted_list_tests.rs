@@ -578,7 +578,7 @@ fn the_ring_of_the_keyboard_focus_is_drawn() {
         }
     "##;
     let acts = [
-        Rest, TAB, Rest, key("space"), TAB, Rest, key("enter"), Rest, TAB, TAB, key("space"), Rest, TAB, key("right"), key("right"), Rest, BACK, BACK, Call("lock"), Rest,
+        Rest, TAB, Rest, key("space"), TAB, Rest, key("enter"), Rest, BACK, TAB, key("space"), Rest, TAB, key("right"), key("right"), Rest, BACK, BACK, Call("lock"), Rest,
         TAB, BACK, BACK, Call("hide"), TAB, Rest, Call("hide"), Rest, TAB, key("escape"), Rest, TAB, Click(200., 230.), Rest, TAB, Rest,
     ];
     compare_keys("testTheRingOfTheKeyboardFocusIsDrawnByRustAsInSwift", &[(page, &acts, 0), (page, &acts, RIGHT_TO_LEFT)]);

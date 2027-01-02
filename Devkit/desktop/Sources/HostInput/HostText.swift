@@ -1,4 +1,4 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Linux) || os(Windows)
 import CLoomHost
 import Foundation
 

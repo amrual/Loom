@@ -61,6 +61,7 @@ pub struct View {
     pub blurs: bool,
     pub is_spoken: bool,
     pub reduces_motion: bool,
+    pub forbids_selection: bool,
 }
 
 impl View {
@@ -77,7 +78,10 @@ impl View {
         const NO_BLUR: i64 = 1 << 16;
         const CAPTURES: i64 = 1 << 18;
         const DRAWS_EFFECTS: i64 = 1 << 22;
-        const SHOWN: i64 = LOOKS_AHEAD | RENDERS_FRAMES | DRAWS_EFFECTS;
+        const BEHIND: i64 = 1 << 26;
+        const FORBIDS_SELECTION: i64 = 1 << 29;
+        const GUARDS_PRIVATE: i64 = 1 << 30;
+        const SHOWN: i64 = LOOKS_AHEAD | RENDERS_FRAMES | DRAWS_EFFECTS | GUARDS_PRIVATE;
         let told = [
             (self.is_dark, 1),
             (self.is_right_to_left, RIGHT_TO_LEFT),
@@ -87,8 +91,10 @@ impl View {
             (self.is_capturing, CAPTURES),
             (self.is_active, APP_ACTIVE),
             (!self.is_key, NOT_KEY),
+            (!self.is_key, BEHIND),
             (self.reduces_transparency, REDUCES_TRANSPARENCY),
             (!self.blurs, NO_BLUR),
+            (self.forbids_selection, FORBIDS_SELECTION),
         ];
         let flags = told.iter().filter(|(is_on, _)| *is_on).fold(SHOWN, |flags, (_, flag)| flags | flag);
         let [width, height] = self.size.map(Input::Double);
@@ -429,6 +435,10 @@ pub fn spoken_items(id: u64, reads_sensitive: bool, area: loom_runtime::model::F
 pub fn act_on_spoken(id: u64, revision: u64, part: u32, request: &[Input<'_>]) -> bool {
     const TOLD: u32 = 14;
     lead(id, || told(interaction::act_on_page(id, revision, part, TOLD, Some(Asked::Tree(Input::List(request)))))).is_some()
+}
+
+pub fn selected_identities(id: u64) -> Vec<u64> {
+    with_live(id, |live| Some(live.selected_identities())).unwrap_or_default()
 }
 
 pub fn selected_text(id: u64) -> Option<String> {

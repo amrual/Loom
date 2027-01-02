@@ -236,7 +236,7 @@ impl Submesh<'_> {
         if normals.len() == n {
             for v in &mut normals {
                 let l = length(*v);
-                *v = if l > 1e-6 {
+                *v = if l > 1e-6 && l.is_finite() {
                     v.map(|x| x / l)
                 } else {
                     [0., 1., 0.]

@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.88"
 publish = false
 
+[features]
+redraw_log = []
+
 [dependencies]
 loom-strings = { path = "../strings" }
 

@@ -5,8 +5,8 @@ import LoomCoreAnimation
 enum LoomFrameCommit {
     static var transaction = LoomAnimationTransaction()
     private static var batches = 0, depth = 0
-    private static var drainScheduled = false, stepped = false, refreshesShaders = false
-    private static var deliveries: [() -> Void] = [], hostWork: [() -> Void] = [], frameWork: [() -> Void] = []
+    private static var drainScheduled = false
+    private static var deliveries: [() -> Void] = [], hostWork: [() -> Void] = []
     private typealias Timed = (due: Double, needed: () -> Bool, work: () -> Void)
     private static var timed: [Timed] = []
     private static var nextDue = Double.infinity
@@ -14,7 +14,7 @@ enum LoomFrameCommit {
     static var shaderContentsChanged: (() -> Void)?
 
     static var defers: Bool { batches > 0 }
-    static var hasPending: Bool { !frameWork.isEmpty || !hostWork.isEmpty || !deliveries.isEmpty }
+    static var hasPending: Bool { !hostWork.isEmpty || !deliveries.isEmpty }
     static var queuesHostWork: Bool { Thread.isMainThread && (!hostWork.isEmpty || (defers && depth == 0)) }
 
     static func waitsForFrame() -> Bool { defers || (depth == 0 && Thread.isMainThread && LoomFrameClock.requestFrame()) }
@@ -33,7 +33,6 @@ enum LoomFrameCommit {
         let due = timed, first = nextDue
         timed = []
         nextDue = .infinity
-        LoomRetiredContents.releaseLater()
         let held = retired.takeAll()
         if !held.isEmpty { DispatchQueue.main.async { withExtendedLifetime(held) {} } }
         if pending || first <= LoomHostClock.now, LoomFrameClock.requestFrame() {
@@ -54,16 +53,14 @@ enum LoomFrameCommit {
         }
     }
 
-    static func deliver(refreshingShaders: Bool = false, _ action: @escaping () -> Void) {
+    static func deliver(_ action: @escaping () -> Void) {
         if defers || !deliveries.isEmpty || (waitsForFrame() && (defers || !deliveries.isEmpty)) {
-            if refreshingShaders { refreshesShaders = true }
             deliveries.append(action)
             return
         }
         LoomLayerTransaction.begin(animated: false)
         action()
         LoomLayerTransaction.commit()
-        if refreshingShaders { shaderContentsChanged?() }
     }
 
     static func perform(_ action: @escaping () -> Void) {
@@ -79,13 +76,6 @@ enum LoomFrameCommit {
         let now = LoomHostClock.now
         let outlived = transaction.targetTime.map { retired.turn(to: $0, now: now) } ?? retired.turnIfStalled(now: now)
         withExtendedLifetime(outlived) {}
-    }
-
-    static func deferWork(requestsFrame: Bool = true, _ work: @escaping () -> Void) -> Bool {
-        if requestsFrame && !waitsForFrame() { return false }
-        guard defers else { return false }
-        frameWork.append(work)
-        return true
     }
 
     static func afterAnimations(on layer: LoomAnimatedLayer, keys: [String], again: Bool = false, _ work: @escaping () -> Void) {
@@ -152,8 +142,6 @@ enum LoomFrameCommit {
         depth += 1
         defer { depth -= 1 }
         guard topLevel else { return step() }
-        stepped = true
-        LoomRetiredContents.release()
         LoomLayerTransaction.joinRunLoopCommit()
         releaseRetired()
         guard bracket || pending else { return step() }
@@ -163,49 +151,16 @@ enum LoomFrameCommit {
         LoomLayerTransaction.commit()
     }
 
-    static func tick(active: Bool, _ step: () -> Void) {
-        defer { stepped = false }
-        if active || (!stepped && hasPending) { frame(bracket: true, step) } else { step() }
-    }
-
     private static func drain() {
         runDueWork()
-        let frame = frameWork
-        frameWork = []
-        for work in frame { work() }
         let host = hostWork
         hostWork = []
         for work in host { work() }
         guard !deliveries.isEmpty else { return }
-        let batch = deliveries, refresh = refreshesShaders
+        let batch = deliveries
         deliveries = []
-        refreshesShaders = false
         LoomLayerTransaction.begin(animated: false)
         for action in batch { action() }
         LoomLayerTransaction.commit()
-        if refresh { shaderContentsChanged?() }
-    }
-}
-
-enum LoomRetiredContents {
-    private static var retired: [Any] = []
-    private static var hopScheduled = false
-    private static let queue = DispatchQueue(label: "loom.retired-contents", qos: .userInteractive)
-
-    static func releaseLater() {
-        guard !retired.isEmpty, !hopScheduled else { return }
-        hopScheduled = true
-        DispatchQueue.main.async {
-            hopScheduled = false
-            release()
-        }
-    }
-
-    static func release() {
-        guard !retired.isEmpty else { return }
-        var taken: [Any] = []
-        swap(&taken, &retired)
-        let released = taken
-        queue.async { withExtendedLifetime(released) {} }
     }
 }

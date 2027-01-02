@@ -2042,7 +2042,7 @@ fn a_picture_fades_out_inside_a_stretched_stack() {
 #[test]
 fn a_picture_that_leaves_stays_under_what_was_above_it() {
     use loom_render::runtime::PageEvent;
-    use media::named_pictures::{HostPicture, loom_host_page_media_source};
+    use media::named_pictures::HostPicture;
     thread_local! { static CAT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
     extern "C" fn cat(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         HostPicture { id: CAT.get(), width: 2., height: 2., ..Default::default() }
@@ -2052,7 +2052,7 @@ fn a_picture_that_leaves_stays_under_what_was_above_it() {
     let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
     let decoded = resources::DecodedPicture::rgba(2, 2, &[255; 16]).unwrap();
     CAT.set(decoded.handle().unwrap());
-    loom_host_page_media_source(Some(cat));
+    super::super::desktop_page::loom_host_page_media_source(None, None, None, None, Some(cat), None);
     let mut host = NativeHost::default();
     let surface = PageSurface { viewport: Size { width: 64., height: 64. }, ..Default::default() };
     let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
@@ -2078,14 +2078,14 @@ fn a_picture_that_leaves_stays_under_what_was_above_it() {
         widths(0., &[], &mut missing),
         widths(0.1, &[PageEvent::Handler("hide", &[])], &mut missing),
     ];
-    loom_host_page_media_source(None);
+    super::super::desktop_page::loom_host_page_media_source(None, None, None, None, None, None);
     assert_eq!(seen, [[40., 30., 20.]; 2]);
     assert!(missing.is_empty());
 
     CAT.set(0);
-    loom_host_page_media_source(Some(cat));
+    super::super::desktop_page::loom_host_page_media_source(None, None, None, None, Some(cat), None);
     let _ = widths(0.2, &[], &mut missing);
-    loom_host_page_media_source(None);
+    super::super::desktop_page::loom_host_page_media_source(None, None, None, None, None, None);
     assert_eq!(missing, ["cat"]);
 }
 
@@ -4584,7 +4584,7 @@ fn a_picture_plays_on_under_the_opacity_blend_blur_and_corners_of_a_view_that_le
 
 fn leaving_pictures(scale: f32) {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
-    use media::named_pictures::{HostPicture, loom_host_page_media_source};
+    use media::named_pictures::HostPicture;
     use safer_ffi::prelude::char_p;
     use std::cell::Cell;
 
@@ -4604,7 +4604,7 @@ fn leaving_pictures(scale: f32) {
     let filled = |color: [u8; 4]| resources::DecodedPicture::rgba(2, 2, &color.repeat(4)).unwrap();
     let pictures = [filled([255, 0, 0, 255]), filled([0, 0, 255, 255])];
     let [red, blue] = pictures.each_ref().map(|picture| picture.handle().unwrap());
-    loom_host_page_media_source(Some(answer));
+    super::super::desktop_page::loom_host_page_media_source(None, None, None, None, Some(answer), None);
     let mut shown = |is_shown, handle, now| {
         HANDLE.set(handle);
         surface.now = now;
@@ -4622,7 +4622,7 @@ fn leaving_pictures(scale: f32) {
     assert_eq!(shown(true, red, 1.), ["red"; 5]);
     assert_eq!(shown(false, red, 2.), ["red"; 5]);
     assert_eq!(shown(false, blue, 2.5), ["blue"; 5], "plain, opacity, blend, blur, corners, {scale}x");
-    loom_host_page_media_source(None);
+    super::super::desktop_page::loom_host_page_media_source(None, None, None, None, None, None);
 }
 
 #[test]

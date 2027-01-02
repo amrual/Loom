@@ -85,6 +85,8 @@ mod desktop_page;
 #[cfg(all(test, feature = "capture"))]
 pub(crate) use desktop_page::desktop_text::{loom_host_page_inline_media, loom_host_page_inline_reply};
 pub(crate) use desktop_page::{DesktopPages, Placing, Split, answer_pages};
+#[cfg(test)]
+pub(crate) use desktop_page::answer_text_query;
 #[cfg(all(test, feature = "capture"))]
 use desktop_page::DesktopPage;
 pub use desktop_page::{OwnModels, page_styles, set_own_models};
@@ -282,6 +284,8 @@ impl Presenter {
         if self.last == Some((surface, revision)) {
             return Ok(Damage::None);
         }
+        #[cfg(feature = "redraw_log")]
+        let _span_update = crate::desktop::redraw_log::span(crate::desktop::redraw_log::StageKind::Update);
         text::install(window.text_system().clone());
         media::sweep(app, window);
         let damage = self.update(surface, revision, list);
@@ -335,6 +339,8 @@ impl Presenter {
         if self.last == Some((surface, revision)) {
             return Ok(Damage::None);
         }
+        #[cfg(feature = "redraw_log")]
+        let _span_update = crate::desktop::redraw_log::span(crate::desktop::redraw_log::StageKind::Update);
         surface.validate()?;
         let list = list.into();
         self.recovery.omitted.clear();

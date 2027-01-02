@@ -90,6 +90,7 @@ extension LoomInteractionHost {
     }
 }
 
+#if LOOM_PORTABLE
 public extension LoomView {
     func snapshot(id: String, scale: CGFloat? = nil) -> LoomPixelImage? {
         #if os(macOS) && !LOOM_PORTABLE
@@ -106,3 +107,4 @@ public extension LoomView {
         return interactionSnapshot(id: id, scale: scale)
     }
 }
+#endif

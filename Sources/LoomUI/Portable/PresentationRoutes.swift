@@ -26,13 +26,11 @@ extension LoomPresentationPlan {
     }
 }
 
+#if LOOM_PORTABLE
 extension LoomPresentationHost {
     func foreground(at point: CGPoint) -> Bool? {
         guard let owner, let element, let page = owner.presentedPage,
               let route = owner.presentationRoutes[ObjectIdentifier(element)], route.host === self, route.element === element else { return nil }
-        #if !LOOM_PORTABLE
-        guard owner.rustPage?.presents(self) == true else { return nil }
-        #endif
         var paths = [ObjectIdentifier: [Value]]()
         let target: Value
         if let mounted = route.mounted {
@@ -84,3 +82,4 @@ extension LoomView {
 
     public func layoutFrame(of element: Element) -> CGRect { element.layoutFrameInRoot }
 }
+#endif

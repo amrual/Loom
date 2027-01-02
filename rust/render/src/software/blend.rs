@@ -9,10 +9,38 @@ use crate::{
     picture_layer::PictureLayer,
 };
 use loom_pixels::Area;
+use std::sync::LazyLock;
 
 type Rgb = [f32; 3];
 
 const TINY: f32 = 1e-6;
+const ENCODE_THRESHOLD: f32 = 0.003_130_8;
+const ENCODE_SHIFT: u32 = 14;
+const ENCODE_BASE: u32 = ENCODE_THRESHOLD.to_bits() >> ENCODE_SHIFT;
+const ENCODE_TOP: u32 = 1.0_f32.to_bits() >> ENCODE_SHIFT;
+const ENCODE_MARGIN: f32 = 0.001;
+
+static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| {
+    std::array::from_fn(|i| decode_value(i as f32 / 255.))
+});
+
+static ENCODE_BYTE: LazyLock<Box<[u8]>> = LazyLock::new(|| {
+    (ENCODE_BASE..=ENCODE_TOP)
+        .map(|bucket| {
+            let lo = f32::from_bits(bucket << ENCODE_SHIFT).clamp(ENCODE_THRESHOLD, 1.);
+            let hi = f32::from_bits(((bucket + 1) << ENCODE_SHIFT) - 1).clamp(ENCODE_THRESHOLD, 1.);
+            let a = encode_value(lo).clamp(0., 1.) * 255. + 0.5;
+            let b = encode_value(hi).clamp(0., 1.) * 255. + 0.5;
+            let ba = a as u8;
+            let bb = b as u8;
+            if ba == bb && ba > 0 && a.fract() >= ENCODE_MARGIN && b.fract() <= 1. - ENCODE_MARGIN {
+                ba
+            } else {
+                0
+            }
+        })
+        .collect()
+});
 
 fn each(f: impl Fn(usize) -> f32) -> Rgb {
     [f(0), f(1), f(2)]
@@ -93,24 +121,72 @@ fn mixed(mode: u32, b: Rgb, s: Rgb, image: bool) -> Rgb {
     }
 }
 
+fn decode_value(v: f32) -> f32 {
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+
+fn encode_value(v: f32) -> f32 {
+    if v <= ENCODE_THRESHOLD { v * 12.92 } else { 1.055 * v.max(0.).powf(1. / 2.4) - 0.055 }
+}
+
 fn decode(c: Rgb) -> Rgb {
-    c.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) })
+    c.map(decode_value)
 }
 
 fn encode(c: Rgb) -> Rgb {
-    c.map(|v| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.max(0.).powf(1. / 2.4) - 0.055 })
+    c.map(encode_value)
+}
+
+#[inline(always)]
+fn decode_opaque(pixel: [u8; 4], table: &[f32; 256]) -> Rgb {
+    [
+        table[usize::from(pixel[0])],
+        table[usize::from(pixel[1])],
+        table[usize::from(pixel[2])],
+    ]
+}
+
+#[inline(always)]
+fn encode_level(value: f32, table: &[u8]) -> u8 {
+    if value <= ENCODE_THRESHOLD {
+        return level(value * 12.92);
+    }
+    if value >= 1. {
+        return 255;
+    }
+    let idx = (value.to_bits() >> ENCODE_SHIFT).wrapping_sub(ENCODE_BASE) as usize;
+    if let Some(&byte) = table.get(idx)
+        && byte != 0
+    {
+        return byte;
+    }
+    level(1.055 * value.powf(1. / 2.4) - 0.055)
 }
 
 /// `over` of the shader: the premultiplied pixel `below` and the straight
 /// colour `color` with its alpha, blended by `mode`.
 fn over(mode: u32, image: bool, below: [f32; 4], color: [f32; 4], area: f32) -> [f32; 4] {
+    over_with_top(mode, image, below, color, area, None)
+}
+
+fn over_with_top(
+    mode: u32,
+    image: bool,
+    below: [f32; 4],
+    color: [f32; 4],
+    area: f32,
+    top_decoded: Option<Rgb>,
+) -> [f32; 4] {
     let ba = below[3];
     let mut base = [below[0], below[1], below[2]].map(|v| (v / ba.max(TINY)).clamp(0., 1.));
-    let mut top = [color[0], color[1], color[2]].map(|v| v.clamp(0., 1.));
+    let mut top = top_decoded
+        .unwrap_or_else(|| [color[0], color[1], color[2]].map(|v| v.clamp(0., 1.)));
     let opaque = ba > 0.999;
     if image {
         base = decode(base);
-        top = decode(top);
+        if top_decoded.is_none() {
+            top = decode(top);
+        }
     }
     let mut out = mixed(mode, base, top, image);
     if image {
@@ -126,7 +202,9 @@ fn over(mode: u32, image: bool, below: [f32; 4], color: [f32; 4], area: f32) -> 
     }
     if image {
         out = encode(out.map(|v| v.clamp(0., 1.)));
-        top = encode(top);
+        if !opaque {
+            top = encode(top);
+        }
     }
     out = out.map(|v| v.clamp(0., 1.));
     if opaque {
@@ -154,6 +232,32 @@ fn level(value: f32) -> u8 {
 fn blend_pixel(mode: u32, linear: bool, below: [u8; 4], drawn: [u8; 4]) -> [u8; 4] {
     if drawn[3] == 0 {
         return below;
+    }
+    if linear {
+        let linear_lut = &*LINEAR;
+        if below[3] == 255 {
+            let base = decode_opaque(below, linear_lut);
+            let alpha = f32::from(drawn[3]) / 255.;
+            let top = if drawn[3] == 255 {
+                decode_opaque(drawn, linear_lut)
+            } else {
+                decode([0, 1, 2].map(|i| ((f32::from(drawn[i]) / 255.) / alpha).clamp(0., 1.)))
+            };
+            let low = if mode == 7 || mode == 16 { 0. } else { -1e6 };
+            let out = mixed(mode, base, top, true).map(|v| v.clamp(low, 1.));
+            let encode_tbl = &*ENCODE_BYTE;
+            let rgb = each(|i| base[i] + (out[i] - base[i]) * alpha)
+                .map(|v| encode_level(v.clamp(0., 1.), encode_tbl));
+            return [rgb[0], rgb[1], rgb[2], 255];
+        }
+        if drawn[3] == 255 {
+            let read = |pixel: [u8; 4]| pixel.map(|channel| f32::from(channel) / 255.);
+            let below_f = read(below);
+            let straight = [0., 0., 0., 1.];
+            let top = over_with_top(mode, true, below_f, straight, 1., Some(decode_opaque(drawn, linear_lut)));
+            let pixel = std::array::from_fn::<f32, 4, _>(|i| top[i] + below_f[i] * (1. - top[3])).map(level);
+            return if pixel[3] == 0 { [0; 4] } else { pixel };
+        }
     }
     let read = |pixel: [u8; 4]| pixel.map(|channel| f32::from(channel) / 255.);
     let pixel = mix(mode, linear, read(below), read(drawn), 1.).map(level);
@@ -253,6 +357,59 @@ mod tests {
                 expected.ink().canvas_mut().replace(&area, made.ink().canvas());
                 base.ink().canvas_mut().combine_pixels(&area, source.ink().canvas(), |a,b| blend_pixel(mode, linear, a, b));
                 assert_eq!(base.bgra(), expected.bgra(), "mode {mode}, linear {linear}");
+            }
+        }
+    }
+
+    #[test]
+    fn linear_blend_lut_matches_reference_across_modes_and_edges() {
+        let table = &*ENCODE_BYTE;
+        for &v in &[
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            0.,
+            -0.,
+            f32::MIN_POSITIVE,
+            1e-40,
+            -1.,
+            2.,
+            ENCODE_THRESHOLD,
+            ENCODE_THRESHOLD.next_down(),
+            ENCODE_THRESHOLD.next_up(),
+            1.0_f32.next_down(),
+            1.,
+            1.0_f32.next_up(),
+        ] {
+            assert_eq!(encode_level(v, table), level(encode_value(v)), "value {v}");
+        }
+        for i in 0..=4096 {
+            let v = i as f32 / 4096.;
+            assert_eq!(encode_level(v, table), level(encode_value(v)), "sample {v}");
+        }
+        let samples: [[u8; 4]; 8] = [
+            [0, 0, 0, 255],
+            [255, 255, 255, 255],
+            [1, 128, 254, 255],
+            [10, 80, 200, 255],
+            [0, 0, 0, 0],
+            [10, 40, 80, 128],
+            [120, 60, 30, 200],
+            [1, 0, 1, 1],
+        ];
+        for mode in 1..=19 {
+            for &below in &samples {
+                for &drawn in &samples {
+                    let actual = blend_pixel(mode, true, below, drawn);
+                    let expected = if drawn[3] == 0 {
+                        below
+                    } else {
+                        let read = |p: [u8; 4]| p.map(|c| f32::from(c) / 255.);
+                        let px = mix(mode, true, read(below), read(drawn), 1.).map(level);
+                        if px[3] == 0 { [0; 4] } else { px }
+                    };
+                    assert_eq!(actual, expected, "mode {mode} below {below:?} drawn {drawn:?}");
+                }
             }
         }
     }

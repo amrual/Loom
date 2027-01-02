@@ -93,16 +93,9 @@ final class LoomShaderTextures {
     private func textureLayer(_ id: String, in view: any LoomPageView, for state: LoomShaderState) -> CALayer? {
         let consumer = state.owner?.owner
         let direct = (view as? LoomMacPageView)?.session.handle
-        let legacy = view as? LoomView, session = legacy?.runtime.pageSession
-        if let legacy {
-            guard let session else {
-                return LoomElementTexture.source(id, for: consumer, in: legacy.runtime.root).flatMap(legacy.attachmentLayer(for:))
-            }
-            guard let page = legacy.rustPage, page.isLive, session.owner === page else { return nil }
-        } else if direct == nil { return nil }
         let request = LoomRustPacket(.list([.string("textureSource"), .string(id), .string(consumer?.style.id ?? "")]))
-        guard let layer = view.attachmentLayer(id: id), (direct ?? session?.handle)?.nativeState(request.bytes) == 0 else { return nil }
-        if let target = state.owner ?? (legacy == nil ? nil : consumer?.appKitLayer),
+        guard let layer = view.attachmentLayer(id: id), direct?.nativeState(request.bytes) == 0 else { return nil }
+        if let target = state.owner,
            layer === target || layer.isDescendant(of: target) || target.isDescendant(of: layer) { return nil }
         return layer
     }
@@ -161,7 +154,7 @@ final class LoomShaderTextures {
                 var active = false, playing = false
                 Self.hash(layer, into: &signature, active: &active, playing: &playing)
                 moving = moving || active || playing
-                if active { signature.combine((host as? LoomView)?.frameClock?.frameTarget ?? CACurrentMediaTime()) }
+                if active { signature.combine(CACurrentMediaTime()) }
                 source = active ? (layer.presentation() ?? layer) : layer
                 composed = slot.spec.mipmapped || LoomLayerCopy.filtersAlpha(layer) ? (layer, active) : nil
             }
@@ -241,9 +234,7 @@ final class LoomShaderTextures {
         }
         if filled { state.inputsChanged() }
         if moving, cancelFrames == nil {
-            if let view = host as? LoomView {
-                cancelFrames = view.loomFrames(maxFps: 60) { [weak self] _ in self?.refresh() }
-            } else if host is LoomMacPageView {
+            if host is LoomMacPageView {
                 cancelFrames = LoomScreenFrames.shared.loomFrames(maxFps: 60) { [weak self] _ in self?.refresh() }
             }
         } else if !moving, let cancelFrames {

@@ -100,6 +100,9 @@ impl NavGrids {
         self.answer(id, limits, query, radius)
     }
     pub(crate) fn admit(&mut self, limits: NavLimits, now: f64) -> bool {
+        if !now.is_finite() {
+            return false;
+        }
         let elapsed = self.last.map_or(1., |t| (now - t).clamp(0., 1.));
         self.last = Some(self.last.unwrap_or(now).max(now));
         self.queries =
@@ -159,5 +162,30 @@ mod tests {
         grids.work = -limits.work_per_second / 2.;
         assert!(!grids.admit(limits, 10.6));
         assert!(grids.admit(limits, 11.2));
+    }
+
+    #[test]
+    fn non_finite_timestamps_do_not_bypass_or_poison_budget() {
+        let limits = Trust::Untrusted.navigation_limits();
+        let mut grids = NavGrids::default();
+        for _ in 0..120 {
+            assert!(grids.admit(limits, 10.));
+        }
+        assert!(!grids.admit(limits, 10.));
+        grids.work = -limits.work_per_second / 2.;
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!grids.admit(limits, bad), "{bad}");
+        }
+        assert!(!grids.admit(limits, 10.));
+        assert_eq!(grids.last, Some(10.));
+        assert!(grids.work < 0.);
+        assert!(grids.admit(limits, 11.));
+
+        let mut fresh = NavGrids::default();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!fresh.admit(limits, bad), "{bad}");
+        }
+        assert_eq!(fresh.last, None);
+        assert!(fresh.admit(limits, 5.));
     }
 }

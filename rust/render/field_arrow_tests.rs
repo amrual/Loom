@@ -1468,3 +1468,27 @@ fn a_key_in_a_very_long_text_is_answered_at_once() {
         assert_eq!(rows.rows.last().unwrap().units.end, units(&text));
     }
 }
+
+#[test]
+fn a_drop_lands_between_letters_wherever_it_is_carried_over_both_directions() {
+    let _guard = exclusive();
+    let text = "ab 👨\u{200D}👩\u{200D}👧 שלום עולם end";
+    let mut whole = std::collections::BTreeSet::from([0]);
+    let mut units = 0;
+    for end in clusters(text) {
+        units = text[..end].encode_utf16().count();
+        whole.insert(units);
+    }
+    for modifiers in ["", ".lineLimit(4)"] {
+        let seat = Seat::open("TextField", modifiers, 300., text, false);
+        let (rows, frame) = (seat.rows(), seat.frame_of_field());
+        let y = rows.area.y + 8.;
+        let found: std::collections::BTreeSet<_> = (1..frame.width as usize)
+            .step_by(2)
+            .filter_map(|x| rows.caret_at(Point { x: frame.x + x as f64, y }))
+            .collect();
+        assert!(found.is_subset(&whole), "{modifiers} {:?}", found.difference(&whole).collect::<Vec<_>>());
+        assert!(found.len() > 12, "{modifiers} {found:?}");
+        assert_eq!(rows.caret_at(Point { x: frame.x + frame.width - 1., y }), Some(units), "{modifiers}");
+    }
+}

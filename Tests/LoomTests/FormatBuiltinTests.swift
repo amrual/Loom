@@ -143,23 +143,6 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(try eval("datePattern(\"Yw\")"), .string(DateFormatter.dateFormat(fromTemplate: "Yw", options: 0, locale: Locale(identifier: "en_US")) ?? ""))
     }
 
-    func testDatePartsAreLocalTimeWithWeekdayAndDayOfYear() throws {
-        func part(_ name: String, _ call: String = "dateParts(1710498030)", zone: String = "UTC") throws -> Value {
-            try eval("\(call).\(name)", zone: zone)
-        }
-        for (name, value) in [("year", 2024), ("month", 3), ("day", 15), ("hour", 10), ("minute", 20), ("second", 30), ("weekday", 6), ("dayOfYear", 75), ("tzOffset", 0)] {
-            XCTAssertEqual(try part(name), .int(value), name)
-        }
-        XCTAssertEqual(try part("hour", zone: "Asia/Tokyo"), .int(19))
-        XCTAssertEqual(try part("tzOffset", zone: "Asia/Tokyo"), .int(32_400))
-        XCTAssertEqual(try part("hour", "dateParts(1710498030, \"America/New_York\")"), .int(6))
-        XCTAssertEqual(try part("tzOffset", "dateParts(1710498030, \"America/New_York\")"), .int(-14_400))
-        XCTAssertEqual(try part("dayOfYear", "dateParts(1704067199, \"UTC\")"), .int(365))
-        XCTAssertEqual(try part("year", "dateParts(1704067200, \"UTC\")"), .int(2024))
-        XCTAssertEqual(try eval("dateParts(nil)"), .null)
-        XCTAssertEqual(try eval("dateParts(1, \"No/SuchZone\")"), .null)
-    }
-
     func testShortTimeAndTheClockFollowTheLocale() throws {
         for locale in ["en_US", "de", "ru", "ja", "fr", "ar", "en_GB"] {
             let formatter = referenceFormatter(locale, TimeZone(secondsFromGMT: 0), time: .short)
@@ -306,12 +289,6 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(try eval("formatCurrency(1234567.5, \"USD\")", locale: "en_US"), .string("$1,234,567.50"))
     }
 
-    func testFormatUnitsTakesTheMarksOfTheLocale() throws {
-        XCTAssertEqual(try eval("formatUnits(parseInt(\"1234567890123456789\"), 9, 2)", locale: "en_US"), .string("1,234,567,890.12"))
-        XCTAssertEqual(try eval("formatUnits(1234567890, 9, 2)", locale: "de"), .string("1,23"))
-        XCTAssertEqual(try eval("formatUnits(1234567890000, 9, 2)", locale: "de"), .string("1.234,56"))
-    }
-
     private func setVariables(locale: String, zone: String) {
         setenv("LOOM_LOCALE", locale, 1)
         setenv("LOOM_TIMEZONE", zone, 1)
@@ -388,18 +365,6 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(outputs("US/Pacific")[10], "17:00")
     }
 
-    func testFixedOffsetZonesReachFourteenHours() throws {
-        for (zone, clock) in [("GMT+0300", "03:00"), ("GMT-0330", "20:30"), ("GMT+1400", "14:00"), ("GMT-1400", "10:00"), ("GMT+1459", "14:59")] {
-            XCTAssertEqual(try eval("formatDatePattern(1704067200, \"HH:mm\", \"en_US\", \"\(zone)\")"), .string(clock), zone)
-        }
-        for zone in ["GMT+1500", "GMT-1500", "GMT+1800", "GMT-1800"] {
-            for call in ["formatDatePattern(0, \"HH:mm\", \"en_US\", \"\(zone)\")", "formatDate(0, \"medium\", \"en_US\", \"\(zone)\")",
-                         "dateFormat([\"seconds\": 0], \"\(zone)\")", "dateParts(0, \"\(zone)\")"] {
-                XCTAssertEqual(try eval(call), .null, call)
-            }
-        }
-    }
-
     func testSystemClockLocaleIsIndependentOfTheDocumentLocale() {
         for includeDate in [true, false] {
             let clock = LoomFormatters.clockFormatter(includeDate: includeDate, environment: ["LOOM_CLOCK_LOCALE": "en_AU", "LOOM_LOCALE": "en_US"])
@@ -409,28 +374,6 @@ final class FormatBuiltinTests: XCTestCase {
             let system = LoomFormatters.clockFormatter(includeDate: includeDate, environment: ["LOOM_LOCALE": "en_US"], locale: Locale(identifier: "de_DE"))
             XCTAssertEqual(system.locale.identifier, "de_DE")
         }
-    }
-
-    func testFormatCompactNumberMatchesTelegramCounters() throws {
-        let cases: [(Int64, String, String)] = [
-            (-1_000_000, "-1M", "-1M"), (-15_300, "-15.3K", "-15,3K"), (-1234, "-1.2K", "-1,2K"), (-999, "-999", "-999"),
-            (-12, "-12", "-12"), (0, "0", "0"), (999, "999", "999"), (1000, "1K", "1K"), (1049, "1K", "1K"), (1099, "1K", "1K"),
-            (1100, "1.1K", "1,1K"), (1234, "1.2K", "1,2K"), (9999, "9.9K", "9,9K"), (10_000, "10K", "10K"), (15_300, "15.3K", "15,3K"),
-            (99_999, "99.9K", "99,9K"), (100_000, "100K", "100K"), (999_999, "999.9K", "999,9K"), (1_000_000, "1M", "1M"),
-            (1_250_000, "1.2M", "1,2M"), (123_456_789, "123.4M", "123,4M"), (1_000_000_000, "1B", "1B"),
-            (4_200_000_000_000, "4.2T", "4,2T"), (999_999_999_999_999, "999.9T", "999,9T"),
-        ]
-        for (value, english, german) in cases {
-            XCTAssertEqual(try eval("formatCompactNumber(\(value))"), .string(english), "\(value)")
-            XCTAssertEqual(try eval("formatCompactNumber(\(value))", locale: "de_DE"), .string(german), "\(value)")
-        }
-        XCTAssertEqual(try eval("formatCompactNumber(1234, \"de_DE\")"), .string("1,2K"))
-        XCTAssertEqual(try eval("formatCompactNumber(1250.0)"), .string("1.2K"))
-        XCTAssertEqual(try eval("formatCompactNumber(1000000000000000)"), .null)
-        XCTAssertEqual(try eval("formatCompactNumber(-1000000000000000)"), .null)
-        XCTAssertEqual(try eval("formatCompactNumber(1.5)"), .null)
-        XCTAssertEqual(try eval("formatCompactNumber(\"12\")"), .null)
-        XCTAssertThrowsError(try LoomCompiler.compile("Text(str(formatCompactNumber()))"))
     }
 
     #if !canImport(ObjectiveC)

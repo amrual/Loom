@@ -5,9 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class TransitionStagingTests: XCTestCase {
-    private func make(_ body: String) throws -> LoomView {
-        let view = try loomView(body, width: 400, height: 200)
-        view.trust = .app
+    private func make(_ body: String) throws -> LoomMacPageView {
+        let view = try openPage(body, width: 400, height: 200, trust: .app)
         view.structuralAnimation = 0
         view.updateNow()
         return view

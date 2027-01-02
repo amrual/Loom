@@ -126,11 +126,10 @@ impl HostPicture {
 #[path = "hosted_frames.rs"]
 mod hosted_frames;
 
-type Relation = extern "C" fn(char_p::Raw, char_p::Raw) -> u8;
+pub(crate) type Relation = extern "C" fn(char_p::Raw, char_p::Raw) -> u8;
 type SameContent = Rc<dyn Fn(&str, &str) -> Option<bool>>;
 thread_local! { static RELATION: RefCell<Option<SameContent>> = const { RefCell::new(None) }; }
 
-#[ffi_export]
 pub fn loom_host_page_image_relation(ask: Option<Relation>) {
     RELATION.set(ask.map(|ask| Rc::new(move |old: &str, new: &str| {
         let old = char_p::Box::try_from(old.to_owned()).ok()?;
@@ -169,7 +168,7 @@ struct HostedFade {
     time: f64,
 }
 
-type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32, u64) -> HostPicture;
+pub(crate) type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32, u64) -> HostPicture;
 thread_local! { static RESOLVE: Cell<Option<Resolve>> = const { Cell::new(None) }; }
 
 #[derive_ReprC]
@@ -177,13 +176,12 @@ thread_local! { static RESOLVE: Cell<Option<Resolve>> = const { Cell::new(None) 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct RegisteredAsset { pub version: u64, pub handle: u32 }
 
-type AssetVersion = extern "C" fn(char_p::Raw) -> RegisteredAsset;
+pub(crate) type AssetVersion = extern "C" fn(char_p::Raw) -> RegisteredAsset;
 thread_local! {
     static ASSET_VERSION: Cell<Option<AssetVersion>> = const { Cell::new(None) };
     static ASSET_EPOCH: Cell<u64> = const { Cell::new(0) };
 }
 
-#[ffi_export]
 pub fn loom_host_page_image_versions(source: Option<AssetVersion>) {
     ASSET_VERSION.set(source);
     loom_host_page_registered_image_changed();
@@ -269,13 +267,7 @@ pub fn loom_host_page_image_source(source: Option<Resolve>) {
     loom_host_page_registered_image_changed();
 }
 
-thread_local! { static MEDIA: Cell<Option<Resolve>> = const { Cell::new(None) }; }
-
-#[ffi_export]
-pub fn loom_host_page_media_source(source: Option<Resolve>) {
-    MEDIA.set(source);
-    loom_host_page_registered_image_changed();
-}
+thread_local! { pub(in crate::desktop) static MEDIA: Cell<Option<Resolve>> = const { Cell::new(None) }; }
 
 fn slot_picture(
     hosted: &mut hosted_pictures::HostedPictures,
@@ -412,6 +404,7 @@ pub struct NamedPictures {
     asked: HashMap<Asked, Rc<HostRequest>>,
     checked_answers: HashMap<Asked, CheckedPicture>,
     asked_slots: bool,
+    asked_drained: bool,
     fades: HashMap<u32, LeavingPicture>,
     pub(crate) time: f64,
     changes: HashMap<u64, HostedFade>,
@@ -438,6 +431,7 @@ fn is_live(session: u64) -> bool {
 impl NamedPictures {
     fn finish_requests(&mut self, all: bool) {
         if std::mem::take(&mut self.asked_slots) || all {
+            if all { self.asked_drained = true; }
             self.checked_at = None;
             self.checked_answers.clear();
             for (key, request) in self.asked.extract_if(|key, _| all || key.slot) {
@@ -712,22 +706,53 @@ impl NamedPictures {
             Origin::Other => return None,
             Origin::Host(request) => {
                 if !self.is_asked {
-                    let answer = request.poll(&mut self.hosted.borrow_mut(), (self.frame, self.time)).image;
-                    if !request.holds(answer) {
-                        self.owned.extend(ticket(answer));
+                    let polled = request.poll(&mut self.hosted.borrow_mut(), (self.frame, self.time));
+                    if !request.holds(polled.image) {
+                        self.owned.extend(ticket(polled.image));
                         return None;
                     }
+                    request.registration.set(polled.registration);
                 }
                 if request.answer.leaving != 0 {
                     return None;
                 }
+                if self.asked_drained {
+                    let key = Asked {
+                        name: request.name.to_str().to_owned(),
+                        mode: request.mode.to_str().to_owned(),
+                        size: request.size.map(f64::to_bits),
+                        scale: request.scale.to_bits(),
+                        current: request.current,
+                        slot: request.slot,
+                    };
+                    self.asked.entry(key).or_insert_with(|| request.clone());
+                }
                 request.used.set(self.frame);
             }
             Origin::Symbol(used, absent) => {
-                used.set(self.frame);
                 if let Some(absent) = absent {
+                    if !self.is_asked && self.asked_drained {
+                        let polled = absent.poll(&mut self.hosted.borrow_mut(), (self.frame, self.time));
+                        if !absent.holds(polled.image) {
+                            self.owned.extend(ticket(polled.image));
+                            return None;
+                        }
+                        absent.registration.set(polled.registration);
+                    }
+                    if self.asked_drained {
+                        let key = Asked {
+                            name: absent.name.to_str().to_owned(),
+                            mode: absent.mode.to_str().to_owned(),
+                            size: absent.size.map(f64::to_bits),
+                            scale: absent.scale.to_bits(),
+                            current: absent.current,
+                            slot: absent.slot,
+                        };
+                        self.asked.entry(key).or_insert_with(|| absent.clone());
+                    }
                     absent.used.set(self.frame);
                 }
+                used.set(self.frame);
             }
         }
         if super::loom_image_stamp(hold.id) != hold.stamp {
@@ -838,7 +863,7 @@ impl NamedPictures {
         if self.revision.is_some_and(|old| old.session != revision.session || old.resources != revision.resources) {
             loom_host_page_registered_image_changed();
         }
-        if self.revision != Some(revision) {
+        if self.revision != Some(revision) || rows.is_stale() {
             let last = self.frame;
             let scrolling = !kept.is_empty() && self.symbols.len() < SYMBOL_LIMIT;
             self.close_symbols(|frame| frame == last || scrolling && last.saturating_sub(frame) <= 2);
@@ -864,6 +889,7 @@ impl NamedPictures {
         }
         self.revision = Some(revision);
         self.is_asked = false;
+        self.asked_drained = false;
         let (asked, effects, frame) = (&self.asked, &self.effects, self.frame);
         let used = asked.values().filter(|request| request.used.get() == frame).map(|request| request.number).collect();
         if !self.borrows {
@@ -1018,6 +1044,11 @@ impl NamedPictures {
                 image = proof_pictures::theme_picture(name).unwrap_or_default();
             }
         }
+        #[cfg(feature = "redraw_log")]
+        {
+            let h = crate::desktop::redraw_log::hash_bytes(0xcbf2_9ce4_8422_2325u64, name.as_bytes());
+            crate::desktop::redraw_log::picture_resolved(name, h, image.id);
+        }
         Some(image)
     }
 
@@ -1122,6 +1153,16 @@ impl NamedPictures {
         });
         let missing = absent.as_ref().map(|asked| asked.answer).unwrap_or_default();
         let mut image = host.as_ref().map(|host| host.answer).unwrap_or_default();
+        #[cfg(feature = "redraw_log")]
+        {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            h = crate::desktop::redraw_log::hash_bytes(h, request.name.as_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, request.mode.as_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, &(width.round() as i32).to_le_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, &(height.round() as i32).to_le_bytes());
+            h = crate::desktop::redraw_log::hash_bytes(h, &current.to_le_bytes());
+            crate::desktop::redraw_log::picture_resolved(request.name.as_ref(), h, image.id);
+        }
         self.owned.extend(ticket(image));
         if request.first.is_none() {
             self.firsts.forget(request.identity);

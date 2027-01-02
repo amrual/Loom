@@ -60,19 +60,19 @@ private final class UserActionWindow: NSWindow {
 
 final class DirectPageUserActionTests: LoomUITestCase {
     private var pages: [Page] = []
-    private var savedCapture = LoomView.pointerCapture
-    private var savedActive = LoomView.appIsActive
-    private var savedEventWindow = LoomView.eventWindow
+    private var savedCapture = LoomPlatformView.pointerCapture
+    private var savedActive = LoomPlatformView.appIsActive
+    private var savedEventWindow = LoomPlatformView.eventWindow
 
     override func setUp() {
         super.setUp()
         _ = NSApplication.shared
-        savedCapture = LoomView.pointerCapture
-        savedActive = LoomView.appIsActive
-        savedEventWindow = LoomView.eventWindow
-        LoomView.pointerCapture = LoomPointerCapture(lock: {}, unlock: {})
-        LoomView.appIsActive = { true }
-        LoomView.eventWindow = { [weak self] event in
+        savedCapture = LoomPlatformView.pointerCapture
+        savedActive = LoomPlatformView.appIsActive
+        savedEventWindow = LoomPlatformView.eventWindow
+        LoomPlatformView.pointerCapture = LoomPointerCapture(lock: {}, unlock: {})
+        LoomPlatformView.appIsActive = { true }
+        LoomPlatformView.eventWindow = { [weak self] event in
             if let window = event.eventWindow { return window }
             guard let ns = event as? NSEvent, ns.windowNumber > 0 else { return nil }
             return self?.windows.first { $0.windowNumber == ns.windowNumber }
@@ -80,12 +80,12 @@ final class DirectPageUserActionTests: LoomUITestCase {
     }
 
     override func tearDown() {
-        LoomView.releaseActivePointerLock()
+        LoomPlatformView.releaseActivePointerLock()
         pages.forEach { $0.close() }
         pages = []
-        LoomView.pointerCapture = savedCapture
-        LoomView.appIsActive = savedActive
-        LoomView.eventWindow = savedEventWindow
+        LoomPlatformView.pointerCapture = savedCapture
+        LoomPlatformView.appIsActive = savedActive
+        LoomPlatformView.eventWindow = savedEventWindow
         super.tearDown()
     }
 

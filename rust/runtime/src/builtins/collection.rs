@@ -133,17 +133,58 @@ fn hash(
     }
     Ok(())
 }
-fn unique_integers(items: &[Value]) -> Option<Vec<Value>> {
-    let mut seen = HashSet::with_capacity(items.len());
+fn integer_bounds(items: &[Value]) -> Option<(i64, i64)> {
+    items.iter().try_fold((i64::MAX, i64::MIN), |(low, high), &item| {
+        let Int(n) = item else { return None };
+        Some((low.min(n), high.max(n)))
+    })
+}
+
+fn unique_integers(items: &[Value], low: i64, high: i64) -> Option<Vec<Value>> {
+    if items.len() < 2 {
+        return None;
+    }
+    let distance = high.abs_diff(low);
+    if distance / 64 >= items.len() as u64 {
+        let mut seen = HashSet::with_capacity(items.len());
+        let mut previous = None;
+        return first_integers(items, items.len() - 1, |n| {
+            previous.replace(n) != Some(n) && seen.insert(n)
+        });
+    }
+    let width = distance as usize + 1;
+    let mut word = 0u64;
+    let mut words;
+    let seen = if width <= 64 {
+        std::slice::from_mut(&mut word)
+    } else {
+        words = vec![0u64; width.div_ceil(64)];
+        &mut words[..]
+    };
+    first_integers(items, width.min(items.len() - 1), |n| {
+        let bit = (n - low) as usize;
+        let word = &mut seen[bit / 64];
+        let mask = 1u64 << (bit % 64);
+        let fresh = *word & mask == 0;
+        *word |= mask;
+        fresh
+    })
+}
+
+fn first_integers(
+    items: &[Value],
+    capacity: usize,
+    mut insert: impl FnMut(i64) -> bool,
+) -> Option<Vec<Value>> {
     let mut output = None;
     for (i, &value) in items.iter().enumerate() {
         let Int(n) = value else { unreachable!() };
-        if seen.insert(n) {
+        if insert(n) {
             if let Some(out) = &mut output {
                 Vec::push(out, value);
             }
         } else if output.is_none() {
-            let mut out = Vec::with_capacity(items.len() - 1);
+            let mut out = Vec::with_capacity(capacity);
             out.extend_from_slice(&items[..i]);
             output = Some(out);
         }
@@ -507,14 +548,15 @@ pub(crate) fn with_forms(
                 a
             }
         }
-        41 if items.len() < (1 << 20) && items.iter().all(|v| matches!(v, Int(_))) => {
-            if let Some(ordered) = unique_integers(items) {
-                arena.list(&ordered)?
-            } else {
-                a
-            }
-        }
         41 => {
+            if items.len() < crate::values::VALUE_NODES
+                && let Some((low, high)) = integer_bounds(items)
+            {
+                return match unique_integers(items, low, high) {
+                    Some(ordered) => arena.list(&ordered),
+                    None => Ok(a),
+                };
+            }
             if admit(v, a)? == Null {
                 return Ok(Null);
             }

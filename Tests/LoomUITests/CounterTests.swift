@@ -5,8 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class CounterTests: LoomUITestCase {
-    private func makeView(_ source: String) throws -> LoomView {
-        let view = try loomView(source, width: 300, height: 200, encoded: true)
+    private func makeView(_ source: String) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 300, height: 200, encoded: true)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 200), deferred: true)
         view.updateNow()
         return view
@@ -15,7 +15,7 @@ final class CounterTests: LoomUITestCase {
     func testDigitsAreTabularAndPlacedLikeTheWholeLine() throws {
         let view = try makeView("state n = 11\nVStack(alignment: .leading) { Text(\"\\(n)\").counter().id(\"digits\") }")
         let e = try XCTUnwrap(view.element(id: "digits"))
-        let box = view.textSystem.counterBox(e)
+        let box = view.text.counterBox(e)
         XCTAssertEqual(box.key.font.digits, true)
         let line = try XCTUnwrap(box.lines.first)
         XCTAssertEqual(CTLineGetOffsetForStringIndex(line, 1, nil) * 2, CTLineGetTypographicBounds(line, nil, nil, nil), accuracy: 0.01)
@@ -23,7 +23,7 @@ final class CounterTests: LoomUITestCase {
         XCTAssertEqual(view.attachmentLayers(id: "digits").flatMap { [$0] + ($0.sublayers ?? []) }.filter { $0.contents != nil }.count, 2)
         view.runtime.set("n", .int(10))
         view.updateNow()
-        let after = view.textSystem.counterBox(try XCTUnwrap(view.element(id: "digits")))
+        let after = view.text.counterBox(try XCTUnwrap(view.element(id: "digits")))
         XCTAssertEqual(after.size.width, box.size.width, accuracy: 0.01)
     }
 
@@ -38,7 +38,7 @@ final class CounterTests: LoomUITestCase {
     }
 
     func testCounterViewIsFreedWhileAnimating() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakGlyph: CALayer?
         try autoreleasepool {
             let view = try makeView("state n = 9\nVStack { Text(\"\\(n)\").counter().id(\"digits\") }")
@@ -50,12 +50,12 @@ final class CounterTests: LoomUITestCase {
             windows = []
         }
         drain { weakView == nil && weakGlyph == nil }
-        XCTAssertNil(weakView, "LoomView with a running counter leaked")
+        XCTAssertNil(weakView, "LoomMacPageView with a running counter leaked")
         XCTAssertNil(weakGlyph, "counter glyph leaked")
     }
 
     func testCounterViewIsFreedAfterItsAnimationsEnd() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         try autoreleasepool {
             let view = try makeView("state n = 9\nWrap { for i in range(20) { Text(\"\\(n + i)\").counter() Text(\"a\\(n)\").counter(count: \"\\(n)\") } }")
             view.window?.orderFrontRegardless()
@@ -72,7 +72,7 @@ final class CounterTests: LoomUITestCase {
             windows = []
         }
         drain { weakView == nil }
-        XCTAssertNil(weakView, "LoomView leaked after counter animations")
+        XCTAssertNil(weakView, "LoomMacPageView leaked after counter animations")
     }
 
     func testWordsBesideACounterKeepTheirPlaceInRightToLeftText() throws {

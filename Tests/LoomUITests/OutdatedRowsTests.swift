@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomUI
 
 final class OutdatedRowsTests: XCTestCase {
-    private func make(_ extra: String = "", modifier: String = "", text: String = "\\(query) \\(n)", count: Int = 400) throws -> (view: LoomView, window: NSWindow, scroll: Element, list: Element) {
+    private func make(_ extra: String = "", modifier: String = "", text: String = "\\(query) \\(n)", count: Int = 400) throws -> (view: LoomMacPageView, window: NSWindow, scroll: Element, list: Element) {
         let source = """
         state query = "a"
         state other = 0
@@ -19,7 +19,7 @@ final class OutdatedRowsTests: XCTestCase {
             }.padding(top: 12)
         }
         """
-        let view = try loomView(source, width: 300, height: 400)
+        let view = try openPage(source, width: 300, height: 400)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
@@ -29,11 +29,11 @@ final class OutdatedRowsTests: XCTestCase {
         return (view, window, scroll, try XCTUnwrap(view.runtime.lazyForEaches.first))
     }
 
-    private func far(_ list: Element, _ scroll: Element, _ view: LoomView) -> Set<Int> {
+    private func far(_ list: Element, _ scroll: Element, _ view: LoomMacPageView) -> Set<Int> {
         let height = scroll.frame.height, top = scroll.scrollOffset.y - 12
         return Set(rows(list).keys.filter {
             let y = list.rowOffsets[$0]
-            return y + list.rowHeightList[$0] <= top - height * view.lazyMargin || y >= top + height * (1 + view.lazyMargin)
+            return y + list.rowHeightList[$0] <= top - height * 1.5 || y >= top + height * (1 + 1.5)
         })
     }
 
@@ -91,7 +91,8 @@ final class OutdatedRowsTests: XCTestCase {
         defer { window.close() }
         let away = far(list, scroll, view)
         view.runtime.set("query", .string("b"))
-        view.update(force: true)
+        view.session.dirty = true
+        view.updateNow()
         XCTAssertTrue(away.isSubset(of: rows(list).keys))
     }
 }

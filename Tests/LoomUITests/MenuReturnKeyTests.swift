@@ -1,3 +1,4 @@
+import CLoomBridge
 import AppKit
 import LoomCore
 import XCTest
@@ -16,12 +17,15 @@ final class MenuReturnKeyTests: XCTestCase {
     }
 
     func testIrrelevantFlagsDoNotChangeThePressedReturn() {
-        XCTAssertEqual(LoomMenuKeyPress(event(76, [.command, .shift, .capsLock, .numericPad, .function])).returnKey?.prefix, "⇧⌘")
+        let press = LoomMenuStroke(event(76, [.command, .shift, .capsLock, .numericPad, .function]))
+        XCTAssertEqual(LoomKeyNames.navigation(press.code), "return")
+        XCTAssertTrue(press.down)
+        XCTAssertEqual(LoomMenuNavigation.ReturnKey(.init(rawValue: UInt(press.modifiers))).prefix, "⇧⌘")
     }
 
     func testNonReturnAndKeyUpEventsAreNoReturn() {
-        XCTAssertNil(LoomMenuKeyPress(event(1, [.command, .shift])).returnKey)
-        XCTAssertNil(LoomMenuKeyPress(event(36, [.command, .shift], type: .keyUp)).returnKey)
+        XCTAssertNotEqual(LoomKeyNames.navigation(LoomMenuStroke(event(1, [.command, .shift])).code), "return")
+        XCTAssertFalse(LoomMenuStroke(event(36, [.command, .shift], type: .keyUp)).down)
     }
 
     func testLetterEquivalentsDoNotMatchWithExtraModifiers() {

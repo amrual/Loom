@@ -350,36 +350,4 @@ extension LoomPageLayers {
     }
 }
 
-extension LoomView {
-    static func pressGeometry(_ l: CALayer, _ parent: CALayer, _ p: CATransform3D, in space: CALayer) -> (center: CGPoint, translation: CGPoint) {
-        let c = space.convert(l.position, from: parent)
-        let o = space.convert(CGPoint.zero, from: parent)
-        let m = space.convert(CGPoint(x: p.m41, y: p.m42), from: parent)
-        return (c, GlassInteractionPlan.pressOffset(origin: o, moved: m))
-    }
-
-    func followPress(_ layer: CALayer?, fallback: @autoclosure () -> CALayer?, _ glass: LoomPressedGlass?, spring: LoomSpring?) {
-        guard let layer else { return }
-        var target = CATransform3DIdentity
-        if let glass, let l = glass.layer, let parent = l.superlayer, let space = layer.superlayer ?? fallback() {
-            let p = glass.press
-            let (c, t) = LoomView.pressGeometry(l, parent, p, in: space)
-            let translation = LoomGlassPressGeometry.translation(position: layer.position, center: c, offset: t, scaleX: p.m11, scaleY: p.m22)
-            target.m11 = p.m11
-            target.m22 = p.m22
-            target.m41 = translation.x
-            target.m42 = translation.y
-        }
-        if LoomGlassTouchPolicy.shouldSkipFollowPress(hasSpring: spring != nil, transformsEqual: CATransform3DEqualToTransform(layer.transform, target)) { return }
-        LoomLayerTransaction.begin(animated: false)
-        let from = layer.presentation()?.transform ?? layer.transform
-        if spring != nil { layer.removeAnimation(forKey: LoomGlassTouch.key) }
-        layer.transform = target
-        if LoomGlassTouchPolicy.shouldAnimatePress(hasSpring: spring != nil, transformsEqual: CATransform3DEqualToTransform(from, target)), let spring {
-            layer.add(spring.press(from: from, to: target), forKey: LoomGlassTouch.key)
-        }
-        LoomLayerTransaction.commit()
-    }
-}
-
 extension LoomHostedGlassSlot: LoomHostedGlassMember {}
