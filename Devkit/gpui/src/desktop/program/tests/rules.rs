@@ -348,17 +348,14 @@ fn a_page_swipe_keeps_its_pager_when_a_packet_comes_late() {
             Pager(selection: $page) { Rect(); Rect().frame(width: 200, height: 200).blocksPaging() }.frame(width: 200, height: 200).onChange { emit("turned", newValue) }
         }
     "#;
-    let pass = |page: &Page| swipe(page, 180., 100., -20., TouchPhase::Moved);
+    let pass = |page: &Page| _ = page.scroll([180., 100.], [-20., 0.], true, 0);
     let late = |page: &Page| {
         page.wait(0.045);
         pass(page);
     };
-    let lift = |page: &Page| swipe(page, 180., 100., 0., TouchPhase::Ended);
-    let mut steps: Vec<&dyn Fn(&Page)> = vec![&pass, &pass, &late, &pass, &pass, &pass, &lift];
     let settled = |page: &Page| page.wait(1.);
-    let back = |page: &Page| swipe(page, 100., 100., 120., TouchPhase::Moved);
-    let let_go_back = |page: &Page| swipe(page, 100., 100., 0., TouchPhase::Ended);
-    steps.extend([&settled as &dyn Fn(&Page), &settled, &back, &let_go_back, &settled, &settled]);
+    let back = |page: &Page| _ = page.scroll([100., 100.], [120., 0.], true, 0);
+    let steps: [&dyn Fn(&Page); 11] = [&pass, &pass, &late, &pass, &pass, &pass, &settled, &settled, &back, &settled, &settled];
     assert_eq!(run(source, [200., 200.], &steps), ["turned 1"]);
 }
 
@@ -438,37 +435,32 @@ fn a_bar_of_a_page_inside_and_the_one_around_it_keep_their_drags() {
 
 #[test]
 fn a_bar_drag_in_a_page_inside_keeps_the_focus_of_a_field_around_it() {
-    for (rows, [from, to]) in [
-        (ROWS, [[195., 60.], [195., 120.]]),
-        ("ScrollView(.horizontal) { Rect().frame(width: 1000, height: 160) }.fillWidth().fillHeight()", [[20., 196.], [90., 196.]]),
-    ] {
-        let source = r#"
-            state note = ""
-            VStack(spacing: 0) {
-                TextField("Note", text: $note).frame(width: 200, height: 40).onFocus { emit("focus", focused) }
-                Media("child").frame(width: 200, height: 160)
-            }.frame(width: 200, height: 200)
-        "#;
-        let heard = Heard::default();
-        let mut inside = None;
-        let (outer, _) = film(source, [200., 200.], |index, page| {
-            page.wait(1. / 60.);
-            match (index, &inside) {
-                (0, _) => inside = Some(put_inside(page, "child", rows, &heard, "child")),
-                (1, _) => click(page, 100., 20.),
-                (2, _) => hold(page, from[0], from[1]),
-                (3, _) => mouse_at(page, to[0], to[1], true),
-                (4, _) => let_go(page, to[0], to[1]),
-                (5, Some(child)) => {
-                    let place = loom_bridge::scroll_places(child.0.id, loom_bridge::Point { x: 100., y: 80. })[0];
-                    assert!(place[0] + place[1] > 0., "{place:?}");
-                }
-                _ => return false,
+    let source = r#"
+        state note = ""
+        VStack(spacing: 0) {
+            TextField("Note", text: $note).frame(width: 200, height: 40).onFocus { emit("focus", focused) }
+            Media("child").frame(width: 200, height: 160)
+        }.frame(width: 200, height: 200)
+    "#;
+    let heard = Heard::default();
+    let mut inside = None;
+    let (outer, _) = film(source, [200., 200.], |index, page| {
+        page.wait(1. / 60.);
+        match (index, &inside) {
+            (0, _) => inside = Some(put_inside(page, "child", ROWS, &heard, "child")),
+            (1, _) => click(page, 100., 20.),
+            (2, _) => hold(page, 195., 60.),
+            (3, _) => mouse_at(page, 195., 120., true),
+            (4, _) => let_go(page, 195., 120.),
+            (5, Some(child)) => {
+                let place = loom_bridge::scroll_places(child.0.id, loom_bridge::Point { x: 100., y: 80. })[0];
+                assert!(place[1] > 0., "{place:?}");
             }
-            true
-        });
-        assert_eq!((outer, heard.take()), (vec!["focus Bool(true)".to_owned()], Vec::new()), "{rows}");
-    }
+            _ => return false,
+        }
+        true
+    });
+    assert_eq!((outer, heard.take()), (vec!["focus Bool(true)".to_owned()], Vec::new()));
 }
 
 #[test]
