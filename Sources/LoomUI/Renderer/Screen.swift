@@ -1741,7 +1741,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func setText(_ key: FieldTexts.Key, _ text: String, caret: Int? = nil) {
         if case let .secret(name) = key, shown, let e = input(name, secretOnly: true) { store(key, FieldTexts.value(text, for: e)) }
-        else { painter.texts[key] = text }
+        else if text.isEmpty { store(key, text) } else { painter.texts[key] = text }
         requestHostFrame(246)
     }
 

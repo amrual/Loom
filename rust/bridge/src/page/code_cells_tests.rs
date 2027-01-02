@@ -196,3 +196,39 @@ fn a_screen_reader_reads_and_takes_the_cells() {
     plain.draw(0., &[]);
     assert_eq!(told(&plain, false).into_iter().map(|row| row.value).filter(|value| !value.is_empty()).collect::<Vec<_>>(), ["1234", "1", "2", "3", "4"]);
 }
+
+#[test]
+fn an_empty_write_wipes_every_field_of_a_secret_name_shown_or_not() {
+    let mut stage = Stage::open(r#"
+        state shown = 0
+        VStack {
+            TextField("First").secretField("pin").hidden(shown == 1 || shown == 3)
+            TextField("Second").secretField("pin").hidden(shown >= 2)
+        }
+        "#);
+    stage.size = [300., 120.];
+    stage.draw(0., &[]);
+    let write = |stage: &Stage, text: &str| {
+        query(stage.id, &[Text("secretField"), Text("pin"), Text(text)]).unwrap();
+    };
+    let show = |stage: &mut Stage, shown: i64, time: f64| {
+        stage.page(|live| {
+            let event = loom_runtime::session::Event::Set(loom_runtime::model::SlotId(0), Int(shown));
+            super::perform(live, live.surface, &[event], &[], super::Output::Advance).unwrap();
+        });
+        stage.draw(time, &[]);
+    };
+    let read = |stage: &Stage| stage.page(|live| live.page.secret_text("pin"));
+    write(&stage, "11");
+    show(&mut stage, 1, 1.);
+    write(&stage, "22");
+    write(&stage, "");
+    assert_eq!(read(&stage).map(|text| text.len()), Some(0));
+    show(&mut stage, 2, 2.);
+    assert_eq!(read(&stage).map(|text| text.len()), Some(0));
+    write(&stage, "33");
+    show(&mut stage, 3, 3.);
+    write(&stage, "");
+    show(&mut stage, 0, 4.);
+    assert_eq!(read(&stage).map(|text| text.len()), Some(0));
+}

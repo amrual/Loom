@@ -99,15 +99,10 @@ impl Page<'_> {
 
     pub fn named_field(&self, name: &str, secret_only: bool) -> Result<Option<u32>> {
         let mut ordinary = None;
-        let values = self.session.values();
         for (at, node) in self.session.instances().iter().enumerate() {
             let Some(kind) = Kind::from_code(node.kind) else { continue };
             if !kind.is_input() || kind == Kind::TimePicker { continue; }
-            let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
-            let secret = match DraftField::secret_name(values, props) {
-                Some(key) if kind != Kind::KeyEntry => key == name || ((!key.is_ascii() || !name.is_ascii()) && values.canonical(&key)? == values.canonical(name)?),
-                _ => false,
-            };
+            let secret = self.holds_secret(at, name)?;
             if !secret && (secret_only || ordinary.is_some()) { continue; }
             if !secret && !crate::layout::flights::is_named(&self.session, at, name)? { continue; }
             if !self.editor_visible(at)? { continue; }
@@ -117,14 +112,43 @@ impl Page<'_> {
         Ok(ordinary)
     }
 
+    fn holds_secret(&self, at: usize, name: &str) -> Result<bool> {
+        let values = self.session.values();
+        let Some(node) = self.session.instances().get(at) else { return Ok(false) };
+        if !Kind::from_code(node.kind).is_some_and(|kind| kind.is_input() && !matches!(kind, Kind::TimePicker | Kind::KeyEntry)) {
+            return Ok(false);
+        }
+        let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
+        match DraftField::secret_name(values, props) {
+            Some(key) => Ok(key == name || ((!key.is_ascii() || !name.is_ascii()) && values.canonical(&key)? == values.canonical(name)?)),
+            None => Ok(false),
+        }
+    }
+
     pub fn secret_text(&self, name: &str) -> Option<String> {
         let instance = self.named_field(name, true).ok()??;
         self.layout.content(&self.session, instance).ok().map(|content| content.0)
     }
 
     pub fn write_secret_text(&mut self, name: &str, text: &str) -> Result<bool> {
-        let Some(instance) = self.named_field(name, true)? else { return Ok(false) };
-        let Some(element) = self.layout.element(instance as usize).filter(|&e| self.layout.identity(e) == self.session.instances()[instance as usize].identity) else { return Ok(false) };
+        if !text.is_empty() {
+            let Some(instance) = self.named_field(name, true)? else { return Ok(false) };
+            return self.write_field(instance, text);
+        }
+        let (mut is_found, mut is_cleared) = (false, true);
+        for at in 0..self.session.instances().len() {
+            if !self.holds_secret(at, name)? { continue; }
+            is_found = true;
+            is_cleared &= self.write_field(at as u32, text)?;
+        }
+        Ok(is_found && is_cleared)
+    }
+
+    fn write_field(&mut self, instance: u32, text: &str) -> Result<bool> {
+        let element = self.layout.element(instance as usize).filter(|&e| self.layout.identity(e) == self.session.instances()[instance as usize].identity);
+        if element.is_none() && !text.is_empty() {
+            return Ok(false);
+        }
         if self.is_bound(instance) {
             return Ok(false);
         }
@@ -140,7 +164,9 @@ impl Page<'_> {
         } else {
             self.layout.keep_draft(&self.session, instance, text)?;
         }
-        self.layout.layout.tree.invalidate_from(element);
+        if let Some(element) = element {
+            self.layout.layout.tree.invalidate_from(element);
+        }
         self.framed_at = None;
         self.show_rows_again();
         Ok(true)
