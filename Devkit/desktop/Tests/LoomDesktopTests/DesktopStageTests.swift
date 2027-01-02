@@ -1246,17 +1246,17 @@ final class DesktopStageTests: LayerWindowTestCase {
             let form = LoomView(document: try LoomCompiler.compile(isToast ? "Text(\"Copied\")" : source), context: page.context, trust: .app)
             page.onEmit = { _, _ in pressed.append("page") }
             form.onEmit = { _, _ in pressed.append("modal") }
-            for name in ["tab", "enter"] { try press(name) }
+            for name in ["tab", "enter"] { try ledKey(name) }
             let modal = try SheetCard(form, ["focus": focus.map(Value.bool) ?? .null, "redirects": .bool(isToast), "overlay": .bool(isToast)], chrome: Self.chrome(), in: window)
             settle()
             XCTAssertEqual(spoken().count, heard + (isToast ? 1 : 0), "a toast is read beside the page, a modal instead of it")
-            for name in ["enter", "space", "tab", "tab", "enter", "space"].prefix(isToast ? 2 : 6) { try press(name) }
+            for name in ["enter", "space", "tab", "tab", "enter", "space"].prefix(isToast ? 2 : 6) { try ledKey(name) }
             if isToast { opened.append(modal) } else { modal.close() }
         }
         let content = LoomView(document: try LoomCompiler.compile("Text(\"Delete?\")"), context: context(.standard), trust: .app)
         opened.append(try SheetCard(content, chrome: Self.chrome(), in: window))
         settle()
-        for name in ["enter", "tab", "enter"] { try press(name) }
+        for name in ["enter", "tab", "enter"] { try ledKey(name) }
         XCTAssertEqual(pressed, ["page", "modal", "modal", "page", "modal", "modal", "page", "modal", "modal", "page", "page", "page"])
         XCTAssertEqual(Set(spoken()), ["Copied", "Delete?"])
         opened.reversed().forEach { $0.close() }
@@ -1642,16 +1642,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         var heard: [String] = []
         window.router.setKey(escape, with: self, priority: .modal) { _ in heard.append("sheet"); return .rejected }
         window.router.setKey(escape, with: calendar, priority: .modal) { _ in heard.append("calendar"); return .invoked }
-        try press("escape")
+        try ledKey("escape")
         XCTAssertEqual(heard, ["calendar"])
         XCTAssertEqual(page.runtime.value(of: "count"), .int(0))
         window.router.removeKey(escape, of: calendar)
-        try press("escape")
+        try ledKey("escape")
         XCTAssertEqual(heard, ["calendar", "sheet"])
         XCTAssertEqual(page.runtime.value(of: "count"), .int(1))
         page.routesKeys = false
         draw()
-        try press("escape")
+        try ledKey("escape")
         XCTAssertEqual(heard, ["calendar", "sheet", "sheet"])
     }
 
@@ -1673,8 +1673,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     private func openSecond() throws {
         if navigation == nil { _ = try startList() }
         let p = try XCTUnwrap(Desktop.holder(of: "second")).tapPoint("second")
-        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
-        settle()
+        try ledPress(p)
         XCTAssertEqual(navigation.controller.barTitle, "second")
     }
 
@@ -1695,24 +1694,26 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(navigation.controller.barTitle, "Chats")
         try openSecond()
         pressMouse(4)
-        mouse(1, 300, 300, 0, 1, 0)
+        sendLed { loom_host_send_mouse(1, 300, 300, false, 1) }
         pressMouse(3)
-        mouse(2, 300, 300, 0, 1, 0)
+        sendLed { loom_host_send_mouse(2, 300, 300, false, 1) }
         XCTAssertEqual(navigation.controller.barTitle, "second", "forward does nothing, back waits for the held button")
         mouse(1, 5, 5, 3, 1, 0)
         settle()
         XCTAssertEqual(navigation.controller.barTitle, "Chats")
         try openSecond()
-        mouse(1, 300, 300, 1, 1, 0)
-        mouse(0, 300, 300, 0, 0, 0)
+        sendLed {
+            loom_host_send_mouse(1, 300, 300, true, 1)
+            loom_host_send_mouse(0, 300, 300, false, 1)
+        }
         pressMouse(3)
         XCTAssertEqual(navigation.controller.barTitle, "Chats", "a release that never came does not hold back")
     }
 
     func testCtrlBracketAndAltLeftGoBack() throws {
-        for (name, modifiers) in [("[", UInt32(18)), ("left", 4)] {
+        for name in ["ctrl-[", "alt-left"] {
             try openSecond()
-            try pressAndSettle(name, modifiers)
+            try ledKey(name)
             XCTAssertEqual(navigation.controller.barTitle, "Chats", name)
         }
     }
@@ -1727,12 +1728,13 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testTheKeysStayWithAFieldAndTheBackButtonClosesItsMenuFirst() throws {
         let (_, _, screen) = try pushPage("Field", "VStack { TextField(\"Name\").id(\"name\").frame(width: 200, height: 40) }")
         XCTAssertTrue(screen.focus(on: "name"))
-        try press("left", 4)
-        typeText(0, session: 0, text: "a")
-        try pressAndSettle("[", 18)
+        try ledKey("alt-left")
+        sendLed { loom_host_send_text(0, "a", .max, .max) }
+        settle()
+        try ledKey("ctrl-[")
         XCTAssertEqual(screen.activeEditor?.text, "a")
         XCTAssertEqual(navigation.controller.barTitle, "Field", "Ctrl+[ stays while a text is written")
-        press(try screen.tapPoint("name"), button: 1)
+        try ledPress(try screen.tapPoint("name"), secondary: true)
         XCTAssertTrue(stage.screen.showsMenu)
         pressMouse(3)
         XCTAssertFalse(stage.screen.showsMenu)
@@ -1762,17 +1764,19 @@ final class DesktopStageTests: LayerWindowTestCase {
         let (root, page, screen) = try pushPage("Rows", source)
         func drag(_ id: String, _ dx: CGFloat, _ dy: CGFloat, cancel: () throws -> Void) throws {
             let p = try screen.tapPoint(id), end = CGPoint(x: p.x + dx, y: p.y + dy)
-            mouse(1, Float(p.x), Float(p.y), 0, 1, 0)
-            mouse(0, Float(end.x), Float(end.y), 1, 1, 0)
+            sendLed {
+                loom_host_send_mouse(1, Float(p.x), Float(p.y), false, 1)
+                loom_host_send_mouse(3, Float(end.x), Float(end.y), false, 1)
+            }
             try cancel()
-            mouse(2, Float(end.x), Float(end.y), 0, 1, 0)
+            sendLed { loom_host_send_mouse(2, Float(end.x), Float(end.y), false, 1) }
             settle()
             XCTAssertTrue(navigation.controller === page, id)
         }
         func told() -> [Value?] { ["on", "moves", "taps"].map { page.document.runtime.value(of: $0) } }
         for (id, turned) in [("row", [Value.bool(false), .int(0), .int(1)]), ("toggle", [.bool(true), .int(0), .int(1)])] {
             let before = told()
-            try drag(id, 14, 0) { try press("escape") }
+            try drag(id, 14, 0) { try ledKey("escape") }
             XCTAssertEqual(told(), before, "\(id) after Escape")
             try drag(id, 14, 0) { mouse(4, 0, 0, 0, 0, 0) }
             XCTAssertEqual(told(), before, "\(id) after the capture is lost")
@@ -1781,11 +1785,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         try drag("a", 0, 60) {
             XCTAssertTrue(screen.isReordering)
-            try press("escape")
+            try ledKey("escape")
             XCTAssertFalse(screen.isReordering)
         }
         XCTAssertEqual(told(), [.bool(true), .int(0), .int(1)])
-        try pressAndSettle("escape")
+        try ledKey("escape")
         XCTAssertTrue(navigation.controller === root)
     }
 
