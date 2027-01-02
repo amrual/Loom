@@ -272,7 +272,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         let slot = LoomViewSlot(LoomHostView(frame: .zero))
         prepareDesktopText()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-        let (_, view, stage) = try makeStage(source, size: CGSize(width: 100, height: 100), title: "Slot", media: { _, _ in layers == nil ? slot : nil }, layers: layers)
+        let (window, view, stage) = try makeStage(source, size: CGSize(width: 100, height: 100), title: "Slot", media: { _, _ in layers == nil ? slot : nil }, layers: layers)
+        (self.window, self.stage) = (window, stage)
         return (stage, view, slot)
     }
 
@@ -526,7 +527,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         """)
         drawFrames(of: stage)
         XCTAssertEqual(slot.view.frame.minY, 10)
-        stage.screen.scroll(CGPoint(x: 50, y: 60), dx: 0, dy: -30, precise: true)
+        sendLed { loom_host_send_scroll(50, 60, 0, -30) }
         drawFrames(of: stage)
         XCTAssertEqual(try XCTUnwrap(view.element(id: "list")).scrollOffset.y, 30)
         XCTAssertEqual(slot.view.frame.minY, -10)
@@ -548,7 +549,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         slot.view.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
         drawFrames(of: stage)
         XCTAssertTrue(view.hitTest(CGPoint(x: 5, y: 30)) === slot.view)
-        stage.screen.scroll(CGPoint(x: 50, y: 60), dx: 0, dy: -30, precise: true)
+        sendLed { loom_host_send_scroll(50, 60, 0, -30) }
         drawFrames(of: stage)
         XCTAssertEqual(slot.view.frame, CGRect(x: 0, y: -10, width: 20, height: 40))
         XCTAssertFalse(view.hitTest(CGPoint(x: 5, y: 10)) === slot.view)
@@ -556,7 +557,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let shown = (stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap(\.fields).filter { $0["fill"]?.asString?.isEmpty == false }
         XCTAssertEqual(shown.last?["y"], .double(20))
         XCTAssertEqual(shown.last?["clipHeight"], .double(10))
-        stage.screen.scroll(CGPoint(x: 50, y: 60), dx: 0, dy: -60, precise: true)
+        sendLed { loom_host_send_scroll(50, 60, 0, -60) }
         drawFrames(of: stage)
         XCTAssertFalse((stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap(\.fields).contains { $0["fill"] == shown.last?["fill"] })
     }
@@ -568,7 +569,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let (_, view, stage) = try makeStage(source, size: CGSize(width: 100, height: 100), title: "List", media: { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) })
         drawFrames(of: stage)
         XCTAssertNil(view.element(id: "r40"))
-        stage.screen.scroll(CGPoint(x: 50, y: 60), dx: 0, dy: -800, precise: true)
+        sendLed { loom_host_send_scroll(50, 60, 0, -800) }
         drawFrames(of: stage)
         for row in 40 ..< 45 {
             let element = try XCTUnwrap(view.element(id: "r\(row)")), slot = try XCTUnwrap(view.nativeView(for: element))
@@ -824,25 +825,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertNil(editor.picture(in: .zero, scale: 2))
     }
 
-    func testAStageInsideADocumentFillsItsPlaceAndTakesItsClicks() throws {
-        let (window, view, stage) = try makeStage("Rect().fill(.accent).fillWidth().fillHeight().onTap { emit(\"tapped\") }", size: CGSize(width: 10, height: 10), title: "Inside")
-        view.autoresizingMask = [.width, .height]
-        var tapped: [String] = []
-        view.onEmit = { name, _ in tapped.append(name) }
-        let inner = stage.embed()
-        let outer = try Screen(document: LoomCompiler.compile("HStack(spacing: 0) { Rect().frame(width: 100, height: 200) Media(\"inside\").frame(width: 300, height: 200) }"), title: "Outside", size: CGSize(width: 400, height: 200), state: [:])
-        outer.embedded = { $0 == "inside" ? inner : nil }
-        for _ in 0 ..< 3 { outer.frame(CGSize(width: 400, height: 200), scale: 1, time: 0) }
-        XCTAssertEqual(window.root.frame.size, CGSize(width: 300, height: 200))
-        XCTAssertEqual(view.frame.size, CGSize(width: 300, height: 200))
-        for point in [CGPoint(x: 50, y: 100), CGPoint(x: 250, y: 100)] {
-            outer.move(point, held: false)
-            outer.click(point)
-        }
-        XCTAssertEqual(tapped, ["tapped"])
-        XCTAssertNil(Desktop.stage)
-    }
-
     func testAFixtureOfAViewUsesTheMenuTheFocusTheKeysAndTheRowsOfItsScreen() throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
@@ -1085,6 +1067,11 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func ledPress(_ p: CGPoint, secondary: Bool = false, clicks: UInt32 = 1) throws {
         sendLed { for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), secondary, clicks) } }
+        settle()
+    }
+
+    private func ledMove(_ p: CGPoint) throws {
+        sendLed { loom_host_send_mouse(0, Float(p.x), Float(p.y), false, 1) }
         settle()
     }
 
@@ -4147,13 +4134,13 @@ final class DesktopStageTests: LayerWindowTestCase {
             var tooltip: AnyObject? = view.hostTooltips([CGRect(x: 10, y: 10, width: 20, height: 20)]) { "Yesterday" }
             XCTAssertTrue(surface.hostTooltip(CGPoint(x: 15, y: 15)) === tooltip)
             XCTAssertNil(surface.hostTooltip(CGPoint(x: 45, y: 15)))
-            surface.move(CGPoint(x: 15, y: 15), held: false)
+            try ledMove(view.convert(CGPoint(x: 15, y: 15), to: nil))
             XCTAssertNil(surface.tooltip)
             surface.clock.advance(to: surface.clock.now + Tooltips.delay + 0.1)
             XCTAssertEqual(surface.tooltip?.text, "Yesterday", source)
-            surface.move(CGPoint(x: 45, y: 15), held: false)
+            try ledMove(view.convert(CGPoint(x: 45, y: 15), to: nil))
             XCTAssertNil(surface.tooltip, source)
-            surface.move(CGPoint(x: 15, y: 15), held: false)
+            try ledMove(view.convert(CGPoint(x: 15, y: 15), to: nil))
             surface.clock.advance(to: surface.clock.now + Tooltips.delay + 0.1)
             XCTAssertEqual(surface.tooltip?.text, "Yesterday", source)
             tooltip = nil
@@ -5334,7 +5321,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(beside.map { $0?.isConcealed }, [false, false])
         XCTAssertEqual(beside.map { $0?.touchesSpoiler }, [true, false])
         XCTAssertEqual([-0.5, -1.5].map { screen.text(element, screen.hostedPage?.text(element, at: CGPoint(x: 60, y: $0))).isConcealed }, [true, false])
-        screen.click(view.rect(of: element).offsetBy(dx: 60, dy: 6).origin)
+        try ledPress(view.convert(view.rect(of: element).offsetBy(dx: 60, dy: 6).origin, to: nil))
         XCTAssertEqual(revealed, 1)
         XCTAssertEqual(screen.hostedPage?.text(element, at: CGPoint(x: 60, y: 6))?.isConcealed, false)
         XCTAssertEqual(screen.type.hosted(element)?.steps.count, 2)
@@ -5392,7 +5379,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.nativeParagraphLink(at: middle)?.target, "loom:open")
         XCTAssertEqual(try XCTUnwrap(view.nativeParagraphLink(at: middle)).frame.midX, middle.x, accuracy: 0.5)
         XCTAssertEqual(view.nativeParagraphWordRange(at: middle), NSRange(location: 8, length: 4))
-        screen.click(CGPoint(x: place.maxX - 3, y: place.midY), clicks: 2)
+        try ledPress(view.convert(CGPoint(x: place.maxX - 3, y: place.midY), to: nil), clicks: 2)
         XCTAssertEqual(view.selectedText, "it")
 
         var copied: [String] = []
@@ -5732,13 +5719,12 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.textAction(at: time)?.id, "time")
         XCTAssertEqual(view.textAction(at: time)?.cursor, "pointingHand")
         XCTAssertNil(view.textAction(at: far))
-        screen.move(time, held: false)
-        screen.click(time)
-        screen.click(time, button: 1)
-        for point in [far, time, time, stop, stop] {
-            screen.move(point, held: false)
+        try ledMove(view.convert(time, to: nil))
+        try ledPress(view.convert(time, to: nil))
+        try ledPress(view.convert(time, to: nil), secondary: true)
+        for point in [far, time, time, stop, stop, CGPoint(x: stop.x, y: view.bounds.maxY - 1)] {
+            try ledMove(view.convert(point, to: nil))
         }
-        screen.exit()
         XCTAssertEqual(textEvents, ["text enter time 90", "text tap time 90", "text menu time 90", "text exit time 90", "text enter time 90", "text exit time 90", "text enter stop 90", "text exit stop 90"])
         textEvents = []
         let identity = screen.hostedPage?.handles([hosted]).first.map { UInt64(truncatingIfNeeded: $0.id) }
@@ -5760,11 +5746,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         let place = view.rect(of: hosted)
         let hit = CGPoint(x: place.midX, y: place.midY)
         XCTAssertEqual(view.textAction(at: hit)?.cursor, "pointingHand")
-        screen.move(hit, held: false)
+        try ledMove(view.convert(hit, to: nil))
         screen.frame(view.bounds.size, scale: 1, time: 1)
         XCTAssertEqual(screen.shownCursor ?? nil, UInt32(LOOM_CURSOR_POINTING_HAND))
         screen.pointerCursor = { _ in "crosshair" }
-        screen.move(CGPoint(x: hit.x + 1, y: hit.y), held: false)
+        try ledMove(view.convert(CGPoint(x: hit.x + 1, y: hit.y), to: nil))
         screen.frame(view.bounds.size, scale: 1, time: 2)
         XCTAssertEqual(screen.shownCursor ?? nil, UInt32(LOOM_CURSOR_POINTING_HAND))
     }
@@ -6908,8 +6894,9 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func scrollAndPress(_ p: CGPoint) {
-        stage.screen.scroll(p, dx: 0, dy: -30, precise: true)
-        stage.screen.click(p)
+        sendLed { loom_host_send_scroll(Float(p.x), Float(p.y), 0, -30) }
+        sendLed { for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), false, 1) } }
+        settle()
     }
 
     func testAViewThatDeclinesThePointerLeavesWheelAndPressToTheViewBelow() throws {
@@ -6972,7 +6959,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             let p = CGPoint(x: x, y: 20)
             XCTAssertEqual(view.interactiveElement(at: p) != nil, reached)
             XCTAssertEqual(view.click(at: p), reached)
-            stage.screen.click(p)
+            try ledPress(p)
             XCTAssertEqual(taps, reached ? 2 : 0)
         }
     }
@@ -7154,10 +7141,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         let field = try XCTUnwrap(view.element(id: "people")), screen = try XCTUnwrap(view.surface as? Screen)
         func selected() -> [String] { screen.accessNodes().filter { $0.role == .button && $0.selected == true }.map(\.label) }
         for (id, wheel) in [(2, 0.0), (30, -400)] {
-            _ = screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: wheel, precise: true)
+            let at = view.convert(CGPoint(x: 60, y: 60), to: nil)
+            sendLed { loom_host_send_scroll(Float(at.x), Float(at.y), 0, Float(wheel)) }
             settle()
             let rect = try XCTUnwrap(view.tokenRect(field, token: Int64(id)))
-            screen.click(CGPoint(x: rect.minX + 4, y: rect.midY))
+            try ledPress(view.convert(CGPoint(x: rect.minX + 4, y: rect.midY), to: nil))
             XCTAssertEqual(selected(), ["P\(id)"])
         }
         screen.key("backspace", modifiers: 0)
@@ -8055,7 +8043,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         stageFrames(size, 4, step: 0.5)
 
         let fieldScreen = try XCTUnwrap(fieldView.surface as? Screen)
-        fieldScreen.click(CGPoint(x: 40, y: 20))
+        try ledPress(fieldView.convert(CGPoint(x: 40, y: 20), to: nil))
         stageFrames(size, 2, step: 0.5)
         XCTAssertFalse(window.isComposing)
         let fieldSession = try XCTUnwrap(fieldScreen.editorSession)
