@@ -601,20 +601,6 @@ fn a_page_with_guarded_content_asks_for_the_shield_by_itself() {
 }
 
 #[test]
-fn a_page_with_guarded_content_asks_for_the_shield_by_itself() {
-    for guarded in [false, true] {
-        let asked = std::cell::Cell::new(None);
-        film(&format!("Rect().fill(.blue).frame(width: 40, height: 40).preventsCapture({guarded})"), [40., 40.], |index, page| {
-            if index == 1 {
-                asked.set(Some(page.0.is_secret.get()));
-            }
-            index < 2
-        });
-        assert_eq!(asked.get(), Some(guarded));
-    }
-}
-
-#[test]
 fn letters_without_a_field_are_not_keys_of_the_page_and_held_keys_are_named_as_documented() {
     let source = r#"
         on key(name, modifiers) { emit("key", name, modifiers) }
