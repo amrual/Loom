@@ -1,6 +1,6 @@
 use super::*;
 use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
-use loom_runtime::Value;
+use loom_runtime::model::Value;
 
 type Act = Box<dyn Fn(&Page)>;
 
