@@ -1117,9 +1117,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     live.page.set_tab_motion(flags & 131072 != 0);
                     live.page.set_lifts_over_media(flags & 2097152 != 0);
                     live.page.set_host_rows(rows);
-                    if !keeps_app_words {
-                        live.page.set_loop_pause(pause);
-                    }
+                    live.page.set_loop_pause(pause);
                     if let Some(names) = host_texts(settings)? {
                         live.register_host_texts(&names);
                     }
