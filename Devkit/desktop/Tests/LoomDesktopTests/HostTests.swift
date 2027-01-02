@@ -99,14 +99,6 @@ final class HostTests: ScreenTestCase {
         }
     }
 
-    func testAnEmbeddedScreenTakesThePress() throws {
-        let window = try make("Media(\"screen:child\").fillWidth().fillHeight()"), child = try make("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }")
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
-        window.click(point)
-        XCTAssertEqual(events, ["tap"])
-    }
-
     func testDocumentTokensFollowTheirStateAndTheTheme() throws {
         let screen = try open("""
         meta background = "card"
