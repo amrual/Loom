@@ -226,11 +226,15 @@ fn a_cancelled_page_turn_cannot_settle_later() {
         Pager(selection: $page) { Rect()
 Rect() }.frame(width: 300, height: 200).onChange { emit("page", newValue) }.id("pager")
     "#);
-    pager.turn(FIRST, [-180., 0.], 1, 0, true);
+    pager.turn(FIRST, [-90., 0.], 1, 0, true);
+    pager.turn(FIRST, [-90., 0.], 2, 0, true);
+    pager.pass(0.);
+    assert_eq!(pager.0.offset("pager"), 180.);
     let mut heard = pager.send(&[Int(control::CANCEL_SCROLL)]);
     pager.pass(1.);
-    assert!(heard.is_empty(), "{heard:?}");
-    heard.extend(pager.turn(FIRST, [-180., 0.], 1, 0, true));
+    assert_eq!((pager.0.offset("pager"), heard.len()), (0., 0));
+    heard.extend(pager.turn(FIRST, [-90., 0.], 1, 0, true));
+    heard.extend(pager.turn(FIRST, [-90., 0.], 2, 0, true));
     heard.extend(pager.lift(FIRST));
     pager.pass(1.);
     assert_eq!(heard, ["page 1"]);
