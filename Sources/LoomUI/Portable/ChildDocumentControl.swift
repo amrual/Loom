@@ -80,13 +80,15 @@ extension LoomChildHost {
         guard childDocuments[slot.image] != nil else { return nil }
         let target = owner?.style.image == slot.image ? owner : nil
         let existing = target.flatMap { childDocumentControl(of: $0) ?? pendingChildViews.control(for: $0) }
+        if pendingChildViews.measuredLastPass {
+            pendingChildViews.measured.removeAll(keepingCapacity: true)
+            pendingChildViews.measuredLastPass = false
+        }
         let measured = id.flatMap { pendingChildViews.measured[$0] }
         let pending = measured?.image == slot.image ? measured?.control : nil
         guard let control = existing ?? pending ?? makeChildDocumentControl(slot) else { return nil }
-        if existing == nil && pending == nil {
-            if let target { pendingChildViews.hold(control, for: target) }
-            else if let id { pendingChildViews.measured[id] = (slot.image, control) }
-        }
+        if let id, existing == nil && pending == nil { pendingChildViews.measured[id] = (slot.image, control) }
+        else if id == nil, let target, existing == nil { pendingChildViews.hold(control, for: target) }
         control.write(slot.embedState)
         return control.child.measurePage(in: CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
     }

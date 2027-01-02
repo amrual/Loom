@@ -1306,7 +1306,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     private func updateSlots() -> Bool? {
         guard let handle = session.handle else { return nil }
         stillSlots = Set(slots.mounts.filter { isStill($0.value) }.keys)
-        defer { pendingChildViews.bind(slots) }
+        pendingChildViews.measuredLastPass = !pendingChildViews.measured.isEmpty
         return slots.update(handle, [.int(Int(NodeKind.media.rawValue))], session.document, childDocuments, still: stillSlots,
                             follows: { ($0.renderObject as? LoomNativeControl)?.followsAncestorOpacity == true }, remove: retireSlot)
     }

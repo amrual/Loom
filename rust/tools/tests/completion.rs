@@ -2203,6 +2203,14 @@ fn hover_resolves_parameter_labels_after_comments_and_interpolations() {
     let mut client = Client::new(Host::default());
     for (source, expected) in [
         (
+            "import text\nText(str(text.measure(\"🌙\", lineLim‸it: 1)))",
+            "lineLimit?: int *field · text.measure*",
+        ),
+        (
+            "Text(\"a\").frame(width: 1 /* ( */, hei‸ght: 2)",
+            "height?: number *field · .frame*",
+        ),
+        (
             "component Row(title: string, note = \"a\") { Text(title) }\nRow(\"hi \\(str(\"x\"))\", no‸te: \"b\")",
             "note = \"a\" *field · Row*",
         ),

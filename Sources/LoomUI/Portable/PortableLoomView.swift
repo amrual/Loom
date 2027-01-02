@@ -1144,7 +1144,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             for layer in layers { place(layer, theme: theme, collecting: true, moving: true) }
             return refreshInlinePlayback()
         }
-        pendingChildViews.bind(pageSlots)
+        pendingChildViews.measuredLastPass = !pendingChildViews.measured.isEmpty
         var live = change == nil ? [] : pageSlots.elements
         if let hostedLayers {
             mountHostedLayers(live.filter { $0.kind == .media && (hostedLayerFilter?($0.slot) ?? true) }, factory: hostedLayers, collecting: collecting, edits: edits)
