@@ -1553,22 +1553,24 @@ mod tests {
     #[test]
     fn a_cursor_answer_may_also_say_that_the_field_keeps_its_focus() {
         two(|cx, _, _| {
-            let page = page_with(7, "import ui\nstate value = 50.0\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40).onTap { ui.focus(\"level\") } Slider(value: $value, min: 0, max: 100).id(\"level\").frame(width: 200, height: 40) Rect().frame(width: 200, height: 20) }", &[]);
+            let page = page_of(7, "VStack(spacing: 0) { Button(\"Press\") { }.frame(width: 200, height: 40) Rect().frame(width: 200, height: 60) }");
             VIEWS.set(vec![(7, Vec::new())]);
             HIDDEN.set(true);
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
             draw(cx, window);
+            let focused = || loom_bridge::with_page_snapshot(page, |page| page.focused_identity()).flatten();
             for (flags, keeps) in [(8, true), (0, false)] {
                 OFFERS.set(Some(vec![0]));
-                click_at(cx, window, 20.);
-                hovers(cx, window, answer(flags, APP), 90., None);
-                assert_eq!(shown_cursor(), APP, "{flags}");
-                click_at(cx, window, 90.);
-                let before = taps(page);
-                VisualTestContext::from_window(window, cx).simulate_keystrokes("right");
+                VisualTestContext::from_window(window, cx).simulate_keystrokes("tab");
                 cx.run_until_parked();
-                assert_eq!(taps(page) != before, keeps, "{flags}");
+                draw(cx, window);
+                let before = focused();
+                assert!(before.is_some(), "{flags}");
+                hovers(cx, window, answer(flags, APP), 80., None);
+                assert_eq!(shown_cursor(), APP, "{flags}");
+                click_at(cx, window, 80.);
+                assert_eq!(focused() == before, keeps, "{flags}");
             }
             HIDDEN.take();
             VIEWS.take();
