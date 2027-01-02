@@ -1,5 +1,5 @@
 use super::{
-    names::{Declaration, Kind, Qualification, Reference},
+    names::{Annotation, Declaration, Kind, Qualification, Reference},
     server::{Open, range},
     text::Text,
 };
@@ -345,12 +345,23 @@ impl<'a> Navigation<'a> {
         } else {
             (r, None)
         };
-        let local = names.resolve(r).and_then(|d| {
+        let shadowed = r.annotation.is_some_and(|a| a != Annotation::Declared)
+            && self.open_modules(doc).any(|m| {
+                m.open
+                    .names()
+                    .named("jsonDecode")
+                    .any(|d| d.depth == 0 && d.kind == Kind::Function)
+            });
+        if shadowed && r.annotation == Some(Annotation::DecodeInput) {
+            return None;
+        }
+        let type_annotation = r.annotation.is_some() && !shadowed;
+        let local = names.binding(r, type_annotation).and_then(|d| {
             if d.range == r.range || names.imports.is_empty() {
                 return Some(d);
             }
             let ordinary = if d.kind == Kind::Import {
-                names.exported(&r.name)
+                names.exported(r)
             } else {
                 Some(d)
             };
@@ -361,11 +372,10 @@ impl<'a> Navigation<'a> {
             let Some(alias) = alias else { return ordinary };
             if r.qualification != Qualification::Call
                 && let Some(value) = ordinary
-                && matches!(
-                    value.kind,
-                    Kind::State | Kind::Constant | Kind::Parameter | Kind::Local
-                )
-                && !(r.qualification == Qualification::ViewOrType && self.is_view_or_type(doc, r))
+                && value.kind.is_value()
+                && !(r.qualification == Qualification::ViewOrType
+                    && !shadowed
+                    && self.is_view_or_type(doc, r))
             {
                 return Some(value);
             }
@@ -375,28 +385,33 @@ impl<'a> Navigation<'a> {
             if local?.kind != Kind::Import {
                 return None;
             }
-            return self.imported(doc, r, member);
+            return self.imported(doc, r, member, type_annotation);
         }
         if let Some(d) = local {
             return Some((doc.clone(), d.clone()));
         }
-        for i in names.imports.iter().filter(|i| i.alias.is_none()) {
-            if let Some(p) = self
-                .module(&i.path, doc.path.as_deref())
-                .and_then(|m| Self::exported(&m, r))
-            {
-                return Some(p);
-            }
-        }
-        let prelude = self.lookup(Source::Prelude(doc.path.clone()), || {
-            let (uri, open) = (self.prelude)(doc.path.as_deref())?;
-            Some(Rc::new(Document {
-                uri,
-                path: None,
-                open,
-            }))
-        })?;
-        Self::exported(&prelude, r)
+        self.open_modules(doc)
+            .find_map(|m| Self::exported(&m, r, type_annotation))
+    }
+    fn open_modules<'b>(&'b self, doc: &'b Document) -> impl Iterator<Item = Rc<Document>> + 'b {
+        let imports = doc
+            .open
+            .names()
+            .imports
+            .iter()
+            .filter(|i| i.alias.is_none())
+            .filter_map(|i| self.module(&i.path, doc.path.as_deref()));
+        let prelude = std::iter::once_with(|| {
+            self.lookup(Source::Prelude(doc.path.clone()), || {
+                let (uri, open) = (self.prelude)(doc.path.as_deref())?;
+                Some(Rc::new(Document {
+                    uri,
+                    path: None,
+                    open,
+                }))
+            })
+        });
+        imports.chain(prelude.flatten())
     }
     fn labelled(
         &self,
@@ -424,6 +439,7 @@ impl<'a> Navigation<'a> {
         doc: &Document,
         alias: &Reference,
         member: &Reference,
+        type_annotation: bool,
     ) -> Option<(Document, Declaration)> {
         let import = doc
             .open
@@ -432,18 +448,22 @@ impl<'a> Navigation<'a> {
             .iter()
             .find(|i| i.alias.as_deref().is_some_and(|a| equal(a, &alias.name)))?;
         let module = self.module(&import.path, doc.path.as_deref())?;
-        Self::exported(&module, member)
+        Self::exported(&module, member, type_annotation)
     }
     fn is_view_or_type(&self, doc: &Document, alias: &Reference) -> bool {
         let refs = &doc.open.names().references;
         let next = refs.partition_point(|r| r.range.start < alias.range.end);
         refs.get(next)
             .filter(|r| r.owner.as_ref() == Some(&alias.name))
-            .and_then(|member| self.imported(doc, alias, member))
+            .and_then(|member| self.imported(doc, alias, member, member.annotation.is_some()))
             .is_some_and(|(_, d)| matches!(d.kind, Kind::Component | Kind::Type | Kind::Enum))
     }
-    fn exported(doc: &Document, r: &Reference) -> Option<(Document, Declaration)> {
-        let d = doc.open.names().exported_for(r)?.clone();
+    fn exported(
+        doc: &Document,
+        r: &Reference,
+        type_annotation: bool,
+    ) -> Option<(Document, Declaration)> {
+        let d = doc.open.names().exported_for(r, type_annotation)?.clone();
         Some((doc.clone(), d))
     }
     fn location(doc: &Document, r: &std::ops::Range<usize>) -> Value {

@@ -116,6 +116,10 @@ thread_local! {
     #[cfg(test)]
     static GLIDES_AFTER_LIFT: Cell<Option<bool>> = const { Cell::new(None) };
     #[cfg(test)]
+    static MOVES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    #[cfg(test)]
+    static ENDS_SCROLL_AT_REST: Cell<Option<bool>> = const { Cell::new(None) };
+    #[cfg(test)]
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
     #[cfg(test)]
     static TEST_COVERED: Cell<Option<Pixels>> = const { Cell::new(None) };
@@ -137,6 +141,7 @@ thread_local! {
     static TURN_AT: Cell<Option<f64>> = const { Cell::new(None) };
     static PACED: Cell<Option<f64>> = const { Cell::new(None) };
     static PACED_WAIT: Cell<bool> = const { Cell::new(false) };
+    static HOST_DUE: Cell<bool> = const { Cell::new(false) };
     static LINKED: Cell<Option<f64>> = const { Cell::new(None) };
     static FOLLOWS_LINK: Cell<bool> = const { Cell::new(false) };
     static FOLLOWING: Cell<bool> = const { Cell::new(false) };
@@ -219,6 +224,7 @@ pub struct Kept {
     turn_at: Option<f64>,
     paced: Option<f64>,
     paced_wait: bool,
+    host_due: bool,
     linked: Option<f64>,
     following: bool,
     awaited: Option<Instant>,
@@ -257,6 +263,11 @@ pub(super) fn take_asked() -> Vec<String> {
 #[cfg(test)]
 pub(super) fn set_test_left(left: bool) {
     LEFT.set(left);
+}
+
+#[cfg(test)]
+pub(super) fn asked_wake() -> Option<f64> {
+    PENDING.with_borrow(|p| p.wake)
 }
 
 #[cfg(test)]
@@ -347,6 +358,7 @@ pub fn swap(kept: &mut Kept) {
     kept.turn_at = TURN_AT.replace(kept.turn_at);
     kept.paced = PACED.replace(kept.paced);
     kept.paced_wait = PACED_WAIT.replace(kept.paced_wait);
+    kept.host_due = HOST_DUE.replace(kept.host_due);
     kept.linked = LINKED.replace(kept.linked);
     kept.following = FOLLOWING.replace(kept.following);
     kept.awaited = AWAITED.replace(kept.awaited);
@@ -418,9 +430,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
     if drawn {
         let time = prepared.unwrap_or_else(|| frame_time(cx));
         airborne = retaining && !held && contact::flight::covered(time, window);
-        if !airborne {
-            contact::flight::restage(time);
-        }
+        let flight_scroll = !airborne && contact::flight::restage(time);
         STAGED_AT.set(time);
         let pace = PACED.take();
         let pace_wait = PACED_WAIT.replace(false);
@@ -442,9 +452,9 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
         });
         hooks(|hooks| {
             #[cfg(feature = "desktop")]
-            let pure_scroll = scroll_only && !PENDING.with_borrow(|p| p.feedback || p.updates && !p.scroll_only);
+            let pure_scroll = (scroll_only || flight_scroll) && !PENDING.with_borrow(|p| p.feedback || p.updates && !p.scroll_only);
             #[cfg(feature = "desktop")]
-            if (prepared.is_some() || pure_scroll || pace.is_some() && !pace_wait) && !retry && !had_redraw && !access::is_active()
+            if (prepared.is_some() || pure_scroll || pace.is_some() && !pace_wait) && !HOST_DUE.get() && !retry && !had_redraw && !access::is_active()
                 && !pace_wait && link.is_none_or(|due| due > time && LINK_TASK.with_borrow(|task| task.as_ref().is_some_and(|t| !t.is_ready())))
                 && !PENDING.with_borrow(|p| p.redraw || p.redraw_alone) {
                 let surface = stage::runtime_render::Surface { width: w, height: h, scale: window.scale_factor(), effects: glass::loom_glass_supported() };
@@ -460,6 +470,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
                     stage::begin(viewport, window.scale_factor());
                 }
             }
+            HOST_DUE.set(false);
             let is_link_new = PENDING.with_borrow(|p| p.link.is_some_and(f64::is_finite));
             FOLLOWS_LINK.set(LINKED.take().is_some() || is_link_new);
             LINK_TASK.take();
@@ -815,10 +826,10 @@ fn show_rust_page(
     note_rust_page_shield(guarded);
     if pace.is_some() { frame_log::source(84); }
     if wait.is_finite() { frame_log::source(85); }
-    if pace.is_none() && wait <= SOON && contact::defer_until_refill() { return placement; }
     let mut pace = pace.unwrap_or(f64::INFINITY);
     let mut pace_wait = false;
-    if wait > 0. && wait <= SOON {
+    if wait <= SOON && contact::gather_without_cancel() {
+    } else if wait > 0. && wait <= SOON {
         #[cfg(feature = "redraw_log")]
         redraw_log::ask("pace_wait", handle, 85);
         pace_wait = true;
@@ -1476,6 +1487,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         frame_log::count(frame_log::Work::Missed);
         #[cfg(feature = "redraw_log")]
         redraw_log::ask("turn_miss", 0, 0);
+        if contact::flight::is_pure() { STAGED_SCROLL_ONLY.set(true); }
         return restage(window, cx);
     };
     if !refill && shown.paint == PaintState::Current && scene.repeats_picture(&shown.scene, window) {
@@ -1553,6 +1565,8 @@ pub fn forget() {
     #[cfg(test)]
     GLIDES_AFTER_LIFT.set(None);
     #[cfg(test)]
+    ENDS_SCROLL_AT_REST.set(None);
+    #[cfg(test)]
     KEYBOARD_REQUESTS.set(0);
     GLIDE_GENERATION.set(GLIDE_GENERATION.get().wrapping_add(1));
     WAKE_AT.set(None);
@@ -1566,6 +1580,7 @@ pub fn forget() {
     TURN_AT.set(None);
     PACED.set(None);
     PACED_WAIT.set(false);
+    HOST_DUE.set(false);
     LINKED.set(None);
     FOLLOWING.set(false);
     AWAITED.set(None);
@@ -1802,6 +1817,10 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         NEXT.set(Some(next));
     }
     let urgent = pending.redraw || pending.redraw_alone;
+    let woken_now = pending.wake.is_some_and(|wait| wait <= 0.02);
+    if urgent || woken_now || pending.feedback || pending.updates && !pending.scroll_only {
+        HOST_DUE.set(true);
+    }
     if (urgent || pending.feedback || pending.updates) && surface::request_redraw() {
         let scroll_only = !urgent && !pending.feedback && pending.updates && pending.scroll_only
             && (!STAGING.get() || STAGED_SCROLL_ONLY.get());
@@ -1858,6 +1877,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
             panes::enter(window);
             if WAKE_AT.get().is_none_or(|(kept, _)| kept != due) { return; }
             WAKE_AT.set(None);
+            HOST_DUE.set(true);
             if surface::request_redraw() {
                 frame_log::asked(Why::Wake);
                 request_frame(window, cx);
@@ -2254,6 +2274,19 @@ fn glides_after_lift() -> bool {
         return enabled;
     }
     cfg!(target_os = "linux")
+}
+
+pub(super) fn ends_scroll_at_rest() -> bool {
+    #[cfg(test)]
+    if let Some(enabled) = ENDS_SCROLL_AT_REST.get() {
+        return enabled;
+    }
+    !cfg!(target_os = "linux")
+}
+
+#[cfg(test)]
+pub(super) fn end_scroll_at_rest(enabled: bool) {
+    ENDS_SCROLL_AT_REST.set(Some(enabled));
 }
 
 pub(super) fn stop_fling(keeping_samples: bool) -> bool {
@@ -2899,7 +2932,14 @@ pub(super) fn ask_full_screen(wanted: Option<bool>) {
 }
 
 pub(super) fn ask_move(clicks: u32) {
+    #[cfg(test)]
+    MOVES.with_borrow_mut(|moves| moves.push(clicks));
     PENDING.with_borrow_mut(|p| p.moves = Some(clicks));
+}
+
+#[cfg(test)]
+pub(super) fn moves_asked() -> Vec<u32> {
+    MOVES.take()
 }
 
 pub(super) fn ask_background_drag() {

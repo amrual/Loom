@@ -15,7 +15,7 @@ final class InteractionHostTests: XCTestCase {
     }
 
     private final class Host: LoomInteractionHost {
-        let runtime: LoomTestPage
+        let runtime: LoomRustSession
         let interactionBounds = CGRect(x: 0, y: 0, width: 200, height: 200)
         let interactionScale: CGFloat = 2
         var interactionProxies: [String: Proxy] = [:]
@@ -26,10 +26,10 @@ final class InteractionHostTests: XCTestCase {
         var drawn: [String] = []
         var changes = 0
 
-        init(_ source: String) throws { runtime = LoomTestPage(document: try LoomCompiler.compile(source, trust: .app), trust: .app) }
+        init(_ source: String) throws { runtime = LoomRustSession(document: try LoomCompiler.compile(source, trust: .app), trust: .app) }
 
         var interactionRoot: Element { runtime.root }
-        func interactionElement(_ id: String) -> Element? { runtime.element(id) }
+        func interactionElement(_ id: String) -> Element? { LoomInputLookup.element(id: id, in: runtime.root) }
         func interactionFrame(_ element: Element) -> CGRect { frames[element.style.id] ?? CGRect(x: 10, y: 10, width: 40, height: 20) }
         func interactionRadius(_ element: Element) -> CGFloat { 6 }
         func makeInteractionProxy(_ id: String) -> Proxy { Proxy() }

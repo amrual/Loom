@@ -74,16 +74,18 @@ public final class LoomNativeSlotRegistry {
             if let control = adopted.removeValue(forKey: element.style.id) {
                 slot.adopt(control)
             } else {
-                slot.control = factory(element) { [weak self, weak slot] value in
+                let view = parent as? LoomView
+                slot.control = (element.kind == .media ? view?.makeChildDocumentControl(element) : nil) ?? factory(element.slot) { [weak self, weak slot] value in
                     guard let self, let slot, self.slots[id] === slot else { return }
                     self.onChange(slot.element, value)
                 }
+                if let input = slot.control as? LoomNativeTextInput { view?.attach(input, to: element) }
             }
             if slot.control == nil, slots[id] === slot { slots.removeValue(forKey: id) }
         }
         guard let control = slot.control, synchronizeHost(of: slot, id: id, in: parent) else { return nil }
         let updates = slot.takesUpdate(theme)
-        if updates { control.update(element, theme: theme, animated: existing != nil && (animated || animates)) }
+        if updates { control.update(element.slot, theme: theme, animated: existing != nil && (animated || animates)) }
         return !updates || synchronizeHost(of: slot, id: id, in: parent) ? place(slot, id: id, created: slot.host !== known) : nil
     }
 

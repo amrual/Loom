@@ -69,7 +69,7 @@ final class HostMainQueueTests: XCTestCase {
         bus.availableSourceTypes { answers.append($0 == nil ? "cast:nil" : "cast:ok") }
 
         XCTAssertEqual(sent.count, 4)
-        XCTAssertEqual(bus.pendingReplyCount, 4)
+        XCTAssertEqual(bus.observationCount, 4)
         XCTAssertTrue(answers.values.isEmpty)
 
         var wakes = 0
@@ -78,7 +78,7 @@ final class HostMainQueueTests: XCTestCase {
         lost.kind = .lost
         bus.receive(lost)
 
-        XCTAssertEqual(bus.pendingReplyCount, 0)
+        XCTAssertEqual(bus.observationCount, 0)
         XCTAssertEqual(answers.values.sorted(), [
             "cam:nil", "cast:nil", "chooser:failed",
             "loc:unavailable",
@@ -96,7 +96,7 @@ final class HostMainQueueTests: XCTestCase {
         })
         XCTAssertTrue(lateAnswered)
         XCTAssertEqual(sent.count, 4)
-        XCTAssertEqual(bus.pendingReplyCount, 0)
+        XCTAssertEqual(bus.observationCount, 0)
     }
 
     func testHostFilePanelsMapsRepliesCancellationAndFilters() throws {
@@ -130,7 +130,7 @@ final class HostMainQueueTests: XCTestCase {
         savePanel.cancel()
         XCTAssertEqual(results, ["cancelled"])
         XCTAssertEqual(cancelled, [saveID])
-        XCTAssertEqual(bus.pendingReplyCount, 0)
+        XCTAssertEqual(bus.observationCount, 0)
 
         final class ParentWindow: PortalParentWindow {
             let portalIdentifier = "x11:2b"
@@ -201,7 +201,7 @@ final class HostMainQueueTests: XCTestCase {
         let cancelID = try XCTUnwrap(sent.last)
         inFlight.cancel()
         XCTAssertEqual(cancelled, [cancelID])
-        XCTAssertEqual(bus.pendingReplyCount, 0)
+        XCTAssertEqual(bus.observationCount, 0)
         XCTAssertEqual(received, [])
 
         var queued: [() -> Void] = []

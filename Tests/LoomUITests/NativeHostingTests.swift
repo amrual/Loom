@@ -8,7 +8,7 @@ import LoomCoreAnimationCA
 private final class SharedViewControl: LoomNativeControl {
     let view: NSView
     init(_ view: NSView) { self.view = view }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class PlaybackNative: LoomNativePlaybackControl {
@@ -20,7 +20,7 @@ private final class PlaybackNative: LoomNativePlaybackControl {
         playsInBackgroundWindow = background
         clipsToScrollViewport = clips
     }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
 
@@ -29,7 +29,7 @@ private final class PlaybackLayer: LoomHostedLayer {
     let playsInBackgroundWindow: Bool
     var playable: [Bool] = []
     init(background: Bool) { playsInBackgroundWindow = background }
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
     var playsMedia: Bool { true }
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
@@ -42,7 +42,7 @@ private final class PolicyNative: LoomNativeControl {
         hitPolicy = policy
         view.addSubview(inner)
     }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class OverflowNative: LoomNativeControl {
@@ -57,7 +57,7 @@ private final class OverflowNative: LoomNativeControl {
         hitPolicy = policy
         view.addSubview(part)
     }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class RecordingLayer: CALayer {
@@ -76,13 +76,13 @@ private final class RecordingView: NSView {
 private final class FadingNative: LoomNativeControl {
     let view: NSView = RecordingView()
     var followsAncestorOpacity: Bool { true }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class MotionNative: LoomNativeControl {
     let view: NSView = RecordingView()
     var followsAncestorMotion: Bool { true }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class LayerHostingNative: LoomNativeControl {
@@ -93,7 +93,7 @@ private final class LayerHostingNative: LoomNativeControl {
         view.layer = surface
         view.wantsLayer = true
     }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 final class NativeHostingTests: LoomUITestCase {
@@ -102,8 +102,7 @@ final class NativeHostingTests: LoomUITestCase {
         let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: .app)
         configure(view)
         container.addSubview(view)
-        let window = makeWindow(container, style: style, deferred: true)
-        windows.append(window)
+        keepWindow(container, style: style, deferred: true)
         view.updateNow()
         CATransaction.flush()
         return (view, container)
@@ -150,15 +149,15 @@ final class NativeHostingTests: LoomUITestCase {
         }.frame(width: 300, height: 200)
         """, style: [.titled]) { view in
             view.media = { e, _ in
-                guard e.style.image.hasPrefix("native:") else { return nil }
-                let n = PlaybackNative(background: e.style.image.hasSuffix("bg"))
-                natives[e.style.image] = n
+                guard e.image.hasPrefix("native:") else { return nil }
+                let n = PlaybackNative(background: e.image.hasSuffix("bg"))
+                natives[e.image] = n
                 return n
             }
             view.hostedLayers = { e in
-                guard e.style.image.hasPrefix("layer:") else { return nil }
-                let l = PlaybackLayer(background: e.style.image.hasSuffix("bg"))
-                layers[e.style.image] = l
+                guard e.image.hasPrefix("layer:") else { return nil }
+                let l = PlaybackLayer(background: e.image.hasSuffix("bg"))
+                layers[e.image] = l
                 return l
             }
         }
@@ -189,7 +188,7 @@ final class NativeHostingTests: LoomUITestCase {
         var controls: [String: PolicyNative] = [:]
         let (view, container) = try host(Self.fixture("native-hit-policies-let-clicks-and")) { view in
             view.media = { e, _ in
-                let name = e.style.image
+                let name = e.image
                 let policy: LoomNativeHitPolicy = name == "none" || name == "over" || name == "through" ? .none : name == "subviews" ? .subviews : .view
                 let control = PolicyNative(policy)
                 controls[name] = control
@@ -223,8 +222,8 @@ final class NativeHostingTests: LoomUITestCase {
         var made: [String: OverflowNative] = [:]
         let (view, container) = try host(Self.fixture("native-an-overflowing-native-is-masked")) { view in
             view.media = { e, _ in
-                let control = OverflowNative(overflows: e.style.image == "diamond", policy: e.style.image == "diamond" ? .subviews : .view)
-                made[e.style.image] = control
+                let control = OverflowNative(overflows: e.image == "diamond", policy: e.image == "diamond" ? .subviews : .view)
+                made[e.image] = control
                 return control
             }
         }
@@ -279,9 +278,9 @@ final class NativeHostingTests: LoomUITestCase {
         XCTAssertFalse(path.contains(CGPoint(x: 20 - 20 * cos(.pi / 4) - 0.5, y: 20 - 20 * sin(.pi / 4) - 0.5)))
     }
 
-    func testADefaultNativeInAHorizontalScrollIsNotClippedToItsViewportAndKeepsItsClicks() throws {
+    private func horizontalTiles(clips: Bool) throws -> ([OverflowNative], FlippedContainer) {
         var made: [OverflowNative] = []
-        let (view, container) = try host("""
+        let (_, container) = try host("""
         ZStack(alignment: .topLeading) {
             ScrollView(.horizontal) {
                 HList(spacing: 0) {
@@ -291,49 +290,32 @@ final class NativeHostingTests: LoomUITestCase {
         }.frame(width: 300, height: 200)
         """) { view in
             view.media = { _, _ in
-                let control = OverflowNative(overflows: false, policy: .view)
+                let control = OverflowNative(overflows: false, policy: .view, clips: clips)
                 made.append(control)
                 return control
             }
         }
         let tiles = made.filter { $0.view.superview != nil }.sorted { $0.view.frame.minX < $1.view.frame.minX }
         XCTAssertGreaterThanOrEqual(tiles.count, 3)
+        XCTAssertEqual(tiles[2].view.frame.minX, 180, accuracy: 0.5)
+        XCTAssertIdentical(hit(container, CGPoint(x: 190, y: 50)), tiles[2].view)
+        return (tiles, container)
+    }
+
+    func testADefaultNativeInAHorizontalScrollIsNotClippedToItsViewportAndKeepsItsClicks() throws {
+        let (tiles, container) = try horizontalTiles(clips: false)
         XCTAssertTrue(tiles.allSatisfy { $0.view.layer?.mask == nil }, "without clipsToScrollViewport no native gets a viewport mask")
-        let cut = tiles[2]
-        XCTAssertEqual(cut.view.frame.minX, 180, accuracy: 0.5)
-        _ = view
-        XCTAssertIdentical(hit(container, CGPoint(x: 190, y: 50)), cut.view)
-        XCTAssertIdentical(hit(container, CGPoint(x: 240, y: 50)), cut.view, "the part past the viewport keeps its clicks as before")
+        XCTAssertIdentical(hit(container, CGPoint(x: 240, y: 50)), tiles[2].view, "the part past the viewport keeps its clicks as before")
     }
 
     func testAnOptedInNativeIsClippedToItsHorizontalScrollViewportAndTakesNoClicksOutsideIt() throws {
-        var made: [OverflowNative] = []
-        let (view, container) = try host("""
-        ZStack(alignment: .topLeading) {
-            ScrollView(.horizontal) {
-                HList(spacing: 0) {
-                    for i in [0, 1, 2, 3] key i { Media("tile").frame(width: 80, height: 60) }
-                }
-            }.frame(width: 200, height: 60).margin(leading: 20, top: 20)
-        }.frame(width: 300, height: 200)
-        """) { view in
-            view.media = { _, _ in
-                let control = OverflowNative(overflows: false, policy: .view, clips: true)
-                made.append(control)
-                return control
-            }
-        }
-        let tiles = made.filter { $0.view.superview != nil }.sorted { $0.view.frame.minX < $1.view.frame.minX }
-        XCTAssertGreaterThanOrEqual(tiles.count, 3)
+        let (tiles, container) = try horizontalTiles(clips: true)
         XCTAssertNil(tiles[0].view.layer?.mask)
         XCTAssertNil(tiles[1].view.layer?.mask)
         let cut = tiles[2]
-        XCTAssertEqual(cut.view.frame.minX, 180, accuracy: 0.5)
         let mask = try XCTUnwrap(cut.view.layer?.mask as? CAShapeLayer)
         let path = try XCTUnwrap(mask.path)
         XCTAssertEqual(path.boundingBox.intersection(CGRect(origin: .zero, size: cut.view.frame.size)).width, 40, accuracy: 0.5)
-        _ = view
-        XCTAssertIdentical(hit(container, CGPoint(x: 190, y: 50)), cut.view)
         XCTAssertFalse(hit(container, CGPoint(x: 240, y: 50)) === cut.view)
     }
 
@@ -524,7 +506,7 @@ final class NativeHostingTests: LoomUITestCase {
         let (view, container) = try host(Self.fixture("native-a-layer-hosting-surface-is")) { view in
             view.media = { e, _ in
                 let control = LayerHostingNative()
-                made[e.style.image] = control
+                made[e.image] = control
                 return control
             }
         }

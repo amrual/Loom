@@ -164,12 +164,12 @@ The view keeps the function, so capture the host weakly. Scrolls inside the docu
 
 ### Contextual ink
 
-`LoomView(…, trust: .app, usesContextInk: true)` and `LoomContextInk(document:)` draw a small document straight into the host's `CGContext` (inside `draw(_:)`) instead of building layers, in Loom's top-down coordinates.
+`LoomView(…, trust: .app, usesContextInk: true)` and `LoomPictureDrawing.Page(document:)` draw a small document straight into the host's `CGContext` (inside `draw(_:)`) instead of building layers, in Loom's top-down coordinates.
 - Drawn: backgrounds, rounded and per-corner borders, `Circle`, clips, `Path`, `Text` (one line of plain text, measured and drawn with the same text system as `LoomView`, so stacks place its neighbours without host-supplied sizes;
-  `LoomContextInk.prepare(…, fonts:)` overrides theme fonts by style name, as `LoomTheme.nativeFonts` does) and `gradient` (linear by `angle` or `start`/`end`, and `radial`, with `stops`).
+  `LoomPictureDrawing.Page.prepare(…, fonts:)` overrides theme fonts by style name, as `LoomTheme.nativeFonts` does) and `gradient` (linear by `angle` or `start`/`end`, and `radial`, with `stops`).
 - In context ink, a solid Circle or Rect with `.blend("destinationOut")` punches out earlier paint using its fill alpha. Use this on an isolated bitmap when the cut must cross overlapping fills.
 - Pass a dictionary of decoded frames to `prepare(state:size:theme:images:)`. An `Image` or image mask can refer to a key for the current render without entering the shared icon cache. Reusing a name for another frame replaces it.
-- For intrinsic artwork, pass `CGFloat.infinity` on each unconstrained axis to `LoomContextInk.prepare`. Read `size` or call `renderedImage(scale:colorSpace:)` for a bounded bitmap. In context ink, `.lineLimit(1)` uses the whole-point single-line box, baseline and truncation of `TextSystem.prepareSingleLine` and honours `.textAlign`.
+- For intrinsic artwork, pass `CGFloat.infinity` on each unconstrained axis to `LoomPictureDrawing.Page.prepare`. Read `size` or call `renderedImage(scale:colorSpace:)` for a bounded bitmap. In context ink, `.lineLimit(1)` uses the whole-point single-line box, baseline and truncation of `TextSystem.prepareSingleLine` and honours `.textAlign`.
   `.smoothFonts()` preserves Retina font smoothing, including for colour glyphs.
 - Masks: `mask { views }` by the subtree's alpha (a gradient `Rect` fades text out), `mask("circle")`, `mask("capsule")`, `mask(path:)` and `mask(image:)`.
 - `Image` from theme images or SF Symbols in every content mode but slicing, with `tint` and `cornerRadius`; a name only a `LoomImageSource` handles draws nothing.
@@ -178,7 +178,7 @@ The view keeps the function, so capture the host weakly. Scrolls inside the docu
 - `shadow` draws as in layers, except with `clip`, `mask` or unequal corners, or on a transparent container.
 - `draw` returns false and draws nothing for anything else: other shadows, opacity, 3D and matrix transforms, shaders, conic, shimmer, wallpaper or `space` gradients, row masks, sliced images or checkmarks.
 - `draw(in:dirtyRect:)` draws only into the current `NSGraphicsContext`'s `CGContext` and returns false for any other context.
-  For a bare context (a layer's `draw(in:)`, a bitmap context, a host text decoration) call `draw(in: context, dirtyRect: rect, flipped: isFlipped)` on `LoomContextInk` or `LoomContextPaint`: it installs an `NSGraphicsContext` for the duration of the draw, so AppKit fills and text land in that context.
+  For a bare context (a layer's `draw(in:)`, a bitmap context, a host text decoration) call `draw(in: context, dirtyRect: rect, flipped: isFlipped)` on `LoomPictureDrawing.Page` or `LoomContextPaint`: it installs an `NSGraphicsContext` for the duration of the draw, so AppKit fills and text land in that context.
   Pass `flipped: true` when the context's CTM already runs top-down (as in a flipped view or a layer with `isGeometryFlipped`); the CTM itself is left to the caller.
 
 Use `LoomDocumentLayer` to mount a layer and call `draw(in:)` directly. Assign a `LoomLayerHost` to `host`. The layer holds the live subtree. Explicit drawing renders it into a top-left context.

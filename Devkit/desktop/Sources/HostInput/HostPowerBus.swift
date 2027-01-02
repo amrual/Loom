@@ -4,7 +4,6 @@ import PlatformServices
 
 public final class HostPowerBus {
     public static let shared = HostPowerBus()
-    package static var wake: () -> Void = { loom_host_signal() }
     private let lock = NSLock()
     private var lastID: UInt64 = 0
     private let readings = HostEventObservers<(id: UInt64, battery: PlatformBattery)>()
@@ -27,7 +26,7 @@ extension HostPowerBus: PlatformPower {
         loom_power_observe(id) { id, present, percentage in
             guard let battery = present ? PlatformBattery(percent: percentage) : .absent else { return }
             HostPowerBus.shared.readings.notify((id, battery))
-            HostPowerBus.wake()
+            HostMainQueue.wake()
         }
         return watch
     }

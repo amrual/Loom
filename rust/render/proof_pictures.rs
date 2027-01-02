@@ -33,7 +33,7 @@ fn packet(bytes: &[u8]) -> Option<(u32, u32, f64, &[u8])> {
 }
 
 fn kept(width: u32, height: u32, scale: f64, pixels: &[u8]) -> Option<HostPicture> {
-    let made = still::loom_image_derive(pixels.into(), width);
+    let made = still::loom_image_derive(pixels.into(), width, None);
     (made.id != 0).then_some(HostPicture {
         id: made.id,
         ticket: made.ticket,

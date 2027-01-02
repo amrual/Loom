@@ -166,7 +166,8 @@ final class ScreenResolverTests: XCTestCase {
         let (document, shown) = resolver.resolve(id: "news", bundled: bundled)
         XCTAssertEqual(shown, .skin)
         XCTAssertEqual(document.meta, bundled.meta)
-        XCTAssertEqual(document.nodes, replacement?.nodes)
+        XCTAssertEqual(document.nodeCount, replacement?.nodeCount)
+        XCTAssertEqual(try Document(data: document.encoded()).meta, bundled.meta)
         failed = true
         XCTAssertEqual(try origin(resolver), .bundled)
         failed = false
@@ -179,6 +180,24 @@ final class ScreenResolverTests: XCTestCase {
         replacement = nil
         XCTAssertEqual(try origin(resolver), .bundled)
         XCTAssertEqual(prelude.asked, ["news"])
+    }
+
+    func testASkinOfAnOldVersionOpensWithTheMetadataOfTheScreen() throws {
+        let old = Document.magic + [3, 0, 1, 2, 104, 105, 0, 0, 0, 0, 0, 1, 3, 0, 1, 0, 0, 5, 0, 0, 0, 0]
+        let replacement = try Document(data: Data(old))
+        let source = root.appendingPathComponent("ocean.skin")
+        LoomScreenResolver.activeSkin = {
+            LoomScreenResolver.Skin(prelude: nil, source: source, isLocked: { _ in false }, replacement: { _ in replacement }, failed: { _ in false })
+        }
+        for meta in ["", "meta width = 320\n"] {
+            let (document, shown) = resolver().resolve(id: "news", bundled: try compile(meta + "Text(\"served\")"))
+            XCTAssertEqual(shown, .skin)
+            var texts: [String] = []
+            _ = TextSystem(theme: .light).inspectLayout(document: document, state: [:], environment: DefaultEnvironment(strings: [:]), trust: .user, maxWidth: 180) { _, _, _, label, _ in
+                if let label { texts.append(label) }
+            }
+            XCTAssertEqual(texts, ["hi"], meta)
+        }
     }
 
     func testAProtectedScreenTakesOnlyTheProtectedComponentsOfASkin() throws {

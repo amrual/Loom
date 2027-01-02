@@ -63,7 +63,7 @@ pub(crate) fn listed(list: &[&str], name: &str) -> bool {
 
 pub(crate) struct Emitter<'p> {
     pub(crate) index: usize,
-    pub(crate) fields: Option<Fields<'p>>,
+    pub(crate) fields: Vec<Fields<'p>>,
 }
 
 pub(crate) struct Words {
@@ -77,21 +77,31 @@ pub(crate) fn emitter<'a>(
     node: &Node,
     words: &Words,
 ) -> Result<Option<Emitter<'a>>, Refusal> {
-    let spec = page.prop(node, PropKey::Particles);
+    let specs: Vec<_> = page
+        .props(node)
+        .filter_map(|(key, value)| (key == PropKey::Particles as u16).then_some(value))
+        .collect();
     let draws = Page::is(node, NodeKind::Particles);
-    if !draws && spec.is_none() {
+    if !draws && specs.is_empty() {
         return Ok(None);
     }
     let refused = |reason: String| Refusal::at(Place::Node(index), reason);
-    let mut fields = None;
-    if let Some(spec) = spec {
+    let mut fields = Vec::with_capacity(specs.len());
+    for spec in specs {
         let record = match spec {
             PropertyValue::Constant(value) => page.record(value),
             _ => None,
         };
-        fields = Some(record.ok_or_else(|| refused(words.literal.into()))?);
+        fields.push(record.ok_or_else(|| refused(words.literal.into()))?);
     }
-    if draws && let Some(image) = page.prop(node, PropKey::Image) {
+    if draws
+        && let Some(image) = page
+            .props(node)
+            .filter_map(|(key, value)| {
+                (key == PropKey::Image as u16 && !matches!(value, PropertyValue::Action(_))).then_some(value)
+            })
+            .last()
+    {
         let name = match image {
             PropertyValue::Constant(value) => page.text(value),
             _ => None,

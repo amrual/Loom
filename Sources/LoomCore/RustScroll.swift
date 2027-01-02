@@ -7,10 +7,7 @@ package struct LoomRustScroll {
     package let instance: Int, node: Int32, identity: UInt64, offset: CGPoint, content: CGSize, size: CGSize
     package private(set) var row: Row?, lead: CGFloat = 0
     package private(set) var draggedPage: (count: Int, selected: Int, kept: Int)?
-    package var isPulled: Bool {
-        func beyond(_ offset: CGFloat, _ content: CGFloat, _ size: CGFloat) -> Bool { offset < 0 || offset > max(0, content - size) }
-        return beyond(offset.x, content.width, size.width) || beyond(offset.y, content.height, size.height)
-    }
+    package private(set) var isPulled = false, pulledVertically = false
 
     package typealias Motion = (flags: UInt8, deadline: Double, revision: UInt64, scrolls: [LoomRustScroll], needsHostTexts: Bool, hasLiftedRow: Bool, tab: UInt8, holdsPagers: Bool)
     package static func read(motion bytes: [UInt8]) -> Motion? {
@@ -24,6 +21,12 @@ package struct LoomRustScroll {
                 break
             }
             if instance == UInt32.max - 1 { needsHostTexts = true; continue }
+            if instance == UInt32.max - 7 || instance == UInt32.max - 8 {
+                guard !scrolls.isEmpty else { return nil }
+                scrolls[scrolls.count - 1].isPulled = true
+                scrolls[scrolls.count - 1].pulledVertically = instance == UInt32.max - 8
+                continue
+            }
             if instance == UInt32.max - 6 {
                 guard !scrolls.isEmpty, let count = reader.count(), let shown = reader.count(), let kept = reader.count() else { return nil }
                 scrolls[scrolls.count - 1].draggedPage = (count, shown - 1, kept - 1)
@@ -52,101 +55,28 @@ package struct LoomRustScroll {
         }
         return (flags, deadline, revision, scrolls, needsHostTexts, hasLiftedRow, tab, holdsPagers)
     }
-}
-
-package struct LoomRustPlace {
-    package private(set) weak var element: Element?, rows: Element?
-    package var instance: Int
-    package let offset: CGPoint, lead: CGFloat, row: LoomRustScroll.Row?, count: Int, content: CGSize, size: CGSize
-    package var bounce: CGFloat { element.map { $0.rendered && $0.kind == .scroll ? $0.overscroll : 0 } ?? 0 }
-
-    package var pull: CGFloat { offset.y - min(max(0, offset.y), max(0, content.height - size.height)) }
-
     private static let scrollStyle: Set<PropKey> = [.scrollIndicators, .contentInsets, .scrollerInsets]
 
-    package init(_ element: Element, _ scroll: LoomRustScroll, in runtime: LoomRustSession, deferred: Bool = false) {
-        if deferred, element.scrollInstance == nil || element.hostedScrollPage != nil {
-            element.scrollInstance = scroll.identity
-            element.hostedScrollPage = runtime.handle?.id
-        }
-        let lists = deferred ? [] : scroll.row.map { row in runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? []
-        (self.element, rows, count) = (element, lists.count == 1 ? lists[0] : nil, lists.first?.rowCount ?? 0)
-        (instance, offset, lead, row, content, size) = (scroll.instance, scroll.offset, scroll.lead, scroll.row, scroll.content, scroll.size)
+    package func applyStyle(to element: Element, in runtime: LoomRustSession) {
         var unused: UInt8 = 0
-        guard element.kind == .scroll, runtime.document.node(scroll.node, is: LOOM_NODE_LIVE_SCROLL_STYLE), let page = runtime.pageSession?.handle, let bytes = try? page.use({ loom_page_element_into($0, UInt32(scroll.instance), &unused, 0) }).bytes() else { return }
+        guard element.kind == .scroll, runtime.document.node(node, is: LOOM_NODE_LIVE_SCROLL_STYLE), let page = runtime.pageSession?.handle, let bytes = try? page.use({ loom_page_element_into($0, UInt32(instance), &unused, 0) }).bytes() else { return }
         var reader = LoomRustReader(bytes)
         guard reader.byte() == NodeKind.scroll.rawValue, let props = reader.properties() else { return }
         element.updateStyle { style in for (key, value) in props where Self.scrollStyle.contains(key) { style.apply(key, value) } }
     }
 
-    package func distance(deferred: Bool) -> CGFloat? {
-        guard let element, element.rendered || element.scrollPosition != 0 else { return nil }
-        if !deferred, let rows, let row, rows.offsetsValid, let place = rows.verticalListPlace, place.scroll === element, row.index <= rows.rowOffsets.count {
+    package func request(for element: Element, rows: Element?) -> Value? {
+        let position = element.scrollPosition
+        guard element.rendered || position != 0 else { return nil }
+        if let rows, let row, row.place.isFinite, rows.offsetsValid, let place = rows.verticalListPlace, place.scroll === element, row.index <= rows.rowOffsets.count {
             let top = row.index < rows.rowOffsets.count ? rows.rowOffsets[row.index] : rows.totalHeight
-            return row.place.isFinite ? row.place - (top + place.top - element.scrollPosition) : element.scrollPosition - offset.y
+            let shown = top + place.top - position
+            guard abs(row.place - shown) > 0.01 else { return nil }
+            return .list([.int(instance), .double(Double(shown)), .double(Double(offset.y)), .int(row.index)])
         }
-        return element.scrollPosition - (element.kind == .hscroll ? offset.x : offset.y)
-    }
-
-    package func request(deferred: Bool, holdsPull: Bool = false) -> Value? {
-        let bounce = holdsPull ? 0 : bounce
-        guard let distance = distance(deferred: deferred).map({ $0 - bounce }), abs(distance) > 0.01 else { return nil }
-        return .list([.int(instance), .double(Double(distance))] + (holdsPull && element?.kind == .scroll ? [.double(Double(offset.y))] : []))
-    }
-
-    package func adopt() {
-        guard let element, element.rendered, element.kind != .hscroll else { return }
-        let target = element.scrollPosition
-        _ = element.adoptRustScroll(content: content, size: size, offset: offset, lead: lead)
-        element.settleScroll(at: target)
-    }
-}
-
-extension LoomRustSession {
-    package func elements(_ isWanted: (Element) -> Bool, pruned: Bool = false) -> [Int32: [Element]] {
-        var result: [Int32: [Element]] = [:]
-        func visit(_ e: Element) {
-            if isWanted(e) { result[e.node, default: []].append(e) }
-            if !pruned || document.node(e.node, is: LOOM_NODE_HOLDS_SCROLLS) { e.children.forEach(visit) }
-        }
-        visit(root)
-        return result
-    }
-
-    package func scrollElements() -> [Int32: [Element]] {
-        elements(\.kind.isScroll, pruned: true)
-    }
-}
-
-public struct LoomPinRows: Equatable {
-    public let offsets, heights: [CGFloat]
-    public let origin: CGFloat
-    @usableFromInline var indices: [Value: Int]
-
-    public init(offsets: [CGFloat], heights: [CGFloat], origin: CGFloat, indices: [Value: Int]) {
-        (self.offsets, self.heights, self.origin, self.indices) = (offsets, heights, origin, indices)
-    }
-
-    package private(set) var displayed: [Int: Value] = [:]
-    package init?(_ reply: LoomRustReader?) {
-        guard var reader = reply, let shown = reader.counts(),
-              let origin = reader.double(), let count = reader.count() else { return nil }
-        var offsets: [CGFloat] = [], heights: [CGFloat] = []
-        for _ in 0..<count {
-            guard let offset = reader.double(), let height = reader.double() else { return nil }
-            offsets.append(offset); heights.append(height)
-        }
-        let visible = Set(shown)
-        self.init(offsets: offsets, heights: heights, origin: origin, indices: [:])
-        for index in 0..<count {
-            guard let key = reader.value() else { return nil }
-            if indices[key] == nil { indices[key] = index }
-            if visible.contains(index) { displayed[index] = key }
-        }
-    }
-
-    @inlinable public func index(of key: Value) -> Int? {
-        indices[key].flatMap { offsets.indices.contains($0) && $0 < heights.count ? $0 : nil }
+        let distance = position - (element.kind == .hscroll ? offset.x : offset.y)
+        guard abs(distance) > 0.01 else { return nil }
+        return .list([.int(instance), .double(Double(distance))] + (element.kind == .scroll ? [.double(Double(offset.y))] : []))
     }
 }
 
@@ -206,7 +136,9 @@ package final class LoomPinLayers {
 
     package typealias Path = [(time: Double, value: CGFloat)]
     package struct Movement {
-        package let hop: (distance: CGFloat, duration: Double)?
+        package let hop: (distance: CGFloat, duration: Double, timing: LoomTiming)?
+        package let shared: Bool
+        package let begin: Double
         package let release, glide: Path
     }
 
@@ -259,13 +191,14 @@ package final class LoomPinLayers {
             guard let count = data.count() else { return false }
             for _ in 0..<count {
                 guard let id = data.integer(8), let distance = data.double() else { return false }
-                var hop: (CGFloat, Double)?
+                var hop: (CGFloat, Double, LoomTiming)?
                 if distance != 0 {
-                    guard let duration = data.double() else { return false }
-                    hop = (CGFloat(distance), duration)
+                    guard let duration = data.double(), let a = data.double(), let b = data.double(), let c = data.double(), let d = data.double() else { return false }
+                    hop = (CGFloat(distance), duration, .bezier(a, b, c, d))
                 }
-                guard let release = path(&data), let glide = path(&data) else { return false }
-                movements[id] = Movement(hop: hop, release: release, glide: glide)
+                guard let shared = data.byte(), let begin = shared == 0 ? data.double() : 0,
+                      let release = shared == 0 ? path(&data) : [], let glide = path(&data) else { return false }
+                movements[id] = Movement(hop: hop, shared: shared != 0, begin: begin, release: release, glide: glide)
             }
         }
         if rebuilding {
@@ -292,7 +225,7 @@ package final class LoomPinLayers {
                           return Stop(start: start, local: CGFloat(local), fixed: flags & 1 != 0, pixel: pixel)
                       }) else { return false }
                 layers[id] = Layer(node: UInt32(node), ordinal: UInt32(ordinal), stops: stops, local: CGFloat(origin))
-                if movements[id] == nil { movements[id] = Movement(hop: nil, release: [], glide: []) }
+                if movements[id] == nil { movements[id] = Movement(hop: nil, shared: false, begin: 0, release: [], glide: []) }
             }
         }
         if !layers.isEmpty {
@@ -300,7 +233,7 @@ package final class LoomPinLayers {
             if rebuilding || flags & 64 != 0 {
                 for id in layers.keys {
                     if layers[id]?.bind(raw, offset: offset) == true && movements[id] == nil {
-                        movements[id] = Movement(hop: nil, release: [], glide: [])
+                        movements[id] = Movement(hop: nil, shared: false, begin: 0, release: [], glide: [])
                     }
                 }
             }

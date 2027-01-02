@@ -12,10 +12,6 @@ extension Screen {
         let registry: LoomLibraries
         let libraries: (LoomLibraries) -> LoomLibraries
         let prepare: (LoomRustSession) -> Void
-        var keepsSizeSlots = false
-        var moves = false
-
-        var probe: Probe { Probe(libraries: libraries, prepare: prepare, keepsSizeSlots: keepsSizeSlots, moves: moves) }
     }
 
     static func load(_ options: Options, prelude: Prelude) throws -> Document {
@@ -54,15 +50,16 @@ extension Screen {
         let registry = clock.install(in: fixture?.registry ?? prelude.libraries, for: document)
         var parts = Parts(document: document, title: options.title ?? (document.title.isEmpty ? screenURL.deletingPathExtension().lastPathComponent : document.title),
                           size: options.size ?? CGSize(width: scenario.width ?? 420, height: scenario.height ?? 700), theme: theme, images: images, environment: environment,
-                          libraries: fixture == nil ? mock.libraries(registry, document: document, responses: scenario.libraries) : registry, clock: clock)
+                          libraries: fixture?.libraries(registry) ?? mock.libraries(registry, document: document, responses: scenario.libraries), clock: clock)
         parts.state = scenario.state.merging(extra) { $1 }
         parts.updates = scenario.update
         (parts.rightToLeft, parts.background) = (scenario.rightToLeft, options.background)
         parts.chosenTheme = { try Self.palette(options, mockTheme: scenario.theme) }
-        (parts.nativeControls, parts.probe) = (prelude.nativeControls, fixture?.probe)
+        (parts.nativeControls, parts.isFixture) = (prelude.nativeControls, fixture != nil)
         parts.models = options.models
         parts.origin = mock
         self.init(parts)
+        fixture?.prepare(runtime)
     }
 
     private static func palette(_ options: Options, mockTheme: String?) throws -> Palette {

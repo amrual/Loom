@@ -8,7 +8,7 @@ private final class AnimatedProbe: LoomNativeAnimatedControl {
     let view = NSView()
     var applied: [[String: Double]] = []
     var events: [(String, [Value])] = []
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func apply(_ values: [String: Double]) { applied.append(values) }
     func handle(event name: String, arguments: [Value]) { events.append((name, arguments)) }
 }

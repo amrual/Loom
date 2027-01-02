@@ -7,7 +7,7 @@ import XCTest
 
 private final class FramedMedia: LoomHostFramedControl {
     let view: NSView = layerBackedView()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 @MainActor

@@ -28,7 +28,6 @@ public struct LoomRowMotionPlan {
 
     public var isEmpty: Bool { !slides && !resizes && fadeIn.isEmpty && fadeOut.isEmpty && enterOffset.isEmpty }
 
-    package var transition: Int { (slides ? 1 : 0) | (resizes ? 2 : 0) }
 }
 
 public struct LoomRowMotionPolicy {
@@ -69,79 +68,36 @@ public struct LoomRowMotionPolicy {
         return .record(plan)
     }
 
-    package func entry(of id: AnyHashable, in plan: LoomRowMotionPlan, captured: Bool, hosted: Bool) -> LoomRowEntry {
-        let fadesIn = plan.fadeIn.contains(id)
-        let facts = plan.transition | (captured ? 4 : 0) | (plan.enterOffset[id] != nil ? 8 : 0) | (hosted ? 16 : 0)
-            | (fadesIn ? 32 : 0) | (fadesIn && plan.fadeOut.contains(id) ? 64 : 0)
-        return LoomRowEntry(rawValue: entryDirectives[facts])
-    }
-
-    package func clips(_ id: AnyHashable, in plan: LoomRowMotionPlan, wasClipping: Bool, hosted: Bool) -> Bool {
-        clippingDirectives[3 | (hosted ? 4 : 0) | (wasClipping ? 8 : 0) | (plan.clips.contains(id) ? 16 : 0)]
-    }
-
-    package func reshapes(_ old: CGRect, to new: CGRect) -> Bool {
-        abs(old.height - new.height) > resizeTolerance || abs(old.width - new.width) > resizeTolerance
-    }
-
-    package func step(of id: AnyHashable, in plan: LoomRowMotionPlan, captured: LoomRowCapture?, target: CGRect, hosted: Bool, down: CGFloat) -> LoomRowStep {
-        let entry = entry(of: id, in: plan, captured: captured != nil, hosted: hosted)
-        let start = entry.start(captured: captured?.frame, target: target, offset: plan.enterOffset[id], down: down)
-        guard let captured else { return LoomRowStep(entry: entry, start: start, clipsFrom: nil, holdsParts: false) }
-        let old = captured.frame, clips = plan.resizes && abs(old.height - target.height) > resizeTolerance && clips(id, in: plan, wasClipping: captured.wasClipping, hosted: hosted)
-        let holds = LoomRowMotionRuntimePlan.shouldHoldInner(reshaped: reshapes(old, to: target), entering: entry.contains(.enters), hasInner: !captured.inner.isEmpty)
-        return LoomRowStep(entry: entry, start: start, clipsFrom: clips ? old.height : nil, holdsParts: start != nil && holds)
-    }
-}
-
-package struct LoomRowStep {
-    package let entry: LoomRowEntry
-    package let start: CGRect?
-    package let clipsFrom: CGFloat?
-    package let holdsParts: Bool
-}
-
-package struct LoomRowEntry: OptionSet {
-    package let rawValue: Int
-
-    package init(rawValue: Int) { self.rawValue = rawValue }
-
-    package static let stays = LoomRowEntry(rawValue: 1), enters = LoomRowEntry(rawValue: 2), fades = LoomRowEntry(rawValue: 4)
-
-    package func start(captured: CGRect?, target: CGRect, offset: CGFloat?, down: CGFloat) -> CGRect? {
-        if contains(.stays) { return captured }
-        guard contains(.enters), let offset else { return nil }
-        return target.offsetBy(dx: 0, dy: offset * down)
-    }
-
-    package func nativeStart(of native: AnyObject, in captured: LoomRowCapture?) -> CGRect? {
-        contains(.stays) && !contains(.enters) ? captured?.nativeFrames[ObjectIdentifier(native)] : nil
+    package func step(of id: AnyHashable, in plan: LoomRowMotionPlan, captured: LoomRowCapture?, target: CGRect, hosted: Bool, down: CGFloat,
+                      held: CGFloat = 0, viewport: Bool = false, visible: Bool = true, parts: inout [LoomRowPart]) -> LoomRowTrack {
+        var row = LoomRowTrack()
+        row.previous = LoomControlRect(captured?.frame)
+        row.target = LoomControlRect(target)
+        row.offset = plan.enterOffset[id] ?? .nan
+        row.tolerance = resizeTolerance
+        row.down = down
+        row.held = held
+        row.slides = plan.slides
+        row.resizes = plan.resizes
+        row.hosted = hosted
+        row.fadeIn = plan.fadeIn.contains(id)
+        row.fadeOut = plan.fadeOut.contains(id)
+        row.wasClipping = captured?.wasClipping == true
+        row.clips = plan.clips.contains(id)
+        row.inner = captured?.inner.isEmpty == false
+        row.viewport = viewport
+        row.visible = visible
+        let answer = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, &row, entryDirectives, clippingDirectives, &parts, parts.count, nil, LoomRowEvent(), nil)
+        precondition(answer.state == LOOM_BRIDGE_DONE)
+        return row
     }
 }
 
-package struct LoomRowKeepMargin {
-    private var current: (original: CGFloat, raised: CGFloat)?
-    private var generation = 0
-
-    package init() {}
-
-    package mutating func raise(_ keep: CGFloat, to height: CGFloat) -> CGFloat? {
-        generation &+= 1
-        guard keep < height else { return nil }
-        let original = current.flatMap { $0.raised == keep ? $0.original : nil } ?? keep
-        current = (original, height)
-        return height
-    }
-
-    package mutating func scheduleRestore() -> Int? {
-        guard current != nil else { return nil }
-        generation &+= 1
-        return generation
-    }
-
-    package mutating func finish(_ restore: Int, keep: CGFloat?) -> CGFloat? {
-        guard restore == generation, let current else { return nil }
-        self.current = nil
-        return keep == current.raised ? current.original : nil
+package extension LoomRowBatch {
+    mutating func update(_ kind: UInt8, keep: CGFloat = 0, height: CGFloat = 0, token: UInt64 = 0, motion: Bool = false,
+                         fading: Bool = false, rescaling: Bool = false, present: Bool = false, fadeOut: Bool = false) {
+        let event = LoomRowEvent(keep: keep, height: height, token: token, kind: kind, motion: motion, fading: fading, rescaling: rescaling, present: present, fadeOut: fadeOut)
+        let reply = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, &self, event, nil)
+        precondition(reply.state == LOOM_BRIDGE_DONE)
     }
 }

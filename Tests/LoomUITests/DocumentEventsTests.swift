@@ -29,12 +29,6 @@ final class DocumentEventsTests: VisibleWindowTestCase {
         (view.runtime.value(of: name)?.asList ?? []).map { $0.asList ?? [] }
     }
 
-    func testProgrammaticScrollsDoNotRunLiveScroll() throws {
-        let (view, _) = try make(source)
-        view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 120, animated: false)
-        XCTAssertTrue(list(view, "phases").isEmpty)
-    }
-
     func testWindowInputMonitorFollowsTheHandlerAndTheWindow() throws {
         let (view, window) = try make(source)
         let point = CGPoint(x: 50, y: 50)

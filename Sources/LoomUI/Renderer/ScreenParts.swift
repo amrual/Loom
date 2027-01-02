@@ -4,17 +4,6 @@ import LoomCore
 import LoomUI
 
 extension Screen {
-    public struct Probe {
-        let libraries: (LoomLibraries) -> LoomLibraries
-        let prepare: (LoomRustSession) -> Void
-        let keepsSizeSlots: Bool
-        let moves: Bool
-
-        public init(libraries: @escaping (LoomLibraries) -> LoomLibraries = { $0 }, prepare: @escaping (LoomRustSession) -> Void = { _ in }, keepsSizeSlots: Bool = false, moves: Bool = false) {
-            (self.libraries, self.prepare, self.keepsSizeSlots, self.moves) = (libraries, prepare, keepsSizeSlots, moves)
-        }
-    }
-
     public struct Parts {
         let document: Document
         let title: String
@@ -32,7 +21,6 @@ extension Screen {
         public var chosenTheme: (() throws -> Palette)?
         public var nativeControls: Set<NodeKind> = []
         public var isFixture = false
-        public var probe: Probe?
         public var models: LoomModelAssetSource?
         public var sounds: LoomAudioAssetSource?
         public var origin: AnyObject?

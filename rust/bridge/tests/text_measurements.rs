@@ -14,6 +14,10 @@ use loom_runtime::session::{EvaluatedProperty, Event, Input, Session};
 
 enum Measure {
     Words,
+    CachedWords,
+    Baseline(std::collections::HashMap<InstanceId, (f64, usize)>),
+    ExactWrap,
+    Fractional,
     Wrapping,
     Widening(f64),
     Fixed,
@@ -26,14 +30,14 @@ struct Host {
     breaks: Option<(InstanceId, bool)>,
 }
 
-fn words(text: &str, width: f64) -> Size {
+fn words(text: &str, width: f64, advance: f64) -> Size {
     let (mut widest, mut line, mut lines) = (0_f64, 0., 1.);
     for word in text.split(' ').filter(|word| !word.is_empty()) {
-        let w = characters(word).count() as f64 * 7.;
+        let w = characters(word).count() as f64 * advance;
         if line == 0. {
             line = w;
-        } else if line + 7. + w <= width {
-            line += 7. + w;
+        } else if line + advance + w <= width {
+            line += advance + w;
         } else {
             widest = widest.max(line);
             lines += 1.;
@@ -58,6 +62,14 @@ impl TextHost for Host {
         _: Value,
         breaks: Option<bool>,
     ) -> TextAnswer {
+        if let Measure::Baseline(metrics) = &mut self.measure {
+            let id = session.instances()[item.instance as usize].identity;
+            let font = props.iter().find(|p| p.key == loom_compiler::PropKey::FontSize as u16)
+                .and_then(|p| session.values().double(p.value)).unwrap_or(10.);
+            metrics.entry(id).or_insert((font, 0));
+            let size = Size { width: characters(item.text).count() as f64 * font / 2., height: font * 1.25 };
+            return TextAnswer { size, reusable: true };
+        }
         self.breaks = match breaks {
             Some(true) if matches!(self.measure, Measure::Words) => {
                 Some((session.instances()[item.instance as usize].identity, false))
@@ -75,11 +87,19 @@ impl TextHost for Host {
         let count = characters(item.text).count();
         let width = count as f64 * 7.;
         let size = match self.measure {
+            Measure::Baseline(_) => unreachable!(),
+            Measure::ExactWrap if width > limit && limit > 0. => Size { width: limit, height: 16. * (width / limit).ceil() },
+            Measure::ExactWrap => Size { width, height: 16. },
+            Measure::Fractional => {
+                let width = item.text.len() as f64 * 7.25;
+                Size { width: width.min(limit), height: 13.5 * (width / limit.max(1.)).ceil().max(1.) }
+            }
+            Measure::CachedWords => words(item.text, limit, 6.5),
             Measure::Words => {
                 if let Some((_, broke)) = &mut self.breaks {
-                    *broke = words(item.text, f64::INFINITY).width > limit;
+                    *broke = words(item.text, f64::INFINITY, 7.).width > limit;
                 }
-                words(item.text, limit)
+                words(item.text, limit, 7.)
             }
             Measure::Wrapping if width > limit => Size {
                 width: limit - 1.,
@@ -107,7 +127,12 @@ impl TextHost for Host {
             .map(|(_, broke)| broke)
     }
 
-    fn first_baseline(&mut self, _: InstanceId) -> Option<f64> {
+    fn first_baseline(&mut self, id: InstanceId) -> Option<f64> {
+        if let Measure::Baseline(metrics) = &mut self.measure {
+            let (font, reads) = metrics.get_mut(&id).unwrap();
+            *reads += 1;
+            return Some(*font);
+        }
         matches!(self.measure, Measure::Words | Measure::Fixed).then_some(14.)
     }
 
@@ -646,5 +671,91 @@ fn widening_a_panel_restores_the_full_text_frame() {
                 assert_eq!(layout.named_frame("title"), expected, "{text}{modifier} from {width}");
             }
         }
+    }
+}
+
+#[test]
+fn root_proposals_evict_the_least_recent_of_three_answers() {
+    let mut layout = Layout::open(
+        &compile(r#"VStack { Text("one two three four five six") }"#),
+        Trust::Untrusted,
+        Measure::CachedWords,
+        None,
+    );
+    let probe = |layout: &mut Layout, width| {
+        let size = Size { width, height: f64::INFINITY };
+        layout.page.host_element(&mut layout.host, None, size, None, false).unwrap().0
+    };
+    let [a, b, c] = [60., 90., 120.].map(|w| probe(&mut layout, w));
+    assert_ne!(a, c);
+    let measured = layout.measured();
+    assert_eq!(probe(&mut layout, 60.), a);
+    assert_eq!(probe(&mut layout, 120.), c);
+    assert_eq!(probe(&mut layout, 90.), b);
+    assert_eq!(layout.measured(), measured);
+    probe(&mut layout, 150.);
+    let fourth = layout.measured();
+    assert_eq!(probe(&mut layout, 90.), b);
+    assert_eq!(probe(&mut layout, 120.), c);
+    assert_eq!(layout.measured(), fourth);
+    assert_eq!(probe(&mut layout, 60.), a);
+    assert!(layout.measured() > fourth);
+}
+
+#[test]
+fn nested_baselines_read_both_labels_equally_often() {
+    for unit in [12, 26] {
+        let source = format!(r#"
+            HStack(spacing: 4, alignment: .firstBaseline) {{
+                HStack(spacing: 2, alignment: .firstBaseline) {{
+                    Text("USD").font(size: {unit}).id("unit")
+                    Text("42").font(size: 24).id("price")
+                }}.padding(top: 3).id("amount")
+                Text("per seat").font(size: 14).id("period")
+            }}
+        "#);
+        let mut layout = Layout::open(&compile(&source), Trust::Untrusted, Measure::Baseline(Default::default()), None);
+        layout.place(320., 100.);
+        let amount = layout.named_frame("amount").y;
+        let baseline = layout.named_frame("period").y + 14.;
+        assert_eq!(amount + layout.named_frame("unit").y + unit as f64, baseline);
+        assert_eq!(amount + layout.named_frame("price").y + 24., baseline);
+        let Measure::Baseline(metrics) = &layout.host.measure else { unreachable!() };
+        let reads = |name| {
+            let at = layout.page.named_instance(name).unwrap();
+            metrics[&layout.page.session().instances()[at as usize].identity].1
+        };
+        assert!(reads("price") > 0);
+        assert_eq!(reads("unit"), reads("price"));
+    }
+}
+
+#[test]
+fn measured_height_follows_text_after_placement() {
+    let bytes = compile("state title = \"A\"\nVStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()");
+    let mut layout = Layout::open(&bytes, Trust::Untrusted, Measure::ExactWrap, None);
+    let offer = Size { width: 70., height: f64::INFINITY };
+    let short = Size { width: 70., height: 16. };
+    assert_eq!(proposal(&mut layout, offer, None), short);
+    layout.place(70., 16.);
+    layout.set(Input::Text(&"a".repeat(25)));
+    assert_eq!(proposal(&mut layout, offer, None), Size { width: 70., height: 48. });
+    layout.set(Input::Text("B"));
+    assert_eq!(proposal(&mut layout, offer, None), short);
+}
+
+#[test]
+fn placing_text_expands_negative_margins_and_clamps_oversized_ones() {
+    let origin = loom_runtime::controls::Point { x: 3., y: 4. };
+    let size = Size { width: 12., height: 8. };
+    for (margin, expected) in [
+        ("leading: -5", Frame { x: -2., y: 4., width: 17., height: 8. }),
+        ("top: -6", Frame { x: 3., y: -2., width: 12., height: 14. }),
+        ("top: 9, leading: 13", Frame { x: 16., y: 13., width: 0., height: 0. }),
+    ] {
+        let bytes = compile(&format!(r#"Text("margin").margin({margin})"#));
+        let mut layout = Layout::open(&bytes, Trust::Untrusted, Measure::Fractional, None);
+        let result = layout.page.host_element(&mut layout.host, None, size, Some(origin), true).unwrap();
+        assert_eq!(result.1, expected, "{margin}");
     }
 }

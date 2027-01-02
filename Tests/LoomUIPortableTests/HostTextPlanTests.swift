@@ -235,7 +235,7 @@ final class HostTextTilesTests: XCTestCase {
     }
 
     func testASceneInADecorationKeepsItsPlaceAndItsClip() throws {
-        let ink = LoomContextInk(document: try LoomCompiler.compile("Rect().frame(width: 10, height: 10)"))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile("Rect().frame(width: 10, height: 10)"))
         ink.prepare(state: [:], size: CGSize(width: 10, height: 10), theme: .light)
         var isDrawn = false
         let text = try layout(LoomHostTextDecoration(bounds: .zero) { context, _, letters in

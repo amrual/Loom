@@ -203,11 +203,11 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 }
 
-private extension LoomMacDisplay {
-    func bindPageLayers() -> () -> Void {
+extension LoomMacDisplay {
+    func bindPageLayers(passthrough: Bool = false) -> () -> Void {
         bindCaptureMasks()
         detachInline = { ($0 as? LoomInlineEmoji)?.removeAll() }
-        return bindShaders()
+        return bindShaders(passthrough: passthrough)
     }
 }
 
@@ -304,14 +304,21 @@ final class LoomRustLayerPage {
         if kind == .shader, raw.first == 255, let layer = pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
             parts[key] = (layer, nil); return layer
         }
-        let isParticles = kind == .control && raw.first == NodeKind.particles.rawValue
-        let tail = isParticles ? reader.splitTail() : nil
-        if kind == .media || isParticles, let element = reader.hostedLeaf(size: frame.size) {
+        if kind == .control {
             let layer = old ?? LoomLayer()
-            layer.owner = element; layer.bounds.size = frame.size
-            if kind == .media { pipeline.renderer.hostMedia(element, layer); (layer.hosted as? LoomHostedPlaybackLayer)?.tell({ [weak host] in host?.runtime }, as: id) }
-            else { pipeline.renderer.applyEmitter(layer, element, LoomHostedEmitter.read(tail)?.emitter) }
-            parts[key] = (layer, element); return layer
+            layer.bounds.size = frame.size
+            guard pipeline.renderer.applyEmitter(layer, &reader) else { return nil }
+            parts[key] = (layer, nil)
+            return layer
+        }
+        if kind == .media, let element = reader.hostedLeaf(size: frame.size) {
+            let layer = old ?? LoomLayer()
+            layer.owner = element
+            layer.bounds.size = frame.size
+            pipeline.renderer.hostMedia(element, layer)
+            (layer.hosted as? LoomHostedPlaybackLayer)?.tell({ [weak host] in host?.runtime }, as: id)
+            parts[key] = (layer, element)
+            return layer
         }
         if kind == .text || kind == .picture, let leaf = reader.readLeaf(into: &style),
            let paint = pipeline.renderer.leaf(pipeline.textSystem, kind, style, leaf.font, leaf.foreground, frame.size, textFlags) { return paint }

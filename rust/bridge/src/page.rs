@@ -16,6 +16,7 @@ mod flight_deck;
 mod formats;
 pub use effects::{effect_seen, picture_shown};
 mod frame;
+mod picture;
 pub(crate) mod fonts;
 pub(crate) mod keyframes;
 pub(crate) mod flights;
@@ -127,6 +128,8 @@ struct LivePage {
     presented: Option<u64>,
     shown_rects: Vec<queries::ShownRect>,
     projection: Option<Box<projection::Projection>>,
+    pending_row_ranges: Vec<u32>,
+    supplied_slots: Vec<bool>,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
     drag_revision: Option<u64>,
@@ -282,6 +285,8 @@ impl LivePage {
             presented: None,
             shown_rects: Vec::new(),
             projection: None,
+            pending_row_ranges: Vec::new(),
+            supplied_slots: Vec::new(),
             audio: audio::Audio::default(),
             selection: None,
             drag_revision: None,
@@ -414,6 +419,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
         flat_glass: flags & 65536 != 0,
+        hosts_glass: flags & (1 << 31) != 0,
         raises_thumbs: flags & 1048576 != 0,
         overflows_viewport: flags & 524288 != 0,
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0, keeps_size: flags & 2097152 != 0 },
@@ -1865,6 +1871,10 @@ pub(crate) fn open_with_facts(
                     [mode @ .., Input::Text("elementLimit"), limit] => (mode, Some(integer::<usize>(*limit)?)),
                     _ => (mode, None),
                 };
+                let (mode, still) = match mode {
+                    [mode @ .., Input::Text("still")] => (mode, true),
+                    _ => (mode, false),
+                };
                 let (mode, fonts) = match mode {
                     [mode @ .., Input::Text("fonts"), fonts] => (mode, *fonts),
                     _ => (mode, Input::Null),
@@ -1893,11 +1903,13 @@ pub(crate) fn open_with_facts(
                     [mode @ .., Input::Text("drawsTexts")] => (mode, true),
                     _ => (mode, false),
                 };
+                let projects = matches!(mode, [Input::Bool(true), Input::Text("hostInputs" | "hostPins")]);
                 let (deferred, lookup, draws_pins, host_animates) = match mode {
                     [] => (false, false, false, false),
                     [Input::Bool(true)] => (true, false, false, false),
                     [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true, false, false),
-                    [Input::Bool(true), Input::Text("drawsPins")] => (true, true, true, true),
+                    [Input::Bool(true), Input::Text("hostInputs")] => (true, true, false, false),
+                    [Input::Bool(true), Input::Text("drawsPins" | "hostPins")] => (true, true, true, true),
                     [Input::Text("drawsPins")] => (false, true, true, false),
                     [Input::Text("drawsPins"), Input::Bool(animates)] => (false, true, true, *animates),
                     _ => return None,
@@ -1950,7 +1962,7 @@ pub(crate) fn open_with_facts(
                     asker.ask_into(kind, req, buf)
                 };
                 let mut env = input::appearance(library.environment(), colors)?;
-                env.eager_rows = eager;
+                (env.eager_rows, env.still) = (eager, still);
                 if rules == Some("overlay") { env.root_without = OVER_A_WINDOW; }
                 if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if let Some(scope) = scope { env = env.with_document_scope((*scope).clone()); }
@@ -1997,7 +2009,16 @@ pub(crate) fn open_with_facts(
                 };
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 if let (Ok(page), true) = (&mut page, lookup) { page.set_hosts_text(); }
-                Some(page.map(|page| (LivePage::boxed(page, surface, metrics, library), previous, swiped, replaced)))
+                Some(page.map(|page| {
+                    let mut live = LivePage::boxed(page, surface, metrics, library);
+                    if !initial.is_empty() || !streamed.is_empty() {
+                        live.supplied_slots.resize(live.page.session().state().len(), false);
+                        for slot in initial.iter().map(|s| s.0).chain(streamed.iter().map(|s| s.0)) {
+                            if let Some(supplied) = live.supplied_slots.get_mut(slot.0 as usize) { *supplied = true; }
+                        }
+                    }
+                    (live, previous, swiped, replaced, projects)
+                }))
             });
             match opened {
                 None if checked.is_some() || broken.is_some() => {
@@ -2021,7 +2042,7 @@ pub(crate) fn open_with_facts(
                 Some(Ok((live, ..))) if live.metrics.missing => {
                     refuse("a text or a picture was not measured".into())
                 }
-                Some(Ok((mut live, previous, swiped, replaced))) => {
+                Some(Ok((mut live, previous, swiped, replaced, projects))) => {
                     if let Some(replaced) = replaced {
                         let mut replaced = replaced.try_lock().ok()?;
                         let replaced = replaced.as_mut().filter(|page| page.page.session().trust() == access)?;
@@ -2040,7 +2061,11 @@ pub(crate) fn open_with_facts(
                     {
                         live.take_swiped_rows(previous);
                     }
-                    facts.set(facts::of(live.page.session()));
+                    let flags = facts::of(live.page.session());
+                    if projects && flags & facts::WATCHES_CHANGES != 0 {
+                        live.page.project_changes(Vec::new(), None).ok()?;
+                    }
+                    facts.set(flags);
                     Some(Mutex::new(Some(live)))
                 }
             }
@@ -2054,6 +2079,7 @@ pub(crate) fn open_with_facts(
 }
 
 pub(crate) struct ControlResources<'a> {
+    pub(crate) hosts_glass: bool,
     pub(crate) direct: bool,
     pub(crate) reduces_motion: bool,
     pub(crate) fonts: Option<&'a PageFonts>,
@@ -2157,6 +2183,7 @@ pub(crate) fn with_display<T>(
     let entries = &mut live.control_resources;
     let fonts = if live.display_link { Some(live.library.fonts.read().ok()?) } else { None };
     let mut labels = ControlResources {
+        hosts_glass: live.surface.hosts_glass,
         direct: live.display_link,
         reduces_motion: live.surface.reduces_motion,
         fonts: fonts.as_deref().map(AsRef::as_ref),
@@ -2630,6 +2657,11 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             w.u64(instance.identity.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
             w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
+            if offset.y < 0. || offset.y > (content.height - frame.height).max(0.) {
+                w.u32(u32::MAX - 8)?;
+            } else if x < 0. || x > (content.width - frame.width).max(0.) {
+                w.u32(u32::MAX - 7)?;
+            }
             if live.page.holds_hosted_pager(instance.identity) && let Some(state) = layout.tree.scroll(e) {
                 w.u32(u32::MAX - 6)?;
                 w.count(layout.tree.n(e).laid.len())?;
@@ -2995,7 +3027,9 @@ pub fn settling_edge(id: u64) -> Option<(f64, f64, loom_motion::GlidePlan, f64, 
     let guard = handle.try_lock().ok()?;
     let live = guard.as_ref()?;
     let (offset, limit, plan, now, sole) = live.page.settling_edge()?;
-    let animating = live.pins.as_deref().is_some_and(|pins| pins.schedule().0)
+    let (_, due) = live.page.schedule_without(true);
+    let (pins_moving, next) = live.with_pins_wait((false, due), true);
+    let animating = pins_moving || next < plan.finish()
         || live.screen_stack.as_ref().is_some_and(|nav| nav.turning())
         || crate::split::moves(live.split)
         || live.page.effect_needs_turn(crate::reels::effect_needs_turn);

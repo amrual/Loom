@@ -1332,6 +1332,56 @@ mod tests {
     }
 
     #[test]
+    fn a_window_whose_title_bar_is_covered_is_moved_by_its_background() {
+        two(|cx, _, _| {
+            let page = page_of(8, GROUND);
+            super::super::place::loom_host_cover_title_bar(8, 19., 18.);
+            open_pages(cx, &[(8, page)]);
+            let window = handle(8).unwrap();
+            window::moves_asked();
+            drags_at(cx, window, MouseButton::Left, 12.);
+            assert_eq!(window::moves_asked(), [1]);
+            for y in [37., 62., 87.] {
+                drags_at(cx, window, MouseButton::Left, y);
+            }
+            drags_at(cx, window, MouseButton::Right, 12.);
+            assert_eq!(window::moves_asked(), [0; 0]);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_view_of_the_app_loses_the_pointer_while_text_is_carried() {
+        two(|cx, _, _| {
+            let page = page_of(7, CURSORS);
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(PLAIN_GROUND)), MouseButton::Left, Default::default());
+            let mut kinds = |text: Option<&'static std::ffi::CStr>, held: Option<MouseButton>| {
+                ABOUT.take();
+                let event = MouseMoveEvent { position: point(px(100.), px(PLAIN_GROUND)), pressed_button: held, modifiers: Default::default() };
+                cx.update_window(window, |_, window, cx| {
+                    if let Some(text) = text {
+                        loom_host_select_window(7);
+                        super::super::drag_out::loom_host_drag_text(text.into());
+                        loom_host_select_window(0);
+                    }
+                    window.dispatch_event(PlatformInput::MouseMove(event), cx);
+                })
+                .unwrap();
+                ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 0])).map(|about| about[2]).collect::<Vec<_>>()
+            };
+            assert_eq!(kinds(None, Some(MouseButton::Left)), [0]);
+            assert_eq!(kinds(Some(c"word"), Some(MouseButton::Left)), [3]);
+            assert_eq!(kinds(Some(c""), Some(MouseButton::Left)), [0]);
+            VIEWS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_press_that_the_host_takes_drags_no_window() {
         two(|cx, _, _| {
             let page = page_of(7, GROUND);
@@ -3740,6 +3790,49 @@ mod tests {
             VIEWS.take();
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_pressed_wheel_scrolls_nothing_when_the_app_takes_the_press() {
+        two(|cx, _, _| {
+            let page = page_of(7, "ScrollView { Rect().frame(width: 200, height: 400) }.frame(width: 200, height: 100)");
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            let mut pressed = |answer: u8| {
+                OFFERS.set(Some(vec![answer]));
+                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(50.)), MouseButton::Middle, Default::default());
+                cx.run_until_parked();
+                let mut scrolls = false;
+                perform(cx, window, || scrolls = super::super::wheel_press::scrolls_at(100., 50.));
+                VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(50.)), MouseButton::Middle, Default::default());
+                cx.run_until_parked();
+                scrolls
+            };
+            assert_eq!([pressed(0), pressed(1), pressed(0)], [true, false, true]);
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_pressed_wheel_scrolls_nothing_under_a_locked_pointer() {
+        const GAME: &str = "ScrollView { Rect().frame(width: 200, height: 400).onLook { emit(\"look\", dx, dy, locked) } }.frame(width: 200, height: 100)";
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, false);
+            let mut answers = Vec::new();
+            let mut ask = |cx: &mut TestAppContext| perform(cx, window, || answers.push(super::super::wheel_press::scrolls_at(100., 50.)));
+            ask(cx);
+            click_at(cx, window, 50.);
+            assert!(trial::IS_LOCKED.get());
+            ask(cx);
+            press_key(cx, window, "escape");
+            ask(cx);
+            assert_eq!(answers, [true, false, true]);
+            close_all(cx, window, &pages);
         });
     }
 

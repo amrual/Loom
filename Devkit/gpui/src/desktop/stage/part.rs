@@ -268,7 +268,7 @@ impl Stage {
 
     pub(super) fn put_loop(&mut self, start: usize, texture: u32, cycle: crate::desktop::media::frame_pictures::ResidentLoop, wait: f64) -> bool {
         if !self.can_play() || !(0. ..=f64::INFINITY).contains(&wait) { return false; }
-        let Some(data) = crate::desktop::media::still(texture) else { return false };
+        let Some(data) = crate::desktop::media::still_tinted(texture, cycle.staged_tint) else { return false };
         let mut slots = Vec::new();
         let mut hits = 0usize;
         for (at, item) in self.frame.items.iter().enumerate().skip(start) {
@@ -354,8 +354,8 @@ impl Stage {
         textures.retain(|texture| crate::desktop::media::still(*texture).is_none_or(|data| grouped.contains(&data.id) || !free.contains(&data.id)));
     }
 
-    pub(super) fn holds_picture(&self, start: usize, texture: u32) -> bool {
-        let Some(picture) = crate::desktop::media::still(texture) else { return true };
+    pub(super) fn holds_picture(&self, start: usize, texture: u32, tint: u32) -> bool {
+        let Some(picture) = crate::desktop::media::still_tinted(texture, tint) else { return true };
         self.frame.items.iter().skip(start).any(|item| item.shape.holds_picture(picture.id))
     }
 
@@ -1013,10 +1013,11 @@ impl Part {
                 } else if ready { cycle.sample(time - staged_at()) } else { None };
                 cycle.notified = false;
                 let (id, mut wait) = sample.unwrap_or((0, -1.));
+                let tint = if id != 0 { cycle.sample_tint() } else { 0 };
                 match target {
                     LoopTarget::Image(draw) => {
                         if id != 0 {
-                            if let Some(data) = crate::desktop::media::still(id) {
+                            if let Some(data) = crate::desktop::media::still_tinted(id, tint) {
                                 super::image(crate::desktop::media::Draw { data, ..draw.clone() });
                             } else { wait = -1.; }
                         } else if (cycle.restages || cycle.outline.id == 0) && sample.is_some() {
@@ -1025,7 +1026,7 @@ impl Part {
                         if cycle.outline.id != 0 {
                             if id != 0 { cycle.arrival.get_or_insert(time); }
                             if let Some(next) = cycle.paint_outline(draw, time) { wait = next; }
-                            else if cycle.arrival.is_some() { cycle.outline = Default::default(); }
+                            else if cycle.arrival.is_some() { cycle.finish_outline(); }
                             else { wait = f64::INFINITY; }
                         }
                     }
@@ -1042,7 +1043,7 @@ impl Part {
                             }
                         } else {
                             let data = if id != 0 {
-                                let found = crate::desktop::media::still(id);
+                                let found = crate::desktop::media::still_tinted(id, tint);
                                 if found.is_none() { wait = -1.; }
                                 found
                             } else {
@@ -1076,7 +1077,7 @@ impl Part {
                                 }
                                 if has_outline {
                                     if let Some(next) = outline_next { wait = next; }
-                                    else if cycle.arrival.is_some() { cycle.outline = Default::default(); }
+                                    else if cycle.arrival.is_some() { cycle.finish_outline(); }
                                     else { wait = f64::INFINITY; }
                                 }
                             }

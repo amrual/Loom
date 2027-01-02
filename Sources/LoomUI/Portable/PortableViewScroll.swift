@@ -33,7 +33,7 @@ public extension LoomView {
         surface.wakeForReading()
         updateIfPending()
         let old = element.scrollOffset.y
-        let decision = runtime.scrollOrder(element, from: old, presented: old, to: y,
+        let decision = runtime.scrollOrder(element, from: old, to: y,
                                            animated: animated, duration: duration, timing: timing, reduced: Self.input.reducesMotion, row: position?.row)
         guard decision.accepted, !decision.ignore else { completion?(decision.accepted); return }
         releaseHeldPositionForNavigation(element)
@@ -100,7 +100,7 @@ public extension LoomView {
         if dy != 0 { preservePendingScroll(element) }
         surface.stopGlide(of: element)
         let from = element.scrollOffset.y
-        let decision = runtime.scrollOrder(element, from: from, presented: from, to: dy, animated: false, duration: 0, timing: nil, relative: true)
+        let decision = runtime.scrollOrder(element, from: from, to: dy, animated: false, duration: 0, timing: nil, relative: true)
         guard decision.accepted else { return }
         releaseHeldPositionForNavigation(element)
         show(element, at: decision.target, bottom: decision.bottom)

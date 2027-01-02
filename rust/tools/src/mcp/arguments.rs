@@ -79,7 +79,7 @@ pub fn wire(key: &str, v: &Value) -> Option<String> {
         "edits"
             if v.as_list()
                 .is_some_and(|items| items.iter().all(string_map)) => {}
-        "files" | "variants" => return None,
+        "files" | "variants" | "edits" => return None,
         _ => return v.as_str().map(str::to_owned),
     }
     Some(encode(v))

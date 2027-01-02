@@ -2,13 +2,21 @@ import XCTest
 @testable import LoomCore
 import LoomCompiler
 
-extension LoomTestPage {
-    static func clock(_ source: String) throws -> LoomTestPage {
-        let page = LoomTestPage(document: try LoomCompiler.compile(source, libraries: .standard, trust: .untrusted), libraries: .standard, trust: .untrusted)
+private extension LoomRustSession {
+    static func clock(_ source: String) throws -> LoomRustSession {
+        let page = LoomRustSession(document: try LoomCompiler.compile(source, libraries: .standard, trust: .untrusted), libraries: .standard, trust: .untrusted)
         page.activateSources()
         return page
     }
-    var isWaiting: Bool { pageSession?.due.isFinite == true }
+    var isWaiting: Bool { due.isFinite }
+
+    @discardableResult func step(by seconds: Double) -> Bool {
+        let now = clock + seconds
+        windowClock = ({ now }, { now }, { now })
+        guard deliver([.int(2), .int(0)]) != nil else { return false }
+        flush()
+        return root != nil
+    }
 }
 
 final class TimeSourceTests: XCTestCase {
@@ -20,7 +28,7 @@ final class TimeSourceTests: XCTestCase {
     }
 
     func testAlignedClockFiresWhenTheSystemClockChangesUntilCancelled() throws {
-        let page = try LoomTestPage.clock("import time\nstate now = 0 from time.now(3_600_000)\nstate changes = 0\non change(name) { if name == \"now\" { changes += 1 } }\nText(\"\\(now)\")")
+        let page = try LoomRustSession.clock("import time\nstate now = 0 from time.now(3_600_000)\nstate changes = 0\non change(name) { if name == \"now\" { changes += 1 } }\nText(\"\\(now)\")")
         XCTAssertTrue(page.isWaiting)
         let start = try XCTUnwrap(page.value(of: "changes")?.asInt)
         NotificationCenter.default.post(name: LoomAlignedClock.clockDidChange, object: nil)
@@ -38,7 +46,7 @@ final class TimeSourceTests: XCTestCase {
         var date = 1000.25
         LoomStandardLibrary.wallTime = { date }
         defer { LoomStandardLibrary.wallTime = nil }
-        let page = try LoomTestPage.clock("import time\nstate now = 0 from time.now(1000)\nText(\"\\(now)\")")
+        let page = try LoomRustSession.clock("import time\nstate now = 0 from time.now(1000)\nText(\"\\(now)\")")
         XCTAssertEqual(page.value(of: "now"), .double(1000.25))
         date = 1000.75
         XCTAssertTrue(page.step(by: 0.5))
@@ -55,7 +63,7 @@ final class TimeSourceTests: XCTestCase {
         var date = 1000.0
         LoomStandardLibrary.wallTime = { date }
         defer { LoomStandardLibrary.wallTime = nil }
-        let page = try LoomTestPage.clock("import time\nstate now = 0 from time.now(1000)\nText(\"\\(now)\")")
+        let page = try LoomRustSession.clock("import time\nstate now = 0 from time.now(1000)\nText(\"\\(now)\")")
         var sent = [try XCTUnwrap(page.pageSession).wallAhead]
         func note(_ times: Int, _ now: Double, _ step: String) {
             if let ahead = page.pageSession?.wallAhead, ahead != sent.last {
@@ -321,7 +329,7 @@ final class SourceRestartTests: XCTestCase {
     }
 
     func testFrameSourceOfAPageThatIsNotDrawnStaysIdle() throws {
-        let page = try LoomTestPage.clock("import time\nstate ms = 5 from time.frame()\nText(\"\\(ms)\")")
+        let page = try LoomRustSession.clock("import time\nstate ms = 5 from time.frame()\nText(\"\\(ms)\")")
         for _ in 0..<3 {
             XCTAssertTrue(page.step(by: 0.1))
         }

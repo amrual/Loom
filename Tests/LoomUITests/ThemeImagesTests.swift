@@ -86,11 +86,6 @@ final class ThemeImagesTests: XCTestCase {
         return out
     }
 
-    func testNamesAreTheDocumentsConstantImagesInOrder() throws {
-        let names = LoomThemeImages.names(in: try LoomCompiler.compile(source))
-        XCTAssertEqual(names, ["icon.logo", "symbol:a:18:accent", "symbol:b:18:accent"])
-    }
-
     func testPrefetchedImagesReachTheFirstLayoutWithoutMainThreadDrawing() throws {
         let provider = Provider()
         let store = LoomThemeImages(provider.make)

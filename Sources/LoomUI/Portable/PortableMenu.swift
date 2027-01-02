@@ -104,7 +104,7 @@ public final class LoomMenuPanel: LoomHostView {
         if let show = Self.motion?.show { return appear(from: 0, in: show) }
         var growth = LoomMenuGrowth(from: anchor, in: bounds, flipped: true)
         (growth.scale, growth.radius) = (fromScale, cornerRadius)
-        LoomMenuPlayer(growth).grow(layer, parts: [materialView?.layer, fill.layer, content.layer, edges.first], hairline: edges.last)
+        growth.grow(layer, parts: [materialView?.layer, fill.layer, content.layer, edges.first], hairline: edges.last)
     }
 }
 
@@ -130,21 +130,20 @@ public final class LoomMenuShadowLayer: SimpleLayer {
     package var hole: LoomShownMask { LoomShownMask(frame: CGRect(origin: .zero, size: bounds.size).insetBy(dx: Self.inset, dy: Self.inset), radius: corner, isInverted: true) }
 }
 
-private struct LoomMenuPlayer {
-    private let grown: LoomMenuGrown, frames: [LoomMenuFrame]
-
-    init(_ growth: LoomMenuGrowth) { (grown, frames) = growth.frames() }
-
-    private func play(_ layer: SimpleLayer?, _ values: [String: (LoomMenuFrame) -> Double]) {
-        let shown = LoomKeyframes(values: values.mapValues { frames.map($0) }, times: frames.map(\.fraction), duration: grown.seconds)
-        layer?.applyKeyframes(shown, LoomKeyframeMirrorOptions(maximumDuration: grown.seconds, maximumRepeats: 1), completion: nil)
-    }
-
+private extension LoomMenuGrowth {
     func grow(_ layer: SimpleLayer?, parts: [SimpleLayer?] = [], hairline: SimpleLayer? = nil) {
-        play(layer, ["x": { $0.x }, "y": { $0.y }, "scale": { $0.scale }, "opacity": { $0.opacity }])
+        let (grown, frames) = frames()
+        let times = frames.map(\.fraction)
+        let options = LoomKeyframeMirrorOptions(maximumDuration: grown.seconds, maximumRepeats: 1)
+        let body = LoomKeyframes(values: ["x": frames.map(\.x), "y": frames.map(\.y), "scale": frames.map(\.scale), "opacity": frames.map(\.opacity)], times: times, duration: grown.seconds)
+        layer?.applyKeyframes(body, options, completion: nil)
         guard grown.morphs else { return }
-        for part in parts { play(part, ["cornerRadius": { $0.radius }]) }
-        play(hairline, ["cornerRadius": { $0.outer }])
+        let corners = LoomKeyframes(values: ["cornerRadius": frames.map(\.radius)], times: times, duration: grown.seconds)
+        for part in parts { part?.applyKeyframes(corners, options, completion: nil) }
+        if let hairline {
+            let outer = LoomKeyframes(values: ["cornerRadius": frames.map(\.outer)], times: times, duration: grown.seconds)
+            hairline.applyKeyframes(outer, options, completion: nil)
+        }
     }
 }
 
@@ -202,7 +201,6 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
     private let overlay = Overlay(frame: .zero)
     private weak var topPanel: LoomHostView?
     private weak var hovered: LoomMenuPanel?
-    private var isLeaving = false
     private static var leaving: [LoomMenuWindow] = []
 
     package init(over parent: LoomHostWindow?, dark: Bool) {
@@ -239,7 +237,6 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
     package func dismiss(over owner: LoomHostWindow?, animated: Bool) {
         overlay.userInteractionEnabled = false
         guard animated else { return finishDismissal() }
-        isLeaving = true
         Self.leaving.append(self)
         overlay.leave(after: LoomMenuPanel.dismissDuration) { [weak self] in self?.finishDismissal() }
     }
@@ -269,7 +266,7 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
 
     package func showTopPanel(from anchor: CGPoint) {
         guard let topPanel else { return }
-        LoomMenuPlayer(LoomMenuGrowth(from: anchor, in: topPanel.bounds, flipped: true, strip: true)).grow(topPanel.layer)
+        LoomMenuGrowth(from: anchor, in: topPanel.bounds, flipped: true, strip: true).grow(topPanel.layer)
     }
 
     private func hit(_ event: LoomInputEvent) -> LoomHostView? {
@@ -293,8 +290,7 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
 package struct LoomMenuScreen {
     package let visibleFrame: CGRect
     package let scale: CGFloat
-    package var menuHeight: CGFloat { visibleFrame.height + LoomMenuSizing.screenMargin - 2 * LoomMenuPlacement.inset }
-    package var menuWidth: CGFloat { visibleFrame.width + LoomMenuSizing.screenMargin - 2 * LoomMenuPlacement.inset }
+    package static let overlay = true
 
     package static var main: LoomMenuScreen? { nil }
     package static var pointer: CGPoint { flipped(LoomPortableInput.shared.pointer) }
@@ -357,8 +353,8 @@ package final class LoomMenuMonitor: LoomEventMonitor {
         let kinds: [LoomEventKind: [LoomEventKind]] = [.primaryDown: [.primaryDown, .primaryDragged, .primaryUp], .secondaryDown: [.secondaryDown, .secondaryDragged, .secondaryUp],
                                                       .otherDown: [.otherDown, .otherDragged, .otherUp]]
         guard let own = kinds[event.eventKind] else { return }
-        press = LoomPortableInput.shared.monitor(Set(kinds.values.joined())) { next in
-            let decision = decide(own.contains(next.eventKind), [.primaryDragged, .secondaryDragged, .otherDragged].contains(next.eventKind),
+        press = LoomPortableInput.shared.monitor(Set(own)) { next in
+            let decision = decide(true, [.primaryDragged, .secondaryDragged, .otherDragged].contains(next.eventKind),
                                   [.primaryUp, .secondaryUp, .otherUp].contains(next.eventKind))
             if decision.ends { press = nil }
             return decision.swallows

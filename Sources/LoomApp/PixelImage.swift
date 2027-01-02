@@ -68,26 +68,12 @@ public final class ImageRenderData {
 
 public final class LoomImageRequest {
     private var onCancel: (() -> Void)?
-    private var onPriority: ((Bool) -> Bool)?
-
-    package var tracksViewportPriority: Bool { onPriority != nil }
-
-    package convenience init(priority: @escaping (Bool) -> Bool, cancel: @escaping () -> Void) {
-        self.init(cancel: cancel)
-        onPriority = priority
-    }
-
-    package func setViewportPriority(_ visible: Bool) -> Bool {
-        guard onPriority?(visible) == true else { onPriority = nil; return false }
-        return true
-    }
 
     public init(cancel: @escaping () -> Void) { onCancel = cancel }
 
     public func cancel() {
         let f = onCancel
         onCancel = nil
-        onPriority = nil
         f?()
     }
 

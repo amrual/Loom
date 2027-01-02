@@ -1615,10 +1615,7 @@ impl Codegen<'_> {
             Ast::Call(name, args, _) if name == "jsonDecode" => all(&args[..args.len().min(1)]),
             Ast::List(parts) | Ast::Interpolation(parts) | Ast::Call(_, parts, _) => all(parts),
             Ast::Record(fields) => fields.iter().try_for_each(|(_, value)| self.check_names(value, scope)),
-            Ast::Await { args, timeout, .. } => {
-                all(args)?;
-                timeout.as_ref().map_or(Ok(()), |value| self.check_names(value, scope))
-            }
+            Ast::Await { loc, .. } => Err(error("await is only allowed inside actions", Some(*loc))),
             Ast::Unary(_, value) => self.check_names(value, scope),
             Ast::Binary(_, a, b) | Ast::Index(a, b) => {
                 self.check_names(a, scope)?;

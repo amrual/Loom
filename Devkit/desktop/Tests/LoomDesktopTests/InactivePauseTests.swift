@@ -240,7 +240,7 @@ final class InactivePauseTests: OpenStageTestCase {
         let host = LoomLayerHost(document: try LoomCompiler.compile(lane("inner", dot)), size: CGSize(width: 120, height: 10), trust: .app), layer = SimpleLayer()
         layer.addSublayer(host.layer)
         let view = try show(column("Media(\"marks\").frame(width: 120, height: 10).id(\"holder\")")) { element in
-            guard element.style.image == "marks" else { return nil }
+            guard element.image == "marks" else { return nil }
             return LoomHostedArtwork(layer)
         }
         XCTAssertEqual(Double(run(until: 0.4)), 24, accuracy: 1)

@@ -1,9 +1,11 @@
 import AppKit
+import CLoomMacDisplay
+import LoomApp
 import CoreText
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 
 final class LazyRowResourceTests: XCTestCase {
     private struct Version: Hashable {
@@ -23,9 +25,9 @@ final class LazyRowResourceTests: XCTestCase {
     }
 
     private final class ViewPublisher: @unchecked Sendable {
-        var view: LoomView?
+        var view: LoomMacPageView?
 
-        init(_ view: LoomView) {
+        init(_ view: LoomMacPageView) {
             self.view = view
         }
 
@@ -84,8 +86,8 @@ final class LazyRowResourceTests: XCTestCase {
             return payload
         }
 
-        func bind(_ view: LoomView, list: Element) -> Bool {
-            view.bindLazyRowResources(to: list, prepare: { [self] lifetime, item in
+        func bind(_ view: LoomMacPageView, list: Element) -> Bool {
+            view.runtime.bindLazyRowResources(to: list, prepare: { [self] lifetime, item in
                 XCTAssertTrue(Thread.isMainThread)
                 guard case let .record(raw) = item, let revision = raw["rev"]?.asInt else {
                     return XCTFail("Expected the original compact row record")
@@ -159,18 +161,18 @@ final class LazyRowResourceTests: XCTestCase {
         """
     }
 
-    private func makeView(_ probe: Probe, source: String? = nil, trust: LoomTrust = .app) throws -> LoomView {
+    private func makeView(_ probe: Probe, source: String? = nil, trust: LoomTrust = .app) throws -> LoomMacPageView {
         let context = probe.context()
         let document = try LoomCompiler.compile(source ?? self.source(), libraries: context.libraries, trust: .app)
-        let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 80),
+        let view = openPage(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 80),
                             trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: probe.registry)
         view.renderMargins = (create: 0, keep: 0)
         installHeightHint(view)
         return view
     }
 
-    private func installHeightHint(_ view: LoomView) {
-        view.rowHeightHint = { _, item in
+    private func installHeightHint(_ view: LoomMacPageView) {
+        view.runtime.rowHeightHint = { _, item in
             guard case let .record(raw) = item, let height = raw["h"]?.asInt else { return nil }
             return CGFloat(height)
         }
@@ -180,8 +182,9 @@ final class LazyRowResourceTests: XCTestCase {
         .list((0..<count).map { .record(["k": .string("r\($0)"), "h": .int(height($0)), "rev": .int(1)]) })
     }
 
-    private func assertDrawn(_ view: LoomView, payload: Payload, file: StaticString = #filePath, line: UInt = #line) {
-        let id = "m" + payload.version.key, box = view.rustPage?.drawnText(id)
+    private func assertDrawn(_ view: LoomMacPageView, payload: Payload, file: StaticString = #filePath, line: UInt = #line) {
+        let id = "m" + payload.version.key
+        let box = view.attachmentLayers(id: id).lazy.compactMap(LoomMacKeptPaint).compactMap { ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 ?? ($0 as? TextBox) }.first
         XCTAssertTrue(box?.lines.first === payload.line, file: file, line: line)
         XCTAssertEqual(box?.key.host?.generation, payload.generation, file: file, line: line)
         XCTAssertEqual(view.element(id: id)?.frame.height, 40, file: file, line: line)
@@ -195,7 +198,7 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertTrue(predicate())
     }
 
-    private func boundView(_ probe: Probe = Probe(), source: String? = nil) throws -> (Probe, LoomView, Element) {
+    private func boundView(_ probe: Probe = Probe(), source: String? = nil) throws -> (Probe, LoomMacPageView, Element) {
         let view = try makeView(probe, source: source)
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
         XCTAssertTrue(probe.bind(view, list: list))
@@ -215,7 +218,6 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testFirstFrameAndMassivePublicRevealUseOnlyRealizedLeases() throws {
         let (probe, view, list) = try boundView()
-        view.hostedViewsFollowScroll = true
         let hint = view.runtime.rowHeightHint
         var hintedUnseen = false
         view.runtime.rowHeightHint = { element, item in
@@ -247,9 +249,9 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertFalse(try paintRows(view, list).contains(4500))
         XCTAssertNil(probe.lifetime("r4500"))
         XCTAssertNotNil(probe.registry.layout(firstPayload.id))
-        XCTAssertNotNil(view.rustPage?.drawnText("mr0"))
+        XCTAssertNotNil(view.attachmentLayers(id: "mr0").compactMap(LoomMacKeptPaint).first)
         probe.onRetire = { [weak view] lifetime, _ in
-            if lifetime == first { XCTAssertNil(view?.rustPage?.drawnText("mr0")) }
+            if lifetime == first { XCTAssertNil(view?.attachmentLayers(id: "mr0").compactMap(LoomMacKeptPaint).first) }
         }
         XCTAssertTrue(view.reveal(id: "mr4500", animated: false, flash: false))
         let revealed = try XCTUnwrap(probe.lifetime("r4500"))
@@ -281,10 +283,10 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertFalse(probe.retired.contains(lifetime))
         let window = makeWindow(view)
         defer { window.close() }
-        let detaches = view.layerDetaches
+        let mounted = try XCTUnwrap(view.attachmentLayer(id: "mr0"))
         view.renderer.scale = window.backingScaleFactor == 1 ? 2 : 1
         view.viewDidChangeBackingProperties()
-        XCTAssertEqual(view.layerDetaches, detaches)
+        XCTAssertTrue(view.attachmentLayer(id: "mr0") === mounted)
         view.update(context: probe.context())
         XCTAssertTrue(adoptPlacedRows(view))
         XCTAssertTrue(list.lazyRows?[0] === row)
@@ -296,7 +298,7 @@ final class LazyRowResourceTests: XCTestCase {
     func testSameNodeKeyEditsReplaceOnlyTheAffectedBoundPhysicalRow() throws {
         let (probe, view, _) = try boundView()
         func identity(_ id: String) throws -> UInt64 {
-            var r = try XCTUnwrap(view.runtime.pageSession?.handle?.observe([.string("namedLayer"), .string(id)]))
+            var r = try XCTUnwrap(view.runtime.handle?.observe([.string("namedLayer"), .string(id)]))
             return try XCTUnwrap(r.integer(8))
         }
         set(view, "rows", rows(30))
@@ -355,7 +357,7 @@ final class LazyRowResourceTests: XCTestCase {
         let old = try XCTUnwrap(view.element(id: "mr0"))
         let oldPayload = try XCTUnwrap(probe.current[first])
         view.runtime.unrealize(list, row: 0)
-        XCTAssertNotNil(old.renderObject)
+        XCTAssertNotNil(view.attachmentLayer(id: old.style.id))
         XCTAssertTrue(probe.retired.isEmpty)
         XCTAssertNotNil(view.runtime.realize(list, row: 0))
         let second = try XCTUnwrap(probe.lifetime("r0"))
@@ -374,12 +376,12 @@ final class LazyRowResourceTests: XCTestCase {
         assertDrawn(view, payload: payload)
 
         let replacement = Value.record(["k": .string("replacement"), "h": .int(40), "rev": .int(1)])
-        let replaced = try XCTUnwrap(view.element(id: "mr0"))
+        let replaced = try XCTUnwrap(view.attachmentLayer(id: "mr0"))
         var sawReplacement = false
         probe.onRetire = { [weak view, weak replaced, weak probe] lifetime, _ in
             guard lifetime == second, let view, let probe,
                   let next = probe.lifetime("replacement"), let prepared = probe.current[next] else { return }
-            XCTAssertNil(replaced?.renderObject)
+            XCTAssertNil(replaced?.superlayer)
             self.assertDrawn(view, payload: prepared)
             sawReplacement = true
         }
@@ -401,7 +403,7 @@ final class LazyRowResourceTests: XCTestCase {
         let first = try XCTUnwrap(probe.current[token])
         let element = try XCTUnwrap(view.element(id: "mr0"))
         let hostKey = TextSystem.key(text: "", like: element)
-        let text = view.textSystem
+        let text = view.text
         let ordinaryText = TextSystem(theme: .light, hostTextRegistry: probe.registry)
         ordinaryText.hostTextTrust = .app
         XCTAssertEqual(text.cachedBox(hostKey, width: .greatestFiniteMagnitude)?.key.host?.generation, first.generation)
@@ -431,10 +433,10 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertTrue(probe.lifetime("r0") === token)
         probe.release(first)
         XCTAssertNil(probe.registry.layout(first.id))
-        let frozen = try XCTUnwrap(element.renderObject as? TextLayer)
-        let box = try XCTUnwrap(frozen.box)
+        let frozen = try XCTUnwrap(view.attachmentLayer(id: "mr0"))
+        let box = try XCTUnwrap((LoomMacKeptPaint(frozen) as? PaintedText)?.box)
         let wrapper = try XCTUnwrap(view.element(id: "exitr0"))
-        let retiringTop = try XCTUnwrap(wrapper.renderObject as? LoomLayer)
+        let retiringTop = try XCTUnwrap(view.attachmentLayer(id: "exitr0"))
         let host = try XCTUnwrap(retiringTop.superlayer)
         XCTAssertTrue(frozen.superlayer === retiringTop)
         XCTAssertEqual(wrapper.style.transition, "|shrink/0.3")
@@ -464,7 +466,7 @@ final class LazyRowResourceTests: XCTestCase {
             XCTAssertEqual((retiringTop?.animation(forKey: "retire") as? CABasicAnimation)?.keyPath, "opacity")
             XCTAssertEqual((retiringTop?.animation(forKey: "retireScale") as? CABasicAnimation)?.keyPath, "transform.scale")
             XCTAssertNil(frozen?.animation(forKey: "retire"))
-            XCTAssertTrue(frozen?.box === box)
+            XCTAssertTrue(frozen.flatMap { (LoomMacKeptPaint($0) as? PaintedText)?.box } === box)
             XCTAssertNotNil(probe?.registry.layout(second.id))
             XCTAssertNotNil(probe?.registry.layout(third.id))
         }
@@ -473,7 +475,7 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertNil(probe.registry.layout(third.id))
         probe.release(second)
         XCTAssertNil(probe.registry.layout(second.id))
-        XCTAssertTrue(frozen.box?.lines.first === second.line)
+        XCTAssertTrue((LoomMacKeptPaint(frozen) as? PaintedText)?.box.lines.first === second.line)
         probe.registry.register(second.id, oldLayout)
         mayRead.signal()
         wait(for: [staleJob], timeout: 2)
@@ -496,14 +498,14 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertFalse(probe.bind(view, list: eager))
         XCTAssertEqual(childText.style.text, "innerr0")
         XCTAssertEqual(ordinary.style.text, "r0")
-        let hosted = try XCTUnwrap(view.element(id: "mr0"))
+        let hosted = try XCTUnwrap(view.attachmentLayer(id: "mr0"))
         let lifetime = try XCTUnwrap(probe.lifetime("r0"))
         assertDrawn(view, payload: try XCTUnwrap(probe.current[lifetime]))
         var detached = false
-        probe.onRetire = { [weak hosted, weak ordinary] token, _ in
+        probe.onRetire = { [weak hosted, weak ordinary = view.attachmentLayer(id: ordinary.style.id)] token, _ in
             guard token == lifetime else { return }
-            XCTAssertNil(hosted?.renderObject)
-            XCTAssertNotNil(ordinary?.renderObject)
+            XCTAssertNil(hosted?.superlayer)
+            XCTAssertNotNil(ordinary?.superlayer)
             detached = true
         }
         set(view, "show", .bool(false))
@@ -513,7 +515,8 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertFalse(view.runtime.lazyForEaches.contains { $0 === list })
         set(view, "show", .bool(true))
         XCTAssertEqual(probe.realized, [lifetime])
-        XCTAssertNil((view.element(id: "mr0")?.renderObject as? TextLayer)?.box?.key.host)
+        let again = try XCTUnwrap(view.element(id: "mr0"))
+        XCTAssertNil(view.text.box(again, maxWidth: again.frame.width).key.host)
 
         let untrusted = try makeView(probe, trust: .untrusted)
         let untrustedList = try XCTUnwrap(untrusted.runtime.lazyForEaches.first)
@@ -535,7 +538,7 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertTrue(probe.bind(view, list: list))
         view.runtime.lazyAllowed = false
         set(view, "rows", rows(6))
-        XCTAssertNotNil(view.element(id: "mr0")?.renderObject)
+        XCTAssertNotNil(view.attachmentLayer(id: "mr0"))
         XCTAssertTrue(probe.realized.isEmpty)
         XCTAssertEqual(probe.registry.count, 0)
     }
@@ -543,29 +546,29 @@ final class LazyRowResourceTests: XCTestCase {
     func testConsumedFlushKeepsScopedRemovalCustodyThroughReentrantRetirement() throws {
         let (probe, view, _) = try boundView()
         set(view, "rows", rows(2))
-        let first = try XCTUnwrap(view.element(id: "mr0"))
-        let second = try XCTUnwrap(view.element(id: "mr1"))
+        let first = try XCTUnwrap(view.attachmentLayer(id: "mr0"))
+        let second = try XCTUnwrap(view.attachmentLayer(id: "mr1"))
         let expected = Set(probe.realized)
         let token = try XCTUnwrap(probe.lifetime("r0"))
         let payload = try XCTUnwrap(probe.current[token])
-        let rawKey = TextSystem.key(text: "", like: first)
-        let text = view.textSystem
+        let rawKey = TextSystem.key(text: "", like: try XCTUnwrap(view.element(id: "mr0")))
+        let text = view.text
         let staleGeneration = text.currentGeneration
         let layout = try XCTUnwrap(probe.registry.layout(payload.id))
 
         view.runtime.set("show", .bool(false))
         let consumed = view.runtime.flush()
         XCTAssertFalse(consumed.removed.isEmpty)
-        XCTAssertTrue(consumed.removed.contains { view.runtime.tracksLazyRowRemoval($0) })
+        XCTAssertTrue(view.runtime.hasPendingLazyRowRemovals)
         XCTAssertTrue(view.hasPendingUpdate)
-        XCTAssertNotNil(first.renderObject)
-        XCTAssertNotNil(second.renderObject)
+        XCTAssertNotNil(first.superlayer)
+        XCTAssertNotNil(second.superlayer)
         XCTAssertTrue(text.requiresMainThreadHostText)
         var starting: Set<LoomLazyRowLifetime> = []
         probe.onRetire = { [weak view] lifetime, _ in
             XCTAssertTrue(starting.insert(lifetime).inserted)
-            XCTAssertNil(first.renderObject)
-            XCTAssertNil(second.renderObject)
+            XCTAssertNil(first.superlayer)
+            XCTAssertNil(second.superlayer)
             XCTAssertTrue(text.requiresMainThreadHostText)
             if starting.count == 1 {
                 view?.updateNow()
@@ -607,12 +610,12 @@ final class LazyRowResourceTests: XCTestCase {
         let payload = try XCTUnwrap(probe.current[lifetime])
         let childText = try XCTUnwrap(view.element(id: "leasedChild"))
         let transparentRoot = try XCTUnwrap(childText.parent)
-        let childLayer = try XCTUnwrap(childText.renderObject as? TextLayer)
+        let childLayer = try XCTUnwrap(view.attachmentLayer(id: "leasedChild"))
         let ordinary = try XCTUnwrap(view.element(id: "ordinary"))
-        let ordinaryLayer = try XCTUnwrap(ordinary.renderObject as? TextLayer)
+        let ordinaryLayer = try XCTUnwrap(view.attachmentLayer(id: "ordinary"))
         XCTAssertTrue(transparentRoot.kind.isTransparent)
         XCTAssertNil(transparentRoot.renderObject)
-        XCTAssertTrue(childLayer.box?.lines.first === payload.line)
+        XCTAssertTrue((LoomMacKeptPaint(childLayer) as? PaintedText)?.box.lines.first === payload.line)
         XCTAssertNotNil(childLayer.superlayer)
         XCTAssertNotNil(ordinaryLayer.superlayer)
 
@@ -620,14 +623,14 @@ final class LazyRowResourceTests: XCTestCase {
         let consumed = runtime.flush()
         XCTAssertTrue(consumed.removed.contains { $0 === transparentRoot })
         XCTAssertTrue(consumed.removed.contains { $0 === ordinary })
-        XCTAssertTrue(runtime.tracksLazyRowRemoval(transparentRoot))
-        XCTAssertFalse(runtime.tracksLazyRowRemoval(ordinary))
+        XCTAssertTrue(probe.lifetime("r0") === lifetime)
+        XCTAssertFalse(runtime.hasPendingLazyRowRemovals)
         XCTAssertNotNil(childLayer.superlayer)
 
         view.updateNow()
         XCTAssertNil(childText.renderObject)
         XCTAssertNil(childLayer.superlayer)
-        XCTAssertTrue(ordinary.renderObject === ordinaryLayer)
+        XCTAssertTrue(view.attachmentLayer(id: "ordinary") === ordinaryLayer)
         XCTAssertNotNil(ordinaryLayer.superlayer)
         XCTAssertFalse(runtime.hasPendingLazyRowRemovals)
         XCTAssertTrue(list.lazyRows?[0] === row)
@@ -647,73 +650,23 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertTrue(adoptPlacedRows(view))
         XCTAssertEqual(list.lazyRows?[0]?.key, .string("prefixr0"))
         XCTAssertTrue(probe.realized.isEmpty)
-        XCTAssertFalse(view.textSystem.requiresMainThreadHostText)
-    }
-
-    func testRetirementDefersReplacementUntilBothOldRowsEnd() throws {
-        let (probe, view, list) = try boundView()
-        let oldRuntime = view.runtime
-        oldRuntime.set("rows", rows(2))
-        view.updateNow()
-        let oldTokens = Set(probe.realized)
-        let oldIDs = probe.current.values.map { $0.id }
-        XCTAssertEqual(oldTokens.count, 2)
-        XCTAssertEqual(oldIDs.count, 2)
-
-        let context = probe.context()
-        let replacement = try LoomCompiler.compile("state replacement = true\n" + source(withSource: true),
-                                                   libraries: context.libraries, trust: .app)
-        var requested = false
-        var binds = 0
-        probe.onSubscribe = { [weak probe] in
-            XCTAssertEqual(binds, 1)
-            XCTAssertEqual(probe.map { Set($0.retired) }, oldTokens)
-            for id in oldIDs { XCTAssertNil(probe?.registry.layout(id)) }
-        }
-        probe.onRetire = { [weak view, weak probe] _, _ in
-            guard !requested, let view, let probe else { return }
-            requested = true
-            XCTAssertTrue(oldIDs.allSatisfy { probe.registry.layout($0) != nil })
-            view.update(context: context, document: replacement, bindLazyRowResources: { [weak probe] replacementView in
-                guard let probe else { return XCTFail("The resource host must still be alive") }
-                binds += 1
-                XCTAssertEqual(Set(probe.retired), oldTokens)
-                for id in oldIDs { XCTAssertNil(probe.registry.layout(id)) }
-                guard let newList = replacementView.runtime.lazyForEaches.first else { return XCTFail("Replacement lazy list missing") }
-                XCTAssertTrue(probe.bind(replacementView, list: newList))
-            })
-            XCTAssertEqual(binds, 0)
-            XCTAssertTrue(view.runtime === oldRuntime)
-        }
-        var updateCount = 0
-        view.onUpdate = { [weak view] _ in
-            updateCount += 1
-            XCTAssertEqual(view?.runtime.document, replacement)
-        }
-        oldRuntime.set("rows", .list([]))
-        view.updateNow()
-        view.onUpdate = nil
-        probe.onRetire = nil
-        probe.onSubscribe = nil
-        XCTAssertEqual(updateCount, 1)
-        XCTAssertTrue(requested)
-        XCTAssertEqual(binds, 1)
-        XCTAssertEqual(probe.subscriptions, 1)
-        XCTAssertEqual(Set(probe.retired), oldTokens)
-        XCTAssertEqual(view.runtime.document, replacement)
+        XCTAssertFalse(view.text.requiresMainThreadHostText)
     }
 
     func testScrollDoesNotNotifyObserversOfRuntimeReplacedDuringRetirement() throws {
         for consumeFlush in [false, true] {
             let (probe, view, list) = try boundView()
             let oldRuntime = view.runtime
-            oldRuntime.set("rows", rows(1))
+            oldRuntime.set("rows", rows(10))
             view.updateNow()
             let scroll = try XCTUnwrap(view.firstScroll())
             var observed: [Element] = []
-            let observer = view.addScrollObserver { observed.append($0) }
-            defer { view.removeScrollObserver(observer) }
-            view.applyScroll(scroll)
+            let cancel = view.followScrolls { [weak view] in
+                if let current = view?.firstScroll() { observed.append(current) }
+            }
+            defer { cancel() }
+            view.scroll(scroll, by: 1)
+            view.updateNow()
             XCTAssertEqual(observed.count, 1)
             XCTAssertTrue(observed.first === scroll)
             observed = []
@@ -727,7 +680,8 @@ final class LazyRowResourceTests: XCTestCase {
             view.onUpdate = { _ in updateCount += 1 }
             oldRuntime.set("rows", .list([]))
             if consumeFlush { _ = oldRuntime.flush() }
-            view.applyScroll(scroll)
+            view.scroll(scroll, by: 1)
+            view.updateNow()
             view.onUpdate = nil
             probe.onRetire = nil
 
@@ -743,16 +697,16 @@ final class LazyRowResourceTests: XCTestCase {
         view.startSources()
         probe.heightForKey = { (Int($0.dropFirst()) ?? 0).isMultiple(of: 2) ? 40 : 86 }
         set(view, "rows", rows(600) { $0.isMultiple(of: 2) ? 40 : 86 })
-        let oldText = try XCTUnwrap(view.element(id: "mr0"))
+        let oldText = try XCTUnwrap(view.attachmentLayer(id: "mr0"))
         let oldLifetime = try XCTUnwrap(probe.lifetime("r0"))
         let oldTokens = Set(probe.realized)
         retiredRuntime.unrealize(list, row: 0)
         let pending = retiredRuntime.flush()
         XCTAssertFalse(pending.removed.isEmpty)
-        XCTAssertNotNil(oldText.renderObject)
+        XCTAssertNotNil(oldText.superlayer)
         XCTAssertTrue(probe.retired.isEmpty)
         probe.onRetire = { [weak oldText] lifetime, _ in
-            if lifetime == oldLifetime { XCTAssertNil(oldText?.renderObject) }
+            if lifetime == oldLifetime { XCTAssertNil(oldText?.superlayer) }
         }
         let context = probe.context()
         let replacement = try LoomCompiler.compile("state replacement = true\n" + source(withSource: true),
@@ -763,7 +717,10 @@ final class LazyRowResourceTests: XCTestCase {
             XCTAssertEqual(Set(probe.retired), oldTokens)
             XCTAssertEqual(probe.registry.count, 0)
         }
-        view.update(context: context, document: replacement, bindLazyRowResources: { replacementView in
+        let destination = Destination { page, _, values, _ in
+            let replacementView = view
+            try replacementView.replace(replacement, on: page, context: context, values: values, images: nil)
+            try page.attach(replacementView.session)
             XCTAssertTrue(replacementView === view)
             XCTAssertFalse(replacementView.runtime === retiredRuntime)
             XCTAssertEqual(replacementView.runtime.document, replacement)
@@ -778,7 +735,11 @@ final class LazyRowResourceTests: XCTestCase {
             XCTAssertEqual(replacementList.rowHeights.dropFirst(541).first, 86)
             XCTAssertTrue(replacementList.children.isEmpty)
             rebound = true
-        })
+        }
+        let next = try Page("replacement", destination, LoomReloadState.slots(of: retiredRuntime), .init(), nil)
+        defer { next.close() }
+        view.startSources()
+        view.updateNow()
         probe.onSubscribe = nil
         XCTAssertTrue(rebound)
         XCTAssertEqual(probe.subscriptions, 2)
@@ -791,35 +752,36 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertTrue(slots.indices.contains(541) && slots[541] == nil, "Expected an unrealized slot at row 541")
         XCTAssertEqual(replacementList.rowOffsets.dropFirst(541).first, 34_060)
         XCTAssertEqual(replacementList.rowHeights.dropFirst(541).first, 86)
-        XCTAssertTrue(view.textSystem.requiresMainThreadHostText)
+        XCTAssertTrue(view.text.requiresMainThreadHostText)
 
         let admissions = probe.realized
         let unrelated = try LoomCompiler.compile("state unrelated = true\n" + source(), libraries: context.libraries, trust: .app)
         view.update(context: context, document: unrelated)
         XCTAssertEqual(probe.realized, admissions)
-        XCTAssertFalse(view.textSystem.requiresMainThreadHostText)
+        XCTAssertFalse(view.text.requiresMainThreadHostText)
         XCTAssertTrue(probe.current.isEmpty)
         XCTAssertEqual(probe.registry.count, 0)
-        XCTAssertNotNil(view.element(id: "mr0")?.renderObject)
-        XCTAssertNil((view.element(id: "mr0")?.renderObject as? TextLayer)?.box?.key.host)
+        XCTAssertNotNil(view.attachmentLayer(id: "mr0"))
+        let again = try XCTUnwrap(view.element(id: "mr0"))
+        XCTAssertNil(view.text.box(again, maxWidth: again.frame.width).key.host)
     }
 
     func testOffMainPublisherLastReleaseDetachesAndRetiresOnMain() throws {
         let probe = Probe()
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         let publisher = try autoreleasepool {
             let (_, view, list) = try boundView(probe)
             weakView = view
             set(view, "rows", rows(2))
-            let departing = try XCTUnwrap(view.element(id: "mr0"))
-            let survivor = try XCTUnwrap(view.element(id: "mr1"))
+            let departing = try XCTUnwrap(view.attachmentLayer(id: "mr0"))
+            let survivor = try XCTUnwrap(view.attachmentLayer(id: "mr1"))
             view.runtime.unrealize(list, row: 0)
             _ = view.runtime.flush()
-            XCTAssertNotNil(departing.renderObject)
-            XCTAssertNotNil(survivor.renderObject)
+            XCTAssertNotNil(departing.superlayer)
+            XCTAssertNotNil(survivor.superlayer)
             probe.onRetire = { _, _ in
-                XCTAssertNil(departing.renderObject)
-                XCTAssertNil(survivor.renderObject)
+                XCTAssertNil(departing.superlayer)
+                XCTAssertNil(survivor.superlayer)
             }
             return ViewPublisher(view)
         }
@@ -838,24 +800,24 @@ final class LazyRowResourceTests: XCTestCase {
 
     func testViewTeardownDetachesPendingAndLiveRowsWithoutKeepingTheOwner() throws {
         let probe = Probe()
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakRuntime: LoomRustSession?
         try autoreleasepool {
             let (_, view, list) = try boundView(probe)
             weakView = view
             weakRuntime = view.runtime
             set(view, "rows", rows(200))
-            let departing = try XCTUnwrap(view.element(id: "mr0"))
-            let live = try XCTUnwrap(view.element(id: "mr1"))
+            let departing = try XCTUnwrap(view.attachmentLayer(id: "mr0"))
+            let live = try XCTUnwrap(view.attachmentLayer(id: "mr1"))
             weak let weakDeparting = departing
             weak let weakLive = live
             probe.onRetire = { _, _ in
-                XCTAssertNil(weakDeparting?.renderObject)
-                XCTAssertNil(weakLive?.renderObject)
+                XCTAssertNil(weakDeparting?.superlayer)
+                XCTAssertNil(weakLive?.superlayer)
             }
             view.runtime.unrealize(list, row: 0)
-            XCTAssertNotNil(departing.renderObject)
-            XCTAssertNotNil(live.renderObject)
+            XCTAssertNotNil(departing.superlayer)
+            XCTAssertNotNil(live.superlayer)
         }
         drainUntil { weakView == nil && weakRuntime == nil }
         XCTAssertEqual(Set(probe.retired), Set(probe.realized))

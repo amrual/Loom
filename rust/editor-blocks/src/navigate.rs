@@ -241,20 +241,18 @@ impl Editor {
         let cells = table.rows.iter().enumerate();
         let mut cells = cells.flat_map(|(row, cells)| (0..cells.cells.len()).map(move |column| (row, column)));
         let Some((row, column)) = cells.find(|(row, column)| holds(*row, *column)) else { return };
-        let columns = table.column_widths.len();
-        let next = if forward && column + 1 < columns {
-            Some((row, column + 1))
-        } else if forward {
-            Some((row + 1, 0))
-        } else if column > 0 {
-            Some((row, column - 1))
+        let target = if forward {
+            match cells.next() {
+                Some((row, column)) => self.document.cell_start(node, table, row, column),
+                None => self.after_table(index),
+            }
         } else {
-            row.checked_sub(1).map(|row| (row, columns.saturating_sub(1)))
-        };
-        let target = match next {
-            Some((row, _)) if row >= table.rows.len() => self.after_table(index),
-            Some((row, column)) => self.document.cell_start(node, table, row, column),
-            None => None,
+            let previous = column.checked_sub(1).map(|column| (row, column)).or_else(|| {
+                (0..row)
+                    .rev()
+                    .find_map(|row| table.rows[row].cells.len().checked_sub(1).map(|column| (row, column)))
+            });
+            previous.and_then(|(row, column)| self.document.cell_start(node, table, row, column))
         };
         if let Some(target) = target {
             self.set_caret(target);

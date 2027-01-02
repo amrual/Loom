@@ -111,6 +111,7 @@ impl TextHost for Letters {
 
 #[derive(Clone, Copy)]
 pub struct Opening {
+    pub trust: Trust,
     pub size: [f64; 2],
     pub every_row: bool,
     pub right_to_left: bool,
@@ -120,7 +121,7 @@ pub struct Opening {
     pub holds_hidden_pages: bool,
 }
 
-pub const CHAT: Opening = Opening { size: [200., 400.], every_row: false, right_to_left: false, letters: PLAIN, insets: None, pass_limit: None, holds_hidden_pages: false };
+pub const CHAT: Opening = Opening { trust: Trust::App, size: [200., 400.], every_row: false, right_to_left: false, letters: PLAIN, insets: None, pass_limit: None, holds_hidden_pages: false };
 
 pub struct View {
     pub page: Box<Page<'static>>,
@@ -149,7 +150,7 @@ impl View {
         let wallpaper = (HostWallpaper::Plain, 0);
         let mut letters = Letters { asked: vec![], breaks_asked: 0, kind: opening.letters, shown: HashMap::new(), broken: HashMap::new() };
         let page = Page::prepare_hosted(
-            &bytes, Trust::App, &state, None, bindings, environment, surface, opening.insets, vec![], wallpaper, true, true, false, LoopPause::FollowWindow, &mut letters,
+            &bytes, opening.trust, &state, None, bindings, environment, surface, opening.insets, vec![], wallpaper, true, true, false, LoopPause::FollowWindow, &mut letters,
         );
         let mut view = Self { page: page.unwrap(), size: opening.size, letters, surface, pass_limit: opening.pass_limit, holds_hidden_pages: opening.holds_hidden_pages, heights: vec![], told: vec![] };
         view.layout();

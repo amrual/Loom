@@ -145,16 +145,6 @@ final class FrameCommitTests: XCTestCase {
         XCTAssertFalse(LoomFrameCommit.hasPending)
     }
 
-    func testDeferredWorkRunsBeforeTheStepInOneFrame() {
-        var order: [String] = []
-        LoomFrameCommit.beginFrames()
-        LoomFrameCommit.perform { order.append("host") }
-        LoomFrameCommit.deliver { order.append("delivery") }
-        LoomFrameCommit.frame { order.append("step") }
-        XCTAssertEqual(order, ["host", "delivery", "step"])
-        LoomFrameCommit.endFrames()
-    }
-
     func testRequestedFrameDrainsOnlyOncePerClockStep() {
         let clock = visibleClock()
         let layer = CALayer()
@@ -193,14 +183,14 @@ final class FrameCommitTests: XCTestCase {
         LoomFrameCommit.endFrames()
     }
 
-    func testImageDeliveryAfterFramesEndCannotBeOverwrittenByThePendingFrame() {
+    private func checkImageDelivery(_ name: String) {
         let layer = CALayer()
-        let preview = FakeImageSource.image("preview")
+        let preview = FakeImageSource.image(name)
         let full = FakeImageSource.image("full")
         var order: [String] = []
         LoomFrameCommit.beginFrames()
         LoomFrameCommit.deliver {
-            order.append("preview")
+            order.append(name)
             layer.contents = preview
         }
         LoomFrameCommit.endFrames()
@@ -210,9 +200,17 @@ final class FrameCommitTests: XCTestCase {
         }
         XCTAssertNil(layer.contents)
         waitForDrain()
-        XCTAssertEqual(order, ["preview", "full"])
+        XCTAssertEqual(order, [name, "full"])
         XCTAssertTrue(layer.contents as AnyObject? === full)
         XCTAssertFalse(LoomFrameCommit.hasPending)
+    }
+
+    func testImageDeliveryAfterFramesEndCannotBeOverwrittenByThePendingFrame() {
+        checkImageDelivery("preview")
+    }
+
+    func testFinalImageDoesNotGetOverwrittenByTheLastScrollFrame() {
+        checkImageDelivery("thumb")
     }
 
     func testPendingWorkDrainsAfterFramesEnd() {
@@ -230,33 +228,27 @@ final class FrameCommitTests: XCTestCase {
         XCTAssertFalse(LoomFrameCommit.inNextFrame {})
     }
 
-    func testFinalImageDoesNotGetOverwrittenByTheLastScrollFrame() {
-        let layer = CALayer()
-        let thumbnail = FakeImageSource.image("thumb")
-        let final = FakeImageSource.image("full")
-        LoomFrameCommit.beginFrames()
-        LoomFrameCommit.deliver { layer.contents = thumbnail }
-        LoomFrameCommit.endFrames()
-        LoomFrameCommit.deliver { layer.contents = final }
-        XCTAssertNil(layer.contents)
-        waitForDrain()
-        XCTAssertTrue(layer.contents as AnyObject? === final)
-        XCTAssertFalse(LoomFrameCommit.hasPending)
-    }
-
     func testHostWorkRunsAtOnceWithoutFrames() {
         var ran = false
         LoomFrameCommit.perform { ran = true }
         XCTAssertTrue(ran)
     }
 
+    func testDeferredWorkRunsBeforeTheStepInOneFrame() {
+        checkDeferredWork(bracket: true)
+    }
+
     func testHostWorkWaitsForTheNextFrameAndRunsBeforeTheStep() {
+        checkDeferredWork(bracket: false)
+    }
+
+    private func checkDeferredWork(bracket: Bool) {
         var order: [String] = []
         LoomFrameCommit.beginFrames()
         LoomFrameCommit.perform { order.append("host") }
         XCTAssertEqual(order, [])
         LoomFrameCommit.deliver { order.append("delivery") }
-        LoomFrameCommit.frame { order.append("step") }
+        LoomFrameCommit.frame(bracket: bracket) { order.append("step") }
         XCTAssertEqual(order, ["host", "delivery", "step"])
         LoomFrameCommit.endFrames()
     }

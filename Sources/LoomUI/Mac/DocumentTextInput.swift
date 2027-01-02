@@ -270,7 +270,7 @@ public class LoomPageHostView: NSView, NSServicesMenuRequestor, NSTextInputClien
 
     public override func accessibilityInsertionPointLineNumber() -> Int {
         guard let documentTextInput else { return super.accessibilityInsertionPointLineNumber() }
-        return accessibilityLine(for: documentTextInput.accessibility.selection.location)
+        return documentTextInput.accessibility.caretLine
     }
 
     public override func accessibilityLine(for index: Int) -> Int { documentTextInput?.accessibility.line(for: index) ?? super.accessibilityLine(for: index) }

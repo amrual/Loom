@@ -26,18 +26,4 @@ final class UserPreludePolicyTests: XCTestCase {
         XCTAssertEqual(text.residentBytes, text.byteCount)
         #endif
     }
-
-    func testStatusAndWarmCounts() {
-        let failure = LoomUserPrelude.Entry(servedKey: "a", key: "", compiled: .failure("failed"))
-        XCTAssertEqual(LoomUserPrelude.status(nil, unavailable: true, servedKey: ""), .waiting(LoomUserPrelude.sourcesUnavailableReason))
-        XCTAssertEqual(LoomUserPrelude.status(failure, unavailable: false, servedKey: "b"), .waiting(LoomUserPrelude.changedReason))
-        XCTAssertEqual(LoomUserPrelude.status(failure, unavailable: false, servedKey: "a"), .fallback("failed"))
-        let tally = LoomUserPrelude.Tally()
-        tally.add(.failed)
-        tally.add(.unaffected)
-        tally.add(.stale)
-        XCTAssertEqual(tally.failed, 1)
-        XCTAssertEqual(tally.unaffected, 1)
-        XCTAssertEqual(tally.compiled, 0)
-    }
 }

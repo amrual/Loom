@@ -51,7 +51,7 @@ public final class LoomLayerHostSlot: LoomHostedMotionLayer, LoomHostedHitShape,
         self.name = name
     }
 
-    public func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
+    public func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
         guard self.scale != scale else { return }
         self.scale = scale
         if plane != .pointer { host?.scale = scale }

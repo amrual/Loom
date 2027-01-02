@@ -208,12 +208,110 @@ pub struct EditorScroll {
     pub stop: bool,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct EditorViewport {
+    pub action: u32,
+    pub content: f64,
+    pub height: f64,
+    pub value: f64,
+    pub bottom: f64,
+    pub unit: f64,
+    pub phase: u64,
+    pub momentum: u64,
+    pub time: f64,
+    pub duration: f64,
+}
+
+pub mod viewport_action {
+    pub const WHEEL: u32 = 0;
+    pub const SCROLL: u32 = 1;
+    pub const RESIZE: u32 = 2;
+    pub const REVEAL: u32 = 3;
+    pub const DRAG: u32 = 4;
+    pub const TICK: u32 = 5;
+    pub const STOP: u32 = 6;
+    pub const RESET: u32 = 7;
+}
+
+struct Recovery {
+    from: f64,
+    target: f64,
+    start: f64,
+    duration: f64,
+}
+
 #[derive(Default)]
 pub struct EditorWheel {
     owned: bool,
+    offset: f64,
+    recovery: Option<Recovery>,
 }
 
 impl EditorWheel {
+    pub fn update(&mut self, event: EditorViewport) -> EditorScroll {
+        use super::{field_viewport::FieldViewport, text_drag::LONGEST_SCROLL};
+        use viewport_action::*;
+        let limit = (event.content - event.height).max(0.);
+        let offset = self.offset;
+        let mut step = EditorScroll { offset, recovery: f64::NAN, ..Default::default() };
+        match event.action {
+            WHEEL => {
+                let unit = if event.phase == 0 && event.momentum == 0 { event.unit } else { 1. };
+                step = self.turn(offset, limit, event.value * unit, event.phase, event.momentum, self.recovery.is_some());
+                if step.stop {
+                    self.recovery = None;
+                }
+                if step.recovery.is_finite() {
+                    if event.duration > 0. && event.duration.is_finite() {
+                        self.recovery = Some(Recovery {
+                            from: step.offset, target: step.recovery,
+                            start: event.time, duration: event.duration,
+                        });
+                    } else {
+                        step.offset = step.recovery;
+                        step.recovery = f64::NAN;
+                        self.recovery = None;
+                        step.stop = true;
+                    }
+                }
+            }
+            TICK => {
+                let Some(bounce) = &self.recovery else { return EditorScroll { stop: true, ..step } };
+                let t = ((event.time - bounce.start) / bounce.duration).clamp(0., 1.);
+                step.offset = bounce.target + (bounce.from - bounce.target) * (1. - t).powi(3);
+                if t >= 1. {
+                    self.recovery = None;
+                    step.stop = true;
+                }
+            }
+            STOP | RESET => {
+                if event.action == RESET { step.offset = 0. }
+                step.stop = true;
+                self.recovery = None;
+            }
+            action => {
+                step.offset = match action {
+                    SCROLL => clamped(event.value, limit),
+                    RESIZE if self.recovery.is_none() => clamped(offset, limit),
+                    REVEAL if event.value < 0. || event.bottom > event.height => {
+                        FieldViewport::follow(offset, event.value, (event.bottom - event.height).min(event.value), limit)
+                    }
+                    DRAG if limit > 0. && event.value.is_finite() => {
+                        let past = event.value - event.value.clamp(event.height.min(0.), event.height.max(0.));
+                        if past == 0. { return step }
+                        clamped(offset + past.clamp(-LONGEST_SCROLL, LONGEST_SCROLL), limit)
+                    }
+                    _ => return step,
+                };
+                self.recovery = None;
+                step.stop = true;
+            }
+        }
+        self.offset = step.offset;
+        step
+    }
+
     pub fn turn(&mut self, offset: f64, limit: f64, delta: f64, phase: u64, momentum: u64, bouncing: bool) -> EditorScroll {
         let policy = WheelPolicy::event(phase, momentum, true, false, false);
         let proposed = offset - delta;
@@ -490,10 +588,12 @@ pub struct NativeScroll {
 }
 
 impl NativeScroll {
+    pub(crate) fn running_glide(&self) -> Option<InstanceId> {
+        self.glide.as_ref().map(|g| g.scroll)
+    }
+
     fn moving(&self) -> Option<InstanceId> {
-        self.glide
-            .as_ref()
-            .map(|g| g.scroll)
+        self.running_glide()
             .or(self.pending.map(|p| p.0))
             .or(self.trackpad.as_ref().map(|t| t.scroll))
     }
@@ -1171,6 +1271,36 @@ impl Turn<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_wheel_reveals_tall_carets_and_clamps_when_a_growing_field_shrinks() {
+        use viewport_action::*;
+        let mut wheel = EditorWheel::default();
+        let event = |action, value, bottom| EditorViewport {
+            action, value, bottom, height: 40., content: 100., ..Default::default()
+        };
+        assert_eq!(wheel.update(event(REVEAL, 20., 80.)).offset, 20.);
+        assert_eq!(wheel.update(event(DRAG, 104., 0.)).offset, 44.);
+        assert_eq!(wheel.update(event(REVEAL, -4., 16.)).offset, 40.);
+        assert_eq!(wheel.update(EditorViewport { content: 25., ..event(RESIZE, 0., 0.) }).offset, 0.);
+    }
+
+    #[test]
+    fn editor_wheel_recovers_until_interrupted_by_a_scroll() {
+        use viewport_action::*;
+        let mut wheel = EditorWheel::default();
+        let wheel_event = |phase, value| EditorViewport {
+            action: WHEEL, content: 40., height: 20., value, phase, duration: 1., ..Default::default()
+        };
+        wheel.update(wheel_event(Phase::BEGAN.0, 16.));
+        assert_eq!(wheel.update(wheel_event(Phase::ENDED.0, 0.)).recovery, 0.);
+        let tick = || EditorViewport { action: TICK, time: 0.5, ..Default::default() };
+        assert_eq!(wheel.update(tick()).offset, -1.);
+        wheel.update(EditorViewport { action: SCROLL, ..wheel_event(0, 9.) });
+        let stopped = wheel.update(tick());
+        assert!(stopped.stop);
+        assert_eq!(stopped.offset, 9.);
+    }
 
     #[test]
     fn editor_wheel_passes_the_whole_gesture_and_only_consumes_legacy_movement() {

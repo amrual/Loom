@@ -24,7 +24,7 @@ final class DatePartsTests: XCTestCase {
             let date = Date(timeIntervalSince1970: seconds)
             var expected = fields(date, calendar)
             expected["dayOfYear"] = .int(calendar.ordinality(of: .day, in: .year, for: date) ?? 0)
-            XCTAssertEqual(VM.call(.dateParts, [.double(seconds)], host), .record(LoomRecord(expected)), "\(seconds) in \(zone.identifier)", line: line)
+            XCTAssertEqual(builtin("dateParts", [.double(seconds)], host), .record(LoomRecord(expected)), "\(seconds) in \(zone.identifier)", line: line)
         }
     }
 

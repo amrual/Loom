@@ -34,25 +34,6 @@ public struct LoomModifierFlags: OptionSet, Hashable, Sendable {
     }
 }
 
-package struct LoomPinchEvent {
-    package enum Kind {
-        case magnify
-        case rotate
-    }
-
-    package let kind: Kind
-    package let location: CGPoint
-    package let phase: LoomEventPhase
-    package let amount: CGFloat
-
-    package init(kind: Kind, location: CGPoint, phase: LoomEventPhase, amount: CGFloat) {
-        self.kind = kind
-        self.location = location
-        self.phase = phase
-        self.amount = amount
-    }
-}
-
 public protocol LoomEventMonitor: AnyObject {
     func cancel()
 }

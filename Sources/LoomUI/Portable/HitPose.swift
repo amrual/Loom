@@ -11,7 +11,6 @@ extension CGRect {
 protocol LoomHitPoseHost {
     static func localPose(_ e: Element) -> LoomTransform3D?
     static func isPosed(_ e: Element) -> Bool
-    static func escapesFrame(_ e: Element) -> Bool
     func pluginPose(_ e: Element) -> LoomTransform3D?
 }
 
@@ -108,21 +107,8 @@ extension LoomHitPoseHost {
         }
     }
 
-    @inline(__always) static func escapesFrame(_ e: Element) -> Bool {
-        e.hitFlags & hitEscapes != 0 && !e.kind.isScroll && !e.style.clip
-    }
-
     func drawnFrameInRoot(_ e: Element) -> CGRect {
         e.frameInRoot(from: drawnPose(e).map(e.frame.applying) ?? e.frame, pose: drawnPose)
-    }
-
-    func unposedFrameInRoot(_ e: Element) -> CGRect {
-        var known = [ObjectIdentifier: [Value]]()
-        #if LOOM_PORTABLE
-        if e.kind != .media, let view = self as? LoomView, let page = view.presentedPage, let path = view.runtime.pagePath(to: e, &known),
-           let frame = page.readFrame([.string("frame"), .list(path)]) { return frame }
-        #endif
-        return e.frameInRoot(from: e.kind == .media ? e.frame.inset(by: e.style.padding) : e.frame)
     }
 
     func drawnPoint(_ p: CGPoint, in e: Element) -> CGPoint? {

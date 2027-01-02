@@ -1318,6 +1318,9 @@ mod hosted_page;
 mod inner_hover;
 mod wheel_in_rows;
 
+#[cfg(feature = "desktop-tools")]
+mod middle_press;
+
 const TYPES: &str = r#"
     state text = ""
     on key(name) { emit("key", name) }
@@ -1341,6 +1344,7 @@ mod field_menu;
 mod inner_menus;
 mod page_clock;
 mod page_rules;
+mod rest_wheel;
 mod row_keeps;
 mod row_wheel;
 
@@ -2504,3 +2508,4 @@ fn only_an_app_document_turns_full_screen() {
 #[cfg(test)]
 mod keys;
 mod rules;
+mod switch_rules;

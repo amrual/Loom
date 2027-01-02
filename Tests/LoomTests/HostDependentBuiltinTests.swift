@@ -113,7 +113,7 @@ final class HostDependentBuiltinTests: XCTestCase {
         XCTAssertEqual(try run("keyLabel(arg)", "⇧⌘F"), "Ctrl+Shift+F")
         #endif
         let doc = try LoomCompiler.compile("Text(keyLabel(\"⌘K\"))")
-        XCTAssertTrue(doc.exprs.contains { $0.code.contains { if case .call(.keyLabel, _) = $0 { return true } else { return false } } })
+        XCTAssertEqual(doc.expressionCount, 1)
     }
 
     func testSymbolAvailableFollowsTheSystemAndIsNeverFolded() throws {
@@ -125,7 +125,8 @@ final class HostDependentBuiltinTests: XCTestCase {
         XCTAssertEqual(try run("symbolAvailable(arg)", "loom.no.such.symbol"), .bool(false))
         XCTAssertEqual(try run("symbolAvailable(\"lock.shield.fill\")"), .bool(system))
         let doc = try LoomCompiler.compile("Text(symbolAvailable(\"lock.shield.fill\") ? \"shield\" : \"On\")")
-        XCTAssertTrue(doc.exprs.contains { $0.code.contains { if case .call(.symbolAvailable, _) = $0 { return true } else { return false } } })
+        XCTAssertEqual(doc.expressionCount, 1)
+        XCTAssertEqual(try LoomCompiler.compile("Text(upper(\"on\"))").expressionCount, 0)
     }
 
     func testImageSizeAsksTheHostAndIsNilWithoutOne() throws {

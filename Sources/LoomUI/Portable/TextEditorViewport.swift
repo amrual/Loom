@@ -4,85 +4,62 @@ import LoomCore
 import LoomGeometry
 
 extension LoomTextEditor {
-    var textOriginY: CGFloat {
-        textInset.height - (scrollsWithinBounds ? scrollOffset : 0)
-    }
+    var textOriginY: CGFloat { textInset.height - scrollOffset }
 
     public var maximumScrollOffset: CGFloat {
         guard scrollsWithinBounds, let viewport else { return 0 }
         return max(0, contentSize.height - viewport.height)
     }
 
-    public func scroll(to offset: CGFloat) {
-        stopBounce()
-        setScrollOffset(min(max(0, offset), maximumScrollOffset))
-    }
-
-    func setScrollOffset(_ value: CGFloat) {
-        guard value != scrollOffset else { return }
-        scrollOffset = value
-        reportAttachmentFrames()
-        refresh()
-        onScrollOffsetChange?(value)
-    }
-
-    func clampScrollOffset() {
-        guard bounceTimer == nil else { return }
-        setScrollOffset(min(max(0, scrollOffset), maximumScrollOffset))
-    }
+    public func scroll(to offset: CGFloat) { scroll(.scroll, value: offset) }
 
     public func revealCaret() {
         guard viewport != nil else { return }
         let rect = caretRect(at: head)
-        if let revealHandler, revealHandler(rect) { return }
-        if scrollsWithinBounds { return revealWithinBounds(rect) }
-        revealInEnclosingView(rect)
-    }
-
-    func revealWithinBounds(_ rect: CGRect) {
-        guard let viewport else { return }
-        if rect.minY < 0 {
-            scroll(to: scrollOffset + rect.minY)
-        } else if rect.maxY > viewport.height {
-            scroll(to: scrollOffset + min(rect.maxY - viewport.height, rect.minY))
-        }
-    }
-
-    func autoscrollWithinBounds(toward point: CGPoint) {
-        guard scrollsWithinBounds, let viewport, maximumScrollOffset > 0, point.y.isFinite else { return }
-        let (start, end): (CGFloat, CGFloat) = viewport.height < 0 ? (viewport.height, 0) : (0, viewport.height), past = point.y < start ? point.y - start : max(0, point.y - end)
-        if past != 0 { scroll(to: scrollOffset + min(24, max(-24, past))) }
+        if revealHandler?(rect) == true { return }
+        if scrollsWithinBounds { scroll(.reveal, value: rect.minY, bottom: rect.maxY) }
+        else { revealInEnclosingView(rect) }
     }
 
     func handleScrollWheel(_ event: LoomInputEvent) -> Bool {
-        guard scrollsWithinBounds else { return false }
-        let phase = UInt64(event.eventPhase.rawValue), momentum = UInt64(event.eventMomentum.rawValue)
-        let maximum = maximumScrollOffset
-        let unit = phase == 0 && momentum == 0 && !event.hasPreciseScrollingDeltas ? lines.typedHeight : 1
-        let step = loom_editor_wheel(lines.session, scrollOffset, maximum, event.scrollingDeltaY * unit, phase, momentum, bounceTimer != nil)
-        guard step.handled else { return false }
-        if step.stop { stopBounce() }
-        setScrollOffset(step.offset)
-        if step.recovery.isFinite { bounceBack(to: step.recovery) }
-        return true
+        scroll(.wheel, value: event.scrollingDeltaY, event: event)
     }
 
-    private func bounceBack(to target: CGFloat) {
-        stopBounce()
-        let from = scrollOffset
-        let start = ProcessInfo.processInfo.systemUptime
-        let duration = scrollBounceDuration
-        guard duration > 0 else { return setScrollOffset(target) }
-        bounceTimer = startTimer(interval: 1.0 / 60) { editor in
-            let progress = min(1, (ProcessInfo.processInfo.systemUptime - start) / duration)
-            let eased = 1 - pow(1 - progress, 3)
-            editor.setScrollOffset(from + (target - from) * CGFloat(eased))
-            if progress >= 1 { editor.stopBounce() }
+    @discardableResult
+    func scroll(_ action: LoomEditorScrollAction, value: CGFloat = 0, bottom: CGFloat = 0, event: LoomInputEvent? = nil) -> Bool {
+        guard scrollsWithinBounds || action == .reset || action == .stop else { return false }
+        var input = LoomEditorViewport()
+        input.action = action
+        if action != .tick && action != .stop && action != .reset, let viewport {
+            input.content = contentSize.height
+            input.height = viewport.height
         }
-    }
-
-    func stopBounce() {
-        bounceTimer?.invalidate()
-        bounceTimer = nil
+        input.value = value
+        input.bottom = bottom
+        if let event {
+            input.phase = UInt64(event.eventPhase.rawValue)
+            input.momentum = UInt64(event.eventMomentum.rawValue)
+            input.unit = input.phase != 0 || input.momentum != 0 || event.hasPreciseScrollingDeltas ? 1 : lines.typedHeight
+            input.duration = scrollBounceDuration
+        }
+        if action == .tick || event != nil { input.time = ProcessInfo.processInfo.systemUptime }
+        let step = loom_editor_wheel(lines.session, input)
+        if step.stop || step.recovery.isFinite {
+            bounceTimer?.invalidate()
+            bounceTimer = nil
+        }
+        if step.handled && step.recovery.isFinite {
+            bounceTimer = startTimer(interval: 1.0 / 60) { $0.scroll(.tick) }
+        }
+        if action == .reset {
+            scrollOffset = step.offset
+            refresh()
+        } else if step.offset != scrollOffset {
+            scrollOffset = step.offset
+            reportAttachmentFrames()
+            refresh()
+            onScrollOffsetChange?(step.offset)
+        }
+        return step.handled
     }
 }

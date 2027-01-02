@@ -32,28 +32,28 @@ final class FlightRegistryTests: XCTestCase {
         LoomFlightLaunch(id: id, frame: CGRect(x: 0, y: 0, width: 10, height: 10), conceals: conceals)
     }
 
-    private func page(_ layout: String) throws -> (LoomTestPage, LoomRustSession) {
+    private func page(_ layout: String) throws -> LoomRustSession {
         let document = try LoomCompiler.compile("state got = []\n" + layout)
-        let host = try XCTUnwrap(LoomHeadlessPage.start(document: document, trust: .app))
-        let page = try XCTUnwrap(host.pageSession)
+        let page = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
         XCTAssertTrue(page.render([200, 300, 7, 1, 1, 0, 1, 0], []))
-        return (host, page)
+        XCTAssertTrue(page.adoptFrames(page))
+        return page
     }
 
     private func arrival(_ record: LoomFlightRecord, shifted: Bool = false) throws -> LoomRecord {
-        let (host, page) = try page("""
+        let page = try page("""
         ZStack(alignment: .topLeading) { Rect().frame(width: 5, height: 5).flightTarget("send").onFlight { got = landing } }.fillWidth().fillHeight()
         """)
         let shift: CGFloat = shifted ? 10 : 0
         _ = record.deliver(to: page, since: 7, visible: CGRect(x: 0, y: 0, width: 200, height: 300),
                            rect: { $0.offsetBy(dx: shift, dy: 2 * shift) }, point: { CGPoint(x: $0.x + shift, y: $0.y + 2 * shift) })
-        return try LoomRecordFields(host.value(of: "got")).record
+        return try LoomRecordFields(page.value(of: "got")).record
     }
 
     func testAFlightIsPendingThenLandingInItsOwnWindow() {
         var registry = LoomFlightRegistry<Landing>()
         let other = Window()
-        let record = registry.launch(launch(), in: window, known: [])
+        let record = registry.launch(launch(), in: window)
         XCTAssertTrue(registry.isPending("send", in: window))
         XCTAssertFalse(registry.isPending("send", in: other) || registry.isPending("other", in: window) || registry.isLanding("send", in: window))
         XCTAssertFalse(registry.usesOverlay(of: window))
@@ -69,15 +69,15 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertTrue(registry.finish(landing))
         XCTAssertFalse(registry.finish(landing))
         XCTAssertTrue(registry.isEmpty)
-        XCTAssertNotEqual(registry.launch(launch(), in: window, known: []).ghost, record.ghost)
+        XCTAssertNotEqual(registry.launch(launch(), in: window).ghost, record.ghost)
     }
 
     func testAConcealedSourceShowsAfterItsLastFlight() {
         var registry = LoomFlightRegistry<Landing>()
         let source = PlainHostLayer()
-        let first = registry.launch(launch(conceals: source), in: window, known: [])
-        let second = registry.launch(launch("copy", conceals: source), in: window, known: [])
-        let plain = registry.launch(launch("plain"), in: window, known: [])
+        let first = registry.launch(launch(conceals: source), in: window)
+        let second = registry.launch(launch("copy", conceals: source), in: window)
+        let plain = registry.launch(launch("plain"), in: window)
         registry.take(plain)
         XCTAssertNil(registry.revealed(by: plain))
         registry.take(second)
@@ -100,7 +100,7 @@ final class FlightRegistryTests: XCTestCase {
         launch.snapshot = LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 0, 0])
         #endif
         let snapshot = try XCTUnwrap(launch.snapshot)
-        let record = registry.launch(launch, in: window, known: [], at: 7)
+        let record = registry.launch(launch, in: window, at: 7)
         XCTAssertTrue(registry.snapshot(named: record.ghost) === snapshot)
         XCTAssertNil(registry.snapshot(named: "loom.flight:99") ?? registry.snapshot(named: "loom.flight:") ?? registry.snapshot(named: String(record.serial)))
         registry.take(record)
@@ -124,7 +124,7 @@ final class FlightRegistryTests: XCTestCase {
         var launch = launch()
         launch.anchors = ["text": CGPoint(x: 1, y: 2)]
         launch.timeout = 2
-        let plain = registry.launch(launch, in: window, known: [], at: 7)
+        let plain = registry.launch(launch, in: window, at: 7)
         let first = try arrival(plain, shifted: true)
         let frame: Value = .record(["x": .double(10), "y": .double(20), "w": .double(10), "h": .double(10)])
         XCTAssertEqual(["x", "y", "w", "h"].map { first[$0]?.asDouble }, [10, 20, 10, 10])
@@ -133,7 +133,7 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertEqual([anchor["x"]?.asDouble, anchor["y"]?.asDouble], [11, 22])
         XCTAssertEqual(plain.standInEnd(since: 7, hold: 0.5), 9.5)
         launch.snapshotFrame = CGRect(x: -1, y: -1, width: 12, height: 12)
-        let snapshot = try LoomRecordFields(arrival(registry.launch(launch, in: window, known: [], at: 7), shifted: true)["snapshot"])
+        let snapshot = try LoomRecordFields(arrival(registry.launch(launch, in: window, at: 7), shifted: true)["snapshot"])
         XCTAssertEqual(["x", "y", "w", "h"].map { snapshot[$0]?.asDouble }, [9, 19, 12, 12])
     }
 
@@ -163,7 +163,7 @@ final class FlightRegistryTests: XCTestCase {
     }
 
     func testTheSourceIsTheRootOrTheFirstRenderedMatch() throws {
-        let (host, page) = try page("""
+        let page = try page("""
         VStack {
             Rect().frame(width: 10, height: 10).flightSource("send").hidden(true)
             Rect().frame(width: 10, height: 10).flightSource("send").id("first")
@@ -171,13 +171,13 @@ final class FlightRegistryTests: XCTestCase {
         }.flightSource("page")
         """)
         XCTAssertNotNil(page.handle)
-        XCTAssertTrue(page.flightPart("flightSource", "page", in: host.root)?.0 === host.root)
-        XCTAssertEqual(page.flightPart("flightSource", "send", in: host.root)?.0.style.id, "first")
-        XCTAssertNil(page.flightPart("flightSource", "none", in: host.root))
+        XCTAssertTrue(page.flightPart("flightSource", "page", in: page.root)?.0 === page.root)
+        XCTAssertEqual(page.flightPart("flightSource", "send", in: page.root)?.0.style.id, "first")
+        XCTAssertNil(page.flightPart("flightSource", "none", in: page.root))
     }
 
     func testOnlyNewWholeTargetsCatchAFlight() throws {
-        let (host, page) = try page("""
+        let page = try page("""
         state fresh = false
         state top = 81
         state height = 20
@@ -193,29 +193,29 @@ final class FlightRegistryTests: XCTestCase {
         }.fillWidth().fillHeight()
         """)
         var registry = LoomFlightRegistry<Landing>()
-        let record = registry.launch(launch(), in: window, known: [], at: 7)
+        let record = registry.launch(launch(), in: window, at: 7)
         let visible = CGRect(x: 0, y: 0, width: 50, height: 100)
         guard case let .landed(silent)? = record.deliver(to: page, since: 7, visible: visible, rect: { $0 }, point: { $0 }) else { return XCTFail("no receipt for target without handler") }
         XCTAssertEqual(silent.count, 1)
-        XCTAssertEqual(host.value(of: "got")?.asList, [])
+        XCTAssertEqual(page.value(of: "got")?.asList, [])
         record.rememberTargets(in: page)
-        host.set("fresh", .bool(true))
+        page.set("fresh", .bool(true))
         func caught() -> [Value]? {
-            host.set("got", [])
+            page.set("got", [])
             XCTAssertTrue(page.render([200, 300, 7, 1, 1, 0, 1, 0], []))
             _ = record.deliver(to: page, since: 7, visible: visible, rect: { $0 }, point: { $0 })
-            return host.value(of: "got")?.asList
+            return page.value(of: "got")?.asList
         }
         XCTAssertEqual(caught(), ["a", "b"])
         var known = try XCTUnwrap(page.handle?.observe([.string("flightKnown"), "send"]))
         XCTAssertNotNil(known.slice(4 * 8))
         XCTAssertTrue(known.isAtEnd)
-        host.set("top", 82)
+        page.set("top", 82)
         XCTAssertEqual(caught(), [])
-        host.set("top", 30)
-        host.set("height", 0)
+        page.set("top", 30)
+        page.set("height", 0)
         XCTAssertEqual(caught(), [])
-        host.set("removed", .bool(true))
+        page.set("removed", .bool(true))
         XCTAssertEqual(caught(), ["a"])
     }
 
@@ -226,14 +226,14 @@ final class FlightRegistryTests: XCTestCase {
         launch.frame = CGRect(x: 10, y: 200, width: 60, height: 20)
         launch.snapshotFrame = CGRect(x: 8, y: 198, width: 64, height: 24)
         launch.anchors = ["text": CGPoint(x: 20, y: 205)]
-        let (receiver, page) = try page("""
+        let page = try page("""
         ZStack(alignment: .topLeading) {
             ZStack { Rect().frame(width: 40, height: 30).flightTarget("send", content: [4, 5, 20, 10]) }.frame(width: 40, height: 30).margin(leading: 100, top: 50).onFlight { got.append(landing) }
             Rect().frame(width: 40, height: 30).margin(leading: 100, top: 90).flightTarget("send").onFlight { got.append(landing) }
         }.fillWidth().fillHeight()
         """)
-        _ = registry.launch(launch, in: window, known: [], at: 7).deliver(to: page, since: 7, visible: CGRect(x: 0, y: 0, width: 200, height: 300), rect: { $0 }, point: { $0 })
-        let arrivals = try XCTUnwrap(receiver.value(of: "got")?.asList)
+        _ = registry.launch(launch, in: window, at: 7).deliver(to: page, since: 7, visible: CGRect(x: 0, y: 0, width: 200, height: 300), rect: { $0 }, point: { $0 })
+        let arrivals = try XCTUnwrap(page.value(of: "got")?.asList)
         XCTAssertEqual(arrivals.count, 2)
         func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> Value {
             .record(LoomRecord(["x": .double(x), "y": .double(y), "w": .double(w), "h": .double(h)]))
@@ -252,7 +252,7 @@ final class FlightRegistryTests: XCTestCase {
     }
 
     func testPrepareValidatesSourceVisibilityAndFrame() throws {
-        let (host, page) = try page("""
+        let page = try page("""
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 20, height: 10).hidden(true).flightSource("send")
             Rect().frame(width: 20, height: 10).margin(leading: 4, top: 6).flightSource("send").id("shown")
@@ -261,16 +261,16 @@ final class FlightRegistryTests: XCTestCase {
             Rect().frame(width: 20, height: 10).flightTarget("receive")
         }.fillWidth().fillHeight()
         """)
-        let prepared = try XCTUnwrap(page.flightPart("flightSource", "send", in: host.root))
+        let prepared = try XCTUnwrap(page.flightPart("flightSource", "send", in: page.root))
         XCTAssertEqual(prepared.0.style.id, "shown")
         XCTAssertEqual(prepared.1, CGRect(x: 4, y: 6, width: 20, height: 10))
-        XCTAssertNil(page.flightPart("flightSource", "empty", in: host.root))
-        XCTAssertNil(page.flightPart("flightSource", "missing", in: host.root))
+        XCTAssertNil(page.flightPart("flightSource", "empty", in: page.root))
+        XCTAssertNil(page.flightPart("flightSource", "missing", in: page.root))
         var registry = LoomFlightRegistry<Landing>()
-        let record = registry.launch(launch("receive"), in: window, known: [], at: 7)
+        let record = registry.launch(launch("receive"), in: window, at: 7)
         guard case let .landed(holds)? = record.deliver(to: page, since: 7, visible: CGRect(x: 0, y: 0, width: 200, height: 300), rect: { $0 }, point: { $0 }) else { return XCTFail("the two targets must land") }
         XCTAssertEqual(holds.count, 2)
-        XCTAssertEqual(host.value(of: "got")?.asList, ["row"])
+        XCTAssertEqual(page.value(of: "got")?.asList, ["row"])
     }
 
     #if LOOM_PORTABLE

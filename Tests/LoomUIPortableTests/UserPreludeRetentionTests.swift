@@ -172,9 +172,7 @@ extension UserPreludeTests {
         let copy = document
         XCTAssertTrue(copy.identityToken === document.identityToken)
         XCTAssertEqual(LoomThemeImages.names(in: copy), ["icon.one", "icon.two"])
-        guard let index = document.nodes.firstIndex(where: { node in node.props.contains { $0.value == .constant(.string("icon.two")) } }),
-              let prop = document.nodes[index].props.firstIndex(where: { $0.value == .constant(.string("icon.two")) }) else { return XCTFail("no image") }
-        document.nodes[index].props[prop].value = .constant(.string("icon.three"))
+        document = try LoomCompiler.compile("VStack { Image(\"icon.one\")\nImage(\"icon.three\") }", trust: .app)
         XCTAssertFalse(copy.identityToken === document.identityToken)
         XCTAssertEqual(LoomThemeImages.names(in: document), ["icon.one", "icon.three"], "a changed document scans again")
     }

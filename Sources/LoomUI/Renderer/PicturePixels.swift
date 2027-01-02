@@ -63,7 +63,7 @@ final class PicturePixels: LoomEditorPictureBackend, LoomInkBackend, LoomContext
     private func textPicture(_ steps: [Value], _ width: Int, _ height: Int, _ scale: CGFloat) -> LoomPixelImage? {
         guard width > 0, height > 0, scale.isFinite, scale > 0 else { return nil }
         let size = CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale), w = Value.double(Double(size.width)), h = Value.double(Double(size.height))
-        let page = LoomContextInk(document: LoomPlans.textPicture)
+        let page = LoomPictureDrawing.Page(document: LoomPlans.textPicture)
         page.prepare(state: ["width": w, "height": h], size: size, theme: .light)
         let packet = Value.list([.string("ink:label"), .int(0), .int(0), w, h, .null, .int(1), .list(steps)])
         guard page.scene.session?.handle?.observe([.string("hostTextLayouts"), .list([packet])]) != nil else { return nil }

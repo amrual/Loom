@@ -24,6 +24,7 @@ pub(crate) const STYLED_TEXT: u32 = 1 << 13;
 pub(crate) const HIDES_TEXT: u32 = 1 << 14;
 pub(crate) const HOLDS_MODEL: u32 = 1 << 15;
 pub(crate) const HIDES_LOOSE_TEXT: u32 = 1 << 16;
+pub(crate) const HOLDS_FIELDS: u32 = 1 << 24;
 
 /// What the properties of one node say, before the kind of the node is looked at.
 const TIP: u32 = 1 << 17;
@@ -162,7 +163,10 @@ pub(crate) fn nodes(document: &Document<'_>) -> Vec<u32> {
                 .fold(0, |found, property| {
                     found | BY_KEY.get(usize::from(property.key)).copied().unwrap_or(0)
                 });
-            let shape = rows_and_scrolling(document, node);
+            let mut shape = rows_and_scrolling(document, node);
+            if Kind::from_code(node.kind).is_some_and(Kind::is_input) {
+                shape |= HOLDS_FIELDS;
+            }
             marked |= found | shape;
             let mut facts = shape
                 | found & (ANIMATES | MATCHES_GEOMETRY | TIMED | CUBE | TILTS | TIP);
@@ -196,7 +200,7 @@ pub(crate) fn nodes(document: &Document<'_>) -> Vec<u32> {
             facts
         })
         .collect();
-    if marked & (TIP | SCROLLS) != 0 {
+    if marked & (TIP | SCROLLS | HOLDS_FIELDS) != 0 {
         mark_above(document, &mut facts);
     }
     for fact in &mut facts {
@@ -221,14 +225,14 @@ fn mark_above(document: &Document<'_>, facts: &mut [u32]) {
     }
     let above = |at: usize| Some(parents[at]).filter(|&parent| parent != NONE).map(|parent| parent as usize);
     for i in 0..facts.len() {
-        if facts[i] & (TIP | SCROLLS) == 0 {
+        if facts[i] & (TIP | SCROLLS | HOLDS_FIELDS) == 0 {
             continue;
         }
         // A tooltip counts only on a node that the page shows: one below the root.
         if facts[i] & TIP != 0 && (i == root || above(i).is_some()) {
             facts[i] |= HOLDS_TOOLTIP;
         }
-        for (mark, holds) in [(SCROLLS, HOLDS_SCROLLS), (HOLDS_TOOLTIP, HOLDS_TOOLTIP)] {
+        for (mark, holds) in [(SCROLLS, HOLDS_SCROLLS), (HOLDS_FIELDS, HOLDS_FIELDS), (HOLDS_TOOLTIP, HOLDS_TOOLTIP)] {
             let mut at = i;
             while facts[i] & mark != 0
                 && let Some(parent) = above(at).filter(|&parent| facts[parent] & holds == 0)

@@ -14,6 +14,14 @@ final class FocusableOptOutTests: LoomUITestCase {
 
     private func tab(_ view: LoomMacPageView) { XCTAssertTrue(view.automationKey("tab")) }
 
+    private func tabLabels(_ view: LoomMacPageView, count: Int) throws -> [String?] {
+        _ = view.accessibilityChildren()
+        return try (0..<count).map { _ in
+            tab(view)
+            return try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement).accessibilityLabel()
+        }
+    }
+
     func testAScreenReaderHearsAndPressesTheFocusedControlInsideARow() throws {
         let view = try makeView("""
         state log = []
@@ -71,11 +79,7 @@ final class FocusableOptOutTests: LoomUITestCase {
         tab(view)
         XCTAssertEqual(view.spokenParts.values.first { $0.rustItem?.focused == true }?.accessibilityLabel(), LoomMacPageView.readsSensitive() ? "Anna" : nil)
         view.send([.int(16), .int(-1)])
-        _ = view.accessibilityChildren()
-        let told = try (0..<4).map { _ in
-            tab(view)
-            return try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement).accessibilityLabel()
-        }
+        let told = try tabLabels(view, count: 4)
         XCTAssertEqual(told, ["Anna", "Accept", "Last", "Anna"])
         let current = try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement)
         current.setAccessibilityFocused(true)
@@ -93,11 +97,7 @@ final class FocusableOptOutTests: LoomUITestCase {
         }
         """)
         view.window?.makeFirstResponder(view)
-        _ = view.accessibilityChildren()
-        let told = try (0..<30).map { _ in
-            tab(view)
-            return try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement).accessibilityLabel()
-        }
+        let told = try tabLabels(view, count: 30)
         XCTAssertEqual(told, (0..<15).flatMap { ["Row \($0)", "Open \($0)"] })
     }
 
@@ -106,11 +106,7 @@ final class FocusableOptOutTests: LoomUITestCase {
         HStack { Text("Anna"); Button("Accept") { }; TextField("Note", text: $text) }.onTap { }
         """)
         view.window?.makeFirstResponder(view)
-        _ = view.accessibilityChildren()
-        let told = try (0..<2).map { _ in
-            tab(view)
-            return try XCTUnwrap(view.accessibilityFocusedUIElement as? LoomAccessibilityElement).accessibilityLabel()
-        }
+        let told = try tabLabels(view, count: 2)
         tab(view)
         XCTAssertEqual((view.accessibilityFocusedUIElement as? LoomAccessibilityElement)?.accessibilityRole(), .textField)
         XCTAssertTrue(view.window?.firstResponder === view && view.isEditable)

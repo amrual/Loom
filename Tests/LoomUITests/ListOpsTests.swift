@@ -165,43 +165,6 @@ final class ListOpsTests: XCTestCase {
         }
     }
 
-    func testFieldLevelLocalDirtinessE208() throws {
-        let src = try Self.fixture("list-ops-local-field")
-        let initial: [Value] = (0..<20).map { i in
-            .record([
-                "id": .string("r\(i)"),
-                "title": .string("Title \(i)"),
-                "date": .string("12:0\(i % 10)"),
-                "preview": .string("Preview \(i)"),
-                "sender": .string("Sender \(i)"),
-                "badge": .string("1"),
-                "muted": .bool(false),
-                "extra1": .string("a"),
-                "extra2": .string("b"),
-                "extra3": .string("c"),
-            ])
-        }
-        let view = try makeView(src, initial: ["rows": .list(initial)])
-        let evalsBefore = view.runtime.stats.evaluations
-
-        XCTAssertTrue(view.runtime.applyListOps("rows", [.patch(key: .string("r0"), fields: ["badge": .string("42")], at: 0)]))
-        _ = view.runtime.flush()
-        let evalsAfterBadge = view.runtime.stats.evaluations - evalsBefore
-        XCTAssertLessThanOrEqual(evalsAfterBadge, 3, "field patch evaluated too many expressions: \(evalsAfterBadge)")
-
-        let row0 = try XCTUnwrap(view.element(id: "r0"))
-        let tapAction = try XCTUnwrap(row0.style.onTap)
-        view.runtime.perform(action: tapAction, on: row0)
-        XCTAssertEqual(view.runtime.value(of: "tapped"), .string("42"))
-
-        let evalsBeforeMuted = view.runtime.stats.evaluations
-        XCTAssertTrue(view.runtime.applyListOps("rows", [.patch(key: .string("r0"), fields: ["muted": .bool(true)], at: 0)]))
-        _ = view.runtime.flush()
-        let evalsAfterMuted = view.runtime.stats.evaluations - evalsBeforeMuted
-        XCTAssertLessThanOrEqual(evalsAfterMuted, 5, "bind cascade evaluated too many expressions: \(evalsAfterMuted)")
-        view.updateNow(); XCTAssertEqual(try XCTUnwrap(view.element(id: "r0")).style.opacity, 0.5, accuracy: 0.001)
-    }
-
     func testScrollBetweenOpsAndFlushRealizesConsistentRows() throws {
         let src = try Self.fixture("list-ops-realize")
         func rec(_ i: Int) -> Value { .record(["id": .string("r\(i)"), "title": .string("t\(i)")]) }

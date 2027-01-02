@@ -35,7 +35,7 @@ final class PortablePresentationHostTests: HeldMotionTestCase {
     private func view(_ source: String = scene, _ frame: CGRect = CGRect(x: 10, y: 20, width: 300, height: 200)) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, media: { [unowned self] element, _ in
             let box = Box(LoomHostView(frame: .zero), opacity: true)
-            controls[element.style.image] = box
+            controls[element.image] = box
             return box
         }, trust: .app)
         window.root.addSubview(view)

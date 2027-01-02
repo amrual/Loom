@@ -36,6 +36,9 @@ impl Kind {
             Self::Import => 2,
         }
     }
+    pub(super) fn is_value(self) -> bool {
+        matches!(self, Self::State | Self::Constant | Self::Parameter | Self::Local)
+    }
     fn keyword(word: &str) -> Option<Self> {
         Some(match word {
             "component" => Self::Component,
@@ -75,13 +78,28 @@ pub(super) enum Qualification {
     Call,
     ViewOrType,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Annotation {
+    Declared,
+    Decode,
+    DecodeOwner,
+    DecodeInput,
+}
 pub struct Reference {
     pub name: String,
     pub range: Range<usize>,
     pub owner: Option<String>,
     pub(super) qualification: Qualification,
     next: Option<&'static str>,
-    type_annotation: bool,
+    pub(super) annotation: Option<Annotation>,
+}
+impl Reference {
+    fn accepts(&self, kind: Kind) -> bool {
+        !matches!(
+            (self.next, kind),
+            (Some("." | "?."), Kind::Function) | (Some("("), Kind::Enum)
+        )
+    }
 }
 #[derive(Default)]
 pub struct Names {
@@ -188,7 +206,7 @@ struct Scan {
     blocks: Vec<(usize, usize)>,
     declared: HashSet<usize>,
     grammar: HashSet<usize>,
-    type_annotations: HashSet<usize>,
+    type_annotations: HashMap<usize, Annotation>,
     components: HashSet<String>,
     libraries: HashSet<String>,
     fields: Vec<Range<usize>>,
@@ -219,7 +237,7 @@ impl Scan {
             blocks: vec![],
             declared: HashSet::new(),
             grammar: HashSet::new(),
-            type_annotations: HashSet::new(),
+            type_annotations: HashMap::new(),
             components: HashSet::new(),
             libraries: HashSet::new(),
             fields: vec![],
@@ -545,7 +563,7 @@ impl Scan {
             range,
             owner: None,
             qualification: Qualification::Event,
-            type_annotation: false,
+            annotation: None,
             next: None,
         })
     }
@@ -608,16 +626,112 @@ impl Scan {
         }
         for i in first..=last {
             if self.word(i).is_some() {
-                self.type_annotations.insert(i);
+                self.type_annotations.insert(i, Annotation::Declared);
             }
         }
         last + 1 + usize::from(self.symbol(last + 1) == Some("?"))
+    }
+    fn decode_method(&self, i: usize, aliases: &HashSet<String>) -> bool {
+        let Some(mut at) = i.checked_sub(2) else {
+            return false;
+        };
+        if self.word(at).is_some_and(|w| aliases.contains(canonical(w).as_ref())) {
+            return false;
+        }
+        loop {
+            if self.symbol(at) == Some(")") {
+                let Some(open) = self.partners[at] else {
+                    return false;
+                };
+                if self.word(open.wrapping_sub(1)).is_some() && !self.starts_expression(open) {
+                    return true;
+                }
+                at -= 1;
+            } else if at >= 2 && self.symbol(at - 1) == Some(".") {
+                at -= 2;
+            } else {
+                break;
+            }
+        }
+        match self.pieces[at].kind {
+            TokenKind::Ident(_) => self
+                .names
+                .call_at(self.pieces[at].range.start)
+                .and_then(|r| self.names.resolve(r))
+                .is_some_and(|d| d.kind.is_value()),
+            TokenKind::String(_) | TokenKind::Symbol("]") => true,
+            _ => false,
+        }
+    }
+    fn decode_type(&mut self, open: usize, method: bool) {
+        let close = self.close(open);
+        let mut start = open + 1;
+        if !method {
+            let comma = self.ends[start];
+            if comma >= close || self.symbol(comma) != Some(",") {
+                return;
+            }
+            start = comma + 1;
+        }
+        if self.word(start).is_some() && self.symbol(start + 1) == Some(":") {
+            start += 2;
+        }
+        let mut end = close - usize::from(self.symbol(close - 1) == Some(","));
+        let mut member = None;
+        while start < end {
+            if self.symbol(start) == Some("(") && self.partners[start] == Some(end - 1) {
+                start += 1;
+                end -= 1;
+            } else if member.is_none()
+                && end >= start + 3
+                && self.symbol(end - 2) == Some(".")
+                && self.word(end - 1).is_some()
+            {
+                member = Some(end - 1);
+                end -= 2;
+            } else {
+                break;
+            }
+        }
+        if start + 1 == end && self.word(start).is_some() {
+            if let Some(field) = member {
+                self.type_annotations.insert(field, Annotation::Declared);
+                self.type_annotations.insert(start, Annotation::DecodeOwner);
+            } else {
+                self.type_annotations.insert(start, Annotation::Decode);
+            }
+        }
     }
     fn scoped(&mut self, indices: Vec<usize>, kind: Kind, start: usize, last: usize) {
         let scope = self.scope(start, last);
         for i in indices {
             self.declare(i, kind, self.pieces[i].range.clone(), Some(scope.clone()))
         }
+    }
+    fn starts_expression(&self, i: usize) -> bool {
+        matches!(
+            self.word(i.wrapping_sub(1)),
+            Some("return" | "if" | "in" | "key" | "id" | "await")
+        ) && self.symbol(i.wrapping_sub(2)) != Some(".")
+    }
+    fn after_name(&self, i: usize, qualified: bool) -> Option<&'static str> {
+        let next = self.symbol(i + 1);
+        if next != Some(")") {
+            return next;
+        }
+        let mut start = if qualified { i.saturating_sub(2) } else { i };
+        let mut end = i + 1;
+        while let Some(open) = start.checked_sub(1)
+            && self.symbol(open) == Some("(")
+            && self.partners[open] == Some(end)
+            && (self.word(open.wrapping_sub(1)).is_none() || self.starts_expression(open))
+        {
+            start = open;
+            end += 1;
+        }
+        self.symbol(end)
+            .filter(|s| matches!(*s, "." | "?."))
+            .or(next)
     }
     fn qualification(&self, i: usize, type_annotation: bool) -> Qualification {
         match self.symbol(i + 1) {
@@ -630,12 +744,7 @@ impl Scan {
         }
         let view = match self.symbol(i.wrapping_sub(1)) {
             Some("{" | "}" | ")" | "]") => true,
-            None if i > 0 => {
-                !matches!(
-                    self.word(i - 1),
-                    Some("return" | "if" | "in" | "key" | "id" | "await")
-                ) || self.symbol(i.wrapping_sub(2)) == Some(".")
-            }
+            None if i > 0 => !self.starts_expression(i),
             _ => false,
         };
         if type_annotation || view {
@@ -695,16 +804,6 @@ impl Scan {
                     self.scoped(found, Kind::Parameter, i, close)
                 }
                 continue;
-            }
-            if self.symbol(i) == Some(",")
-                && (self.symbol(i + 2) == Some(".") || self.symbol(i + 1) == Some("("))
-                && self.callee(i).and_then(|at| self.word(at)) == Some("jsonDecode")
-            {
-                let mut start = i + 1;
-                while self.symbol(start) == Some("(") {
-                    start += 1;
-                }
-                self.type_annotation(start);
             }
             if i > 0 && self.symbol(i) == Some("=>") {
                 let open = self.partners[i - 1].filter(|_| self.symbol(i - 1) == Some(")"));
@@ -942,7 +1041,14 @@ impl Scan {
             let range = self.pieces[i].range.clone();
             let prev = self.symbol(i.wrapping_sub(1));
             let in_fields = self.fields.get(field).is_some_and(|r| r.contains(&i));
-            let type_annotation = in_fields || self.type_annotations.contains(&i);
+            let mut annotation = if in_fields {
+                Some(Annotation::Declared)
+            } else {
+                self.type_annotations.get(&i).copied()
+            };
+            let type_annotation = annotation.is_some();
+            let decode = word == "jsonDecode" && self.symbol(i + 1) == Some("(");
+            let method = decode && prev == Some(".") && self.decode_method(i, &aliases);
             let mut owner = None;
             if !self.declared.contains(&range.start) {
                 if self.grammar.contains(&i) {
@@ -961,8 +1067,7 @@ impl Scan {
                 }
                 if !type_annotation
                     && self.symbol(i + 1) == Some(":")
-                    && (matches!(prev, Some("(" | "," | "{"))
-                        || prev == Some("[") && !word.starts_with(char::is_uppercase))
+                    && matches!(prev, Some("(" | "," | "{" | "["))
                 {
                     if matches!(prev, Some("(" | ","))
                         && let Some(callee) = self.callee(i)
@@ -975,13 +1080,13 @@ impl Scan {
                                 owner: None,
                                 qualification: Qualification::Bare,
                                 next: Some(":"),
-                                type_annotation: false,
+                                annotation: None,
                             },
                         ));
                     }
                     continue;
                 }
-                if matches!(prev, Some("." | "?.")) {
+                if !method && matches!(prev, Some("." | "?.")) {
                     if prev != Some(".")
                         || matches!(self.symbol(i.wrapping_sub(3)), Some("." | "?."))
                     {
@@ -990,38 +1095,55 @@ impl Scan {
                     let Some(base) = self.names.references.last() else {
                         continue;
                     };
-                    if i < 2 || base.range != self.pieces[i - 2].range {
+                    if (i < 2 || base.range != self.pieces[i - 2].range)
+                        && !(annotation == Some(Annotation::Declared)
+                            && base.qualification == Qualification::ViewOrType
+                            && base.annotation.is_some())
+                    {
                         continue;
                     }
                     owner = Some(base.name.clone())
                 }
             }
-            let mut qualification = self.qualification(i, type_annotation);
-            let next = self.symbol(i + 1);
+            let (mut qualification, next) = if annotation == Some(Annotation::DecodeOwner) {
+                (Qualification::ViewOrType, Some("."))
+            } else {
+                (
+                    self.qualification(i, type_annotation),
+                    self.after_name(i, owner.is_some()),
+                )
+            };
             if let Some((span, inputs, drag)) = events.peek()
                 && span.contains(&i)
                 && (inputs.contains(&word) || *drag && word == "action")
                 && owner.is_none()
-                && !type_annotation
+                && annotation != Some(Annotation::Declared)
                 && next != Some("(")
                 && !(qualification == Qualification::Call && aliases.contains(word))
                 && !self
                     .names
                     .local_in(word, self.pieces[span.start].range.start, range.start)
             {
-                if !self.writes(i) && prev != Some("$") {
+                if type_annotation {
+                    annotation = Some(Annotation::DecodeInput);
+                } else if self.writes(i) || prev == Some("$") {
+                    qualification = Qualification::EventTarget;
+                } else {
                     continue;
                 }
-                qualification = Qualification::EventTarget;
             }
-            self.names.references.push(Reference {
+            let reference = Reference {
                 name: word.into(),
                 range,
                 owner,
                 qualification,
                 next,
-                type_annotation,
-            });
+                annotation,
+            };
+            if decode && reference.owner.is_none() && self.names.resolve(&reference).is_none() {
+                self.decode_type(i + 1, method);
+            }
+            self.names.references.push(reference);
         }
         self.names
     }
@@ -1076,13 +1198,18 @@ impl Names {
             .flat_map(|b| b.ordered(&b.scoped))
             .map(|i| &self.declarations[i])
     }
-    pub fn exported(&self, name: &str) -> Option<&Declaration> {
-        self.named(name)
-            .find(|d| d.depth == 0 && !matches!(d.kind, Kind::Handler | Kind::Import))
+    pub(super) fn exported(&self, r: &Reference) -> Option<&Declaration> {
+        self.named(&r.name).find(|d| {
+            d.depth == 0 && !matches!(d.kind, Kind::Handler | Kind::Import) && r.accepts(d.kind)
+        })
     }
-    pub(super) fn exported_for(&self, r: &Reference) -> Option<&Declaration> {
+    pub(super) fn exported_for(
+        &self,
+        r: &Reference,
+        type_annotation: bool,
+    ) -> Option<&Declaration> {
         let mut declarations = self.named(&r.name).filter(|d| d.depth == 0);
-        if r.type_annotation {
+        if type_annotation {
             return declarations.find(|d| matches!(d.kind, Kind::Type | Kind::Enum));
         }
         let is_call = r.next == Some("(");
@@ -1094,7 +1221,7 @@ impl Names {
                     matches!(d.kind, Kind::State | Kind::Constant)
                 }
             })
-            .or_else(|| self.exported(&r.name))
+            .or_else(|| self.exported(r))
     }
     fn local_in(&self, word: &str, start: usize, at: usize) -> bool {
         let Some(bindings) = self.indices.get(word) else {
@@ -1111,6 +1238,9 @@ impl Names {
             .any(|d| d.range.start == at || d.scope.contains(&at))
     }
     pub fn resolve(&self, r: &Reference) -> Option<&Declaration> {
+        self.binding(r, r.annotation.is_some())
+    }
+    pub(super) fn binding(&self, r: &Reference, type_annotation: bool) -> Option<&Declaration> {
         if r.qualification == Qualification::Event {
             return self.named(&r.name).find(|d| d.kind == Kind::Handler);
         }
@@ -1124,10 +1254,10 @@ impl Names {
         let is_built_in = || features::find(features::Kind::Function, &r.name).is_some();
         let fits = |d: &Declaration| match d.kind {
             Kind::Handler => false,
-            Kind::TypeParameter => r.type_annotation,
+            Kind::TypeParameter => type_annotation,
             Kind::Import => r.next == Some("."),
             Kind::Type | Kind::Enum => true,
-            _ if r.type_annotation => false,
+            _ if type_annotation => false,
             Kind::State | Kind::Constant => !is_call,
             Kind::Parameter | Kind::Local => !is_call || d.is_closure || !is_built_in(),
             _ => true,
@@ -1137,10 +1267,10 @@ impl Names {
             let is_behind = if is_call {
                 !is_function && !d.is_closure
             } else {
-                is_function || !r.type_annotation && matches!(d.kind, Kind::Type | Kind::Enum)
+                is_function || !type_annotation && matches!(d.kind, Kind::Type | Kind::Enum)
             };
             (
-                r.type_annotation && d.kind != Kind::TypeParameter,
+                type_annotation && d.kind != Kind::TypeParameter,
                 is_behind,
                 d.scope.len(),
             )
@@ -1156,6 +1286,7 @@ impl Names {
                 return Some(d);
             }
             if !fits(d)
+                || !r.accepts(d.kind)
                 || !d.scope.contains(&r.range.start)
                 || d.depth != 0 && d.range.start > r.range.start
                 || d.kind == Kind::Local

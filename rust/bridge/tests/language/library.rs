@@ -383,3 +383,62 @@ fn shown_words_keep_the_links_and_styles_of_the_letters_they_stand_for() {
     ];
     assert_eq!(library().ask("textRuns(_, _)", &["😀 @d 1:23 let x".into(), list(marks)]), list(expected));
 }
+
+#[test]
+fn spring_functions_and_keyframe_samples_match_the_analytic_curves() {
+    fn remaining(omega: f64, damping: f64, t: f64) -> f64 {
+        if damping >= 1. {
+            return (1. + omega * t) * (-omega * t).exp();
+        }
+        let turn = omega * (1. - damping * damping).sqrt();
+        (-damping * omega * t).exp() * ((turn * t).cos() + damping * omega / turn * (turn * t).sin())
+    }
+
+    fn impulse(omega: f64, damping: f64, t: f64) -> f64 {
+        let turn = omega * (1. - damping * damping).sqrt();
+        let peak = (turn / (damping * omega)).atan() / turn;
+        (-damping * omega * (t - peak)).exp() * (turn * t).sin() / (turn * peak).sin()
+    }
+
+    fn settled(omega: f64, damping: f64, distance: f64, tolerance: f64) -> f64 {
+        let step = 1. / 120.;
+        let mut time = 2.;
+        while time > 0. && distance * remaining(omega, damping, time).abs() <= tolerance {
+            time -= step;
+        }
+        (time + step).clamp(0., 2.)
+    }
+
+    let check = |actual: &Value, expected: f64| {
+        let value = actual.as_double().unwrap();
+        assert!((value - expected).abs() <= 1e-12, "{value} vs {expected}");
+    };
+    let mut library = library();
+    for (omega, damping) in [(21., 0.84), (22.5, 0.74), (19., 0.76), (21., 1.), (23.56, 1.), (18., 0.62), (20., 0.45)] {
+        for i in 0..=240 {
+            let t = f64::from(i) / 120.;
+            let args = [t, omega, damping].map(Value::Double);
+            check(&library.ask("motion.springRemaining(_, _, _)", &args), remaining(omega, damping, t));
+            if damping < 1. {
+                check(&library.ask("motion.springImpulse(_, _, _)", &args), impulse(omega, damping, t));
+            }
+        }
+        for (distance, tolerance) in [(0., 0.2), (1., 0.002), (520., 0.2), (37.5, 0.2)] {
+            let args = [distance, tolerance, omega, damping].map(Value::Double);
+            check(&library.ask("motion.springSettle(_, _, _, _)", &args), settled(omega, damping, distance, tolerance));
+        }
+    }
+    let page = Page::new(r#"import motion
+Rect().frame(width: 10, height: 10).keyframes(x: motion.springSamples(10, 20, 21, 0.84, 5, 0.4),
+    y: [motion.springSettle(600, 0.2, 22.5, 0.74), motion.springImpulse(0.05, 20, 0.45), motion.springRemaining(0.1, 23.56, 1)], duration: 1).id("a")"#);
+    let tracks = page.property(page.find("a").unwrap(), loom_compiler::PropKey::Keyframes).unwrap();
+    let values = |key| tracks.as_record().unwrap().get(key).unwrap().as_list().unwrap();
+    let x = values("x");
+    assert_eq!(x.len(), 5);
+    assert_eq!(x[4].as_double(), Some(20.));
+    check(&x[2], 20. - 10. * remaining(21., 0.84, 0.2));
+    let y = values("y");
+    check(&y[0], settled(22.5, 0.74, 600., 0.2));
+    check(&y[1], impulse(20., 0.45, 0.05));
+    check(&y[2], remaining(23.56, 1., 0.1));
+}

@@ -48,6 +48,31 @@ const LEGACY: [&str; 2] = if HOST_FOCUS {
     RENDERER
 };
 
+fn secret_code_fixture() -> u64 {
+    let id = hosted(include_str!("../../../../Tests/Fixtures/secret-code.loom"));
+    let handle = find::<PageHandle>(id).unwrap();
+    let mut guard = handle.lock().unwrap();
+    let live = guard.as_mut().unwrap();
+    let mut surface = live.surface;
+    surface.viewport = loom_runtime::layout::box_model::Size { width: 400., height: 100. };
+    surface.accessibility = true;
+    surface.reduces_motion = true;
+    surface.renders_frames = true;
+    perform(live, surface, &[], &[], Output::Advance).unwrap();
+    id
+}
+
+#[test]
+fn the_secret_modifier_names_the_code_field_but_not_its_plain_sibling() {
+    let id = secret_code_fixture();
+    crate::page::program::with_page(id, |page| {
+        let name = |id| page.secret_name(page.named_instance(id).unwrap() as usize);
+        assert_eq!(name("code").as_deref(), Some("code"));
+        assert_eq!(name("shown"), None);
+    }).unwrap();
+    assert!(crate::free(id));
+}
+
 #[test]
 fn a_finished_code_follows_its_field_when_on_change_moves_it() {
     let text_field = format!("if ready {{ {OTHER} }}");
@@ -126,4 +151,48 @@ fn a_return_in_a_moved_secret_text_field_still_submits_it_once() {
     let sent = crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[0]).unwrap().to_string()).unwrap();
     assert_eq!(sent, "submitted;");
     assert!(crate::free(id));
+}
+
+#[test]
+fn the_secret_code_page_reports_each_edit_length_but_keeps_the_digits_for_its_host() {
+    use Input::{Bool, Int, List, Record, Text};
+    install_field_host();
+    for (command, kind, parts) in [(12, "type", &["1", "2", "3", "4"][..]), (13, "paste", &["4321"][..])] {
+        let id = secret_code_fixture();
+        assert_eq!(type_field(id, Typed::Focus(Some(0), None)) & 1, 1);
+        let mut digits = String::new();
+        let mut lengths = Vec::new();
+        for &part in parts {
+            digits.push_str(part);
+            lengths.push(digits.len() as i64);
+            let surface = [400, 100, 1, 1, 2, 4096 | 8 | 4, 0, 1].map(Int);
+            let place = [Int(100), Int(80), Int(0), Bool(true)];
+            let event = [Int(command), Text(part)];
+            let packet = [List(&surface), List(&[]), List(&place), List(&[List(&event)])];
+            let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+            assert_eq!(answer.state, crate::DONE, "{kind} input");
+            let reply = find::<Vec<u8>>(answer.id).unwrap().to_vec();
+            assert!(crate::free(answer.id));
+            let sent = if digits.len() == 4 { format!("0 1 {digits}") } else { String::new() };
+            assert_eq!(told_things(&reply), sent);
+            assert_eq!(crate::page::program::with_page(id, |page| page.secret_text("code")).flatten().as_deref(), Some(digits.as_str()));
+        }
+        let state = |index| requested(id, &[Text("read"), Int(index)]);
+        let edits = [b"LPI1".as_slice(), &state(1)].concat();
+        packet(&edits, |value| {
+            let entries = list(value)?;
+            assert_eq!(entries.len(), lengths.len());
+            for (&entry, &length) in entries.iter().zip(&lengths) {
+                let Record(fields) = entry else { panic!("expected an edit record") };
+                assert_eq!(fields.len(), 2);
+                assert!(fields.iter().any(|&(key, v)| key == "kind" && matches!(v, Text(k) if k == kind)));
+                assert!(fields.iter().any(|&(key, v)| key == "length" && matches!(v, Int(n) if n == length)));
+            }
+            Some(())
+        }).unwrap();
+        assert_eq!(slot(id, 2), "1");
+        assert_eq!(slot(id, 0), "false");
+        assert_eq!(slot(id, 3), "");
+        assert!(crate::free(id));
+    }
 }

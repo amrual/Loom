@@ -22,8 +22,6 @@ package struct LoomGestureState {
     package var pressedPoint: CGPoint = .zero
     package weak var magnifyTarget: Element?, rotateTarget: Element?
     package var magnifyResolved = false, rotateResolved = false
-    package var pinchMonitor: LoomEventMonitor?
-    var pinchPoint: CGPoint = .zero
 
     package init() {}
 
@@ -41,40 +39,17 @@ package protocol LoomGestureHost: AnyObject {
     var runtime: LoomRustSession { get }
     var gestures: LoomGestureState { get set }
     var dragThreshold: CGFloat { get }
-    var heldModifiers: LoomModifierFlags { get }
-    var isInWindow: Bool { get }
     var tracksPointer: Bool { get set }
-    var usesDirectInput: Bool { get }
     var heldElement: Element? { get }
 
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)?
     func isInteractive(_ e: Element) -> Bool
     func isBusy(_ e: Element) -> Bool
     func isMirrored(_ e: Element) -> Bool
-    func rect(of e: Element) -> CGRect
     func pointInElement(_ p: CGPoint, of e: Element) -> CGPoint?
-    func dragWillBegin()
-    func deferOffscreenRows()
-    func dragDidEnd()
-    func updateIfPending()
     func updateNow()
-    func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor?
 }
 
 package extension LoomGestureHost {
-    var heldModifiers: LoomModifierFlags { [] }
-    var isInWindow: Bool { false }
-    var usesDirectInput: Bool { false }
-    var heldElement: Element? { nil }
     func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
-    func isMirrored(_ e: Element) -> Bool { false }
-    func pointInElement(_ p: CGPoint, of e: Element) -> CGPoint? {
-        let origin = rect(of: e).origin
-        return CGPoint(x: p.x - origin.x, y: p.y - origin.y)
-    }
-    func dragWillBegin() {}
-    func deferOffscreenRows() {}
-    func dragDidEnd() {}
-    func updateIfPending() {}
-    func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor? { nil }
 }

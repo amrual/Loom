@@ -68,7 +68,7 @@ impl FieldActions {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Unit {
+pub(super) enum Unit {
     Selection,
     Character,
     Word,
@@ -77,7 +77,7 @@ enum Unit {
 }
 
 impl Unit {
-    fn erased_by(selector: &str) -> Option<(Self, bool)> {
+    pub(super) fn erased_by(selector: &str) -> Option<(Self, bool)> {
         Some(match selector {
             "delete:" => (Self::Selection, false),
             "deleteBackward:" | "deleteBackwardByDecomposingPreviousCharacter:" => (Self::Character, true),

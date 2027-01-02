@@ -29,7 +29,7 @@ final class ModalWindow {
     init(_ window: LoomPlatformWindow) { self.window = window }
 
     deinit {
-        if answer["active"] != nil { ask("forget", [id]) }
+        if answer["blockers"] != nil { ask("forget", [id]) }
     }
 
     func number(_ object: AnyObject?) -> Int {
@@ -44,8 +44,8 @@ final class ModalWindow {
             let previous = answer
             answer = next
             if previous["blur"] != next["blur"] {
-                if let old = sheet(previous["blur"]), !old.isClosing { old.frame.set(["blurShown": .bool(false)]) }
-                sheet(next["blur"])?.frame.set(["blurShown": .bool(true)])
+                if let old = sheet(previous["blur"]), !old.isClosing { old.frame.set("blurShown", .bool(false)) }
+                sheet(next["blur"])?.frame.set("blurShown", .bool(true))
             }
             if (previous["covers"]?.asList ?? []) != next["covers"]?.asList, let parent = window?.contentView {
                 #if LOOM_PORTABLE
@@ -92,9 +92,9 @@ final class ModalWindow {
     func accessible(in root: LoomPlatformView) -> [LoomPlatformView]? {
         guard window?.contentView === root else { return nil }
         let siblings = root.subviews
-        for id in (answer["active"]?.asList ?? []).reversed() {
-            guard let modal = sheet(id), modal.opening["blocks"] == .bool(true), modal.parentView == nil,
-                  !modal.frame.page.isHidden, let index = siblings.firstIndex(of: modal.frame.page) else { continue }
+        for owner in answer["blockers"]?.asList ?? [] {
+            guard let id = owner.asInt, let page = ModalSheet.sheets[id]?()?.frame.page,
+                  !page.isHidden, let index = siblings.firstIndex(of: page) else { continue }
             return Array(siblings[index...])
         }
         return nil

@@ -31,8 +31,6 @@ final class FramePacingTests: LoomUITestCase {
         return view
     }
 
-    private var screenRate: Float { Float(NSScreen.main?.maximumFramesPerSecond ?? 60) }
-
     func testHalvedFastClockAsksForASteadySixty() throws {
         guard #available(macOS 14.0, *) else { return }
         let view = try makeView()
@@ -104,10 +102,7 @@ final class FramePacingTests: LoomUITestCase {
             }
         }
         """#)
-        var scroll: Element?
-        view.tree.forEachDescendant { if $0.kind == .scroll, scroll == nil { scroll = $0 } }
-        if view.tree.kind == .scroll { scroll = view.tree }
-        return (view, try XCTUnwrap(scroll))
+        return (view, try XCTUnwrap(view.firstScroll()))
     }
 
     func testScrolledDistanceDoesNotDependOnTheTickRate() throws {

@@ -156,3 +156,111 @@ fn what_an_emitter_keeps_alive() {
         starts("overlay", &page, "Overlay particles would keep about 51");
     }
 }
+
+#[test]
+fn duplicate_particles_and_image_properties_are_all_checked() {
+    let spec = |fields: &[(&str, Value)]| Prop::new(PropKey::Particles, PropValue::Constant(record(fields)));
+    let img = |value: PropValue| Prop::new(PropKey::Image, value);
+    let node_with = |kind: NodeKind, props: Vec<Prop>| {
+        let mut document = one(Node::new(kind, props, vec![]));
+        document.state = vec![loom_compiler::StateSlot {
+            name: "cfg".into(),
+            initial: record(&[("engine", Value::Int(1))]),
+        }];
+        document.exprs = vec![Expr::new(vec![Instr::Push(record(&[]))])];
+        document
+    };
+    let quiet = spec(&[("birthRate", Value::Int(1))]);
+    let heavy = spec(&[("birthRate", Value::Int(60)), ("lifetime", Value::Int(12))]);
+    let full = spec(&[("birthRate", Value::Int(50)), ("lifetime", Value::Int(10))]);
+
+    starts(
+        "overlay",
+        &node_with(NodeKind::Particles, vec![quiet.clone(), heavy.clone()]),
+        "Overlay particles would keep about 720 alive at once; the limit is 500",
+    );
+    starts(
+        "overlay",
+        &node_with(NodeKind::Particles, vec![heavy, quiet.clone()]),
+        "Overlay particles would keep about 720 alive at once; the limit is 500",
+    );
+    starts(
+        "overlay",
+        &node_with(NodeKind::Particles, vec![quiet.clone(), spec(&[("engine", Value::Int(1))])]),
+        "Overlay particles don't support engine",
+    );
+    starts(
+        "overlay",
+        &node_with(NodeKind::Text, vec![quiet.clone(), spec(&[("engine", Value::Int(1))])]),
+        "Overlay particles don't support engine",
+    );
+    for bad in [
+        Prop::new(PropKey::Particles, PropValue::Expr(0)),
+        Prop::new(PropKey::Particles, PropValue::Binding(0)),
+        Prop::new(PropKey::Particles, PropValue::Constant(Value::Null)),
+    ] {
+        starts(
+            "overlay",
+            &node_with(NodeKind::Particles, vec![quiet.clone(), bad]),
+            "Overlay particles take literal",
+        );
+    }
+    passes("overlay", &node_with(NodeKind::Particles, vec![full.clone(), full]));
+    let four_emitters = page(vec![
+        Node::new(NodeKind::Particles, vec![quiet.clone(), quiet.clone()], vec![]),
+        particles(&[("birthRate", Value::Int(1))]),
+        particles(&[("birthRate", Value::Int(1))]),
+        particles(&[("birthRate", Value::Int(1))]),
+    ]);
+    passes("overlay", &four_emitters);
+    let sum_over = page(vec![
+        Node::new(NodeKind::Particles, vec![quiet.clone(), spec(&[("birthRate", Value::Int(50)), ("lifetime", Value::Int(10))])], vec![]),
+        particles(&[("birthRate", Value::Int(10)), ("lifetime", Value::Int(1))]),
+    ]);
+    starts("overlay", &sum_over, "Overlay particles would keep about 510 alive at once; the limit is 500");
+
+    for bad in [
+        PropValue::Constant(Value::string("nope")),
+        PropValue::Constant(Value::Int(1)),
+        PropValue::Constant(Value::Null),
+        PropValue::Expr(0),
+        PropValue::Binding(0),
+    ] {
+        starts(
+            "overlay",
+            &node_with(
+                NodeKind::Particles,
+                vec![img(PropValue::Constant(Value::string("star"))), img(bad)],
+            ),
+            "Overlay particles draw a soft dot",
+        );
+    }
+    starts(
+        "overlay",
+        &node_with(
+            NodeKind::Particles,
+            vec![
+                img(PropValue::Constant(Value::string("nope"))),
+                img(PropValue::Constant(Value::string("star"))),
+            ],
+        ),
+        "Overlay particles draw a soft dot",
+    );
+    passes(
+        "overlay",
+        &node_with(
+            NodeKind::Particles,
+            vec![
+                img(PropValue::Constant(Value::string(""))),
+                img(PropValue::Constant(Value::string("star"))),
+            ],
+        ),
+    );
+    passes(
+        "overlay",
+        &node_with(
+            NodeKind::Text,
+            vec![quiet, img(PropValue::Constant(Value::string("nope")))],
+        ),
+    );
+}

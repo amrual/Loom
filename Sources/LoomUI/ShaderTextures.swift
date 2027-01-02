@@ -10,7 +10,7 @@ final class LoomShaderTexture {
     let texture: MTLTexture
     let sampler: MTLSamplerState
     private let reservation: LoomTextureReservation
-    var source: CGImage?
+    weak var source: CGImage?
 
     init(texture: MTLTexture, sampler: MTLSamplerState, reservation: LoomTextureReservation) {
         (self.texture, self.sampler, self.reservation) = (texture, sampler, reservation)
@@ -69,10 +69,10 @@ final class LoomShaderTextures {
     func binding(_ index: Int) -> LoomShaderTexture? { slots.indices.contains(index) ? slots[index].texture : nil }
 
     func refresh() {
-        guard !scheduled else { return }
         #if DEBUG || LOOM_TEST_CLOCK
         if state?.usesManualClock == true { prepare(); return }
         #endif
+        guard !scheduled else { return }
         if slots.contains(where: { $0.texture == nil && !$0.preparing && Self.fillsInPlace($0.spec) }) { prepare(); return }
         scheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -85,6 +85,7 @@ final class LoomShaderTextures {
     private static func fillsInPlace(_ spec: LoomShaderTextureSpec) -> Bool {
         switch spec.source {
         case .glyphs: return true
+        case .asset: return spec.mipmapped
         case let .values(numbers, _, _): return numbers.count <= 1_024
         default: return false
         }
@@ -163,9 +164,9 @@ final class LoomShaderTextures {
             let key = signature.finalize()
             guard LoomShaderTextureSpec.valid(width, height) else { clear(slot); continue }
             slot.requested = key
-            guard !slot.preparing, slot.signature != key else { continue }
+            guard !slot.preparing, slot.signature != key || slot.spec.mipmapped && image != nil && slot.texture?.source !== image else { continue }
             let sharing = layout != nil || (slot.spec.mipmapped && source == nil) ? Self.sharedKey(key, slot.spec) : nil
-            if let sharing, let shared = Self.sharedTextures[sharing]?.texture {
+            if let sharing, let shared = Self.sharedTextures[sharing]?.texture, shared.source === image {
                 if slot.spec.mipmapped { Self.keepRecent(shared) }
                 slot.revision += 1
                 (slot.signature, slot.texture) = (key, shared)
@@ -222,7 +223,7 @@ final class LoomShaderTextures {
                 continue
             }
             #endif
-            if Self.fillsInPlace(spec) || (spec.mipmapped && source == nil), slot.texture == nil {
+            if Self.fillsInPlace(spec), slot.texture == nil {
                 adopt(slot, build())
                 filled = true
                 continue
@@ -375,7 +376,7 @@ final class LoomPassTexturePool: NSObject, LoomTargetPool {
     static let byteLimit = 64 << 20
     static let idleLimit = 16 << 20
     private let lock = NSLock()
-    private var model: LoomTexturePoolModel<MTLTexture>
+    private let model: LoomTexturePoolModel<MTLTexture>
 
     init(byteLimit: Int = LoomPassTexturePool.byteLimit) {
         model = LoomTexturePoolModel(byteLimit: byteLimit, idleLimit: LoomPassTexturePool.idleLimit)
@@ -398,17 +399,17 @@ final class LoomPassTexturePool: NSObject, LoomTargetPool {
 
     func give(_ textures: [MTLTexture]) {
         guard !textures.isEmpty else { return }
-        locked { $0.release(textures.map { ($0, $0.width, $0.height) }) }
+        locked { $0.release(textures.lazy.map { ($0, $0.width, $0.height) }) }
     }
 
     func drain() {
         locked { $0.drain() }
     }
 
-    private func locked<T>(_ body: (inout LoomTexturePoolModel<MTLTexture>) -> T) -> T {
+    private func locked<T>(_ body: (LoomTexturePoolModel<MTLTexture>) -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
-        return body(&model)
+        return body(model)
     }
 }
 

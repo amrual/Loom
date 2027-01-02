@@ -22,7 +22,6 @@ final class LoomFrameClock {
     private(set) var frames = 0
     private var pacer: LoomPacer = { var p = LoomPacer(); p.divisor = 1; p.recovery_delay = 2; p.changed_at = -.infinity; return p }()
     private(set) var paces = false
-    private var extraWork: Double = 0
     private(set) var rateDivisor = 1
     private var pacingGeneration = -1
     private var nativeRate: Float = 60
@@ -244,7 +243,6 @@ final class LoomFrameClock {
             (pacer.level, pacer.trend, pacer.peak) = (0, 0, 0)
         }
         pacer.last = 0
-        extraWork = 0
         followScreen()
         if link == nil {
             let t = DispatchSource.makeTimerSource(queue: .main)
@@ -314,8 +312,7 @@ final class LoomFrameClock {
             sample.capped = LoomFramePacing.systemCapped
             probe(sample)
         }
-        let work = end - start + extraWork
-        extraWork = 0
+        let work = end - start
         guard paces, link != nil || timer != nil else { return }
         let from = rateDivisor
         guard loom_pacer_step(&pacer, timestamp, target - timestamp, end, work, 1 / native) else { return }
@@ -328,10 +325,6 @@ final class LoomFrameClock {
             NSLog("loom.frames %.0f -> %.0f Hz after %.0f s of headroom", native / Double(from), native / Double(rateDivisor), pacer.recovery_delay)
         }
         #endif
-    }
-
-    func noteWork(_ seconds: Double) {
-        if paces { extraWork += seconds }
     }
 
     func deliver(_ now: Double) {

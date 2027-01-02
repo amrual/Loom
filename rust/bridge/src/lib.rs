@@ -150,9 +150,13 @@ pub fn keep<T: Any + Send + Sync>(
         return REFUSED_ANSWER;
     };
     let length = length(&value);
+    keep_shared(Arc::new(value), length)
+}
+
+fn keep_shared(value: Arc<dyn Any + Send + Sync>, length: usize) -> LoomBridgeAnswer {
     let id = LAST.fetch_add(1, Ordering::Relaxed) + 1;
     let mut kept = KEPT.write().unwrap_or_else(PoisonError::into_inner);
-    kept.insert(id, Arc::new(value));
+    kept.insert(id, value);
     LoomBridgeAnswer {
         id,
         length,

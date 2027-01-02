@@ -21,7 +21,7 @@ extension LoomTextEditor {
     func checkPendingText() {
         guard let id = lines.editor?.id else { return }
         let range = loom_checking_rechecks(id, true, composition != nil, .init())
-        if range.location != NSNotFound { checkText(in: NSRange(range), skippingCaretWord: openGroup?.kind == .typing) }
+        if range.location != NSNotFound { checkText(in: NSRange(range), skippingCaretWord: positions.run.typing) }
     }
 
     func recheckSkippedWord() -> Bool {
@@ -141,6 +141,7 @@ extension LoomTextEditor {
     func menu(at point: CGPoint?, guesses: (NSRange) -> [String], lookUpTitle: (String) -> String) -> TextEditorMenu {
         let text = characters
         var menu = TextEditorMenu()
+        guard !isSecret else { return menu }
         menu.noGuesses = textCheckingMenuTitles.noGuesses
         menu.ignoreSpelling = textCheckingMenuTitles.ignoreSpelling
         menu.learnSpelling = textCheckingMenuTitles.learnSpelling

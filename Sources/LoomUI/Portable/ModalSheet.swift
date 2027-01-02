@@ -96,8 +96,9 @@ final class ModalSheet {
 
     private func updated() {
         report()
-        if let morph, morph.isOpening, frame.boxFrame != frameShown { morph.retarget(to: frame.boxFrame, contentSize: frame.clipFrame.size) }
-        frameShown = frame.boxFrame
+        let box = frame.boxFrame
+        if let morph, morph.isOpening, box != frameShown { morph.retarget(to: box, contentSize: frame.clipFrame.size) }
+        frameShown = box
         guard isWaiting, !isClosing, fact("wait") != .bool(true) else { return }
         isWaiting = false
         if opening["preview"] != .bool(true) { Hooks.host.arrowCursor() }
@@ -239,9 +240,9 @@ final class ModalSheet {
             startMorph(landing.shape, image: landing.image, liveControl: landing.live) { [weak self, frame] in
                 guard let self else { return frame.page.removeFromSuperview() }
                 guard landing.live == nil else { return finishClosing() }
-                let chrome = frame.windowMotion.filter { $0.carrier == "chrome" }, page = page
+                let page = page
                 detach(closes: false)
-                frame.play("dismiss", [.string("morphEnd"), .null], moving: chrome, holdsLastFrame: true) { [frame] in
+                frame.play("dismiss", [.string("morphEnd"), .null], moving: [("chrome", frame.page)], holdsLastFrame: true) { [frame] in
                     frame.page.removeFromSuperview()
                     page?.close()
                 }
@@ -327,12 +328,12 @@ final class ModalSheet {
         let previous = opening ? nil : morph
         previous?.cancel()
         frame.isMorphing = true
-        frame.set(["morphing": .bool(true)])
+        frame.set("morphing", .bool(true))
         let restore = { [weak frame] (view: LoomPlatformView) in
             guard let frame else { return }
             frame.isMorphing = false
             frame.reattach(view)
-            frame.set(["morphing": .bool(false)])
+            frame.set("morphing", .bool(false))
         }
         morph = Hooks.host.morph(.init(opening: opening, host: frame.page, liveContent: frame.box, restore: restore,
             image: image, background: box?.background.map { frame.page.theme.color($0, default: "clear") }, borderWidth: border == nil ? 0 : style?.borderWidth ?? 0, borderColor: border,

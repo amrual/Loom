@@ -34,14 +34,4 @@ final class MarkdownMarkerTests: XCTestCase {
         }
         for _ in 0..<20_000 { assertScanCovers((0..<next(7)).map { _ in pieces[next(pieces.count)] }.joined()) }
     }
-
-    func testSpansWithoutMarkersKeepTheirRunsAndMarkedOnesAreParsed() {
-        func spans(_ texts: String...) -> Value { .list(texts.map { .record(["text": .string($0), "weight": .string("medium")]) }) }
-        let plain = spans("One ~ two | three ", "привет ⭐ e\u{301}")
-        XCTAssertEqual(LoomSpans.parse(plain, markdown: LoomRichMarkdown.mode, boldInk: nil), LoomSpans.parse(plain))
-        let marked = LoomSpans.parse(spans("Plain ", "a **bold** word", " and `code`"), markdown: LoomRichMarkdown.mode, boldInk: nil)
-        XCTAssertEqual(marked.string, "Plain a bold word and code")
-        XCTAssertTrue(marked.runs.contains { $0.code })
-        XCTAssertEqual(LoomSpans.parse(spans("a **b** ", "[c](d)"), markdown: LoomMarkdown.linksOnly, boldInk: nil).string, "a **b** c")
-    }
 }

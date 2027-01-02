@@ -209,3 +209,27 @@ fn a_reused_row_follows_a_condition_changed_while_released() {
     .unwrap();
     assert!(crate::free(page));
 }
+
+#[test]
+fn projecting_one_row_keeps_the_window_and_retained_rows() {
+    let page = page("", "Text(it.title)");
+    show(page, &[1, 3, 4]);
+    let id = with_page_snapshot(page, |s| {
+        s.session.instances().iter().find(|i| s.session.lazy_rows(i.identity).is_some()).unwrap().identity
+    }).unwrap();
+    let change = |row, target| ask(page, &[text("projectChanges"), int(id.0 as usize), row, target]);
+    let visible = || with_page_snapshot(page, |s| {
+        s.session.instances().iter().filter_map(|i| i.row_index).collect::<Vec<_>>()
+    }).unwrap();
+    change(int(6), int(4)).unwrap();
+    assert_eq!(visible(), [1, 3, 4, 6]);
+    change(int(3), vec![0]).unwrap();
+    assert_eq!(visible(), [1, 4, 6]);
+    change(int(2), int(5)).unwrap();
+    assert_eq!(visible(), [1, 2, 4, 5, 6]);
+    assert!(change(int(8), int(8)).is_none());
+    assert_eq!(visible(), [1, 2, 4, 5, 6]);
+    change(vec![0], vec![0]).unwrap();
+    assert_eq!(visible(), [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert!(crate::free(page));
+}

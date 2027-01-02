@@ -74,7 +74,7 @@ final class HitShapeTests: XCTestCase {
     private final class StripeLayer: LoomHostedHitShape {
         let layer = CALayer()
         var taken: ClosedRange<CGFloat> = 40 ... 60
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
         func takesPointer(at point: CGPoint) -> Bool { taken.contains(point.x) }
     }
 
@@ -88,7 +88,7 @@ final class HitShapeTests: XCTestCase {
             Media("stripe").frame(width: 200, height: 200).margin(leading: 20).onTap { pressed += 10 }
         }
         """)
-        view.hostedLayers = { $0.style.image == "stripe" ? stripe : nil }
+        view.hostedLayers = { $0.image == "stripe" ? stripe : nil }
         view.updateNow()
         try click(view, CGPoint(x: 70, y: 100))
         XCTAssertEqual(value(view, "pressed"), .int(10))

@@ -6,8 +6,8 @@ import LoomCore
 import XCTest
 
 final class DocumentPictureTests: DesktopStageTestCase {
-    private func ink(_ body: String, _ size: CGSize = CGSize(width: 40, height: 20), images: [String: LoomPixelImage] = [:]) throws -> LoomContextInk {
-        let ink = LoomContextInk(document: try LoomCompiler.compile(body))
+    private func ink(_ body: String, _ size: CGSize = CGSize(width: 40, height: 20), images: [String: LoomPixelImage] = [:]) throws -> LoomPictureDrawing.Page {
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile(body))
         ink.prepare(state: [:], size: size, theme: .light, images: images)
         return ink
     }

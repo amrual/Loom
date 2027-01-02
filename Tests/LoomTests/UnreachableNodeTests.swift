@@ -3,26 +3,17 @@ import LoomCore
 import XCTest
 
 final class UnreachableNodeTests: XCTestCase {
-    private func reachable(_ document: Document) -> Set<Int32> {
-        var found: Set<Int32> = [document.root], queue = [document.root]
-        while let index = queue.popLast() {
-            for child in document.nodes[Int(index)].children where found.insert(child).inserted { queue.append(child) }
-        }
-        return found
-    }
-
     func testAContractSeesTheViewsOfABranchThatIsNotShown() throws {
         let source = { (cutout: String) in "component Frame(cutout) { VStack { if cutout != \"\" { Rect().id(\"scrim\").accessibilityRole(\"image\") } else { Rect().id(\"border\") } } }\nFrame(\"\(cutout)\")" }
         let contract = LoomComponentContract(name: "Frame", family: "media", version: 1, summary: "", parameters: ["cutout"], events: [:], ids: ["scrim", "border"], roles: ["image"], sample: "\"\"")
         let plain = try LoomCompiler.compile(source("")), cut = try LoomCompiler.compile(source("M0 0"))
-        XCTAssertEqual(plain.nodes.count, 4)
-        XCTAssertEqual(reachable(plain).count, 2)
+        XCTAssertEqual(plain.nodeCount, 4)
         for document in [plain, cut, try Document(data: plain.encoded())] {
             XCTAssertNil(contract.violation(in: document))
             XCTAssertEqual(LoomScreenContract(document).ids, ["border", "scrim"])
         }
         XCTAssertTrue(LoomScreenContract(cut).accepts(LoomScreenContract(plain)))
-        XCTAssertEqual(try LoomCompiler.compile("VStack { if false { Rect().id(\"a\") } else { Rect().id(\"a\") } }").nodes.count, 2)
+        XCTAssertEqual(try LoomCompiler.compile("VStack { if false { Rect().id(\"a\") } else { Rect().id(\"a\") } }").nodeCount, 2)
         XCTAssertTrue(plain.meta.isEmpty)
     }
 

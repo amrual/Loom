@@ -613,3 +613,93 @@ fn replacing_a_record_keeps_measured_row_heights_and_positions() {
         }
     }
 }
+
+#[test]
+fn delayed_replies_resize_only_their_unreserved_rows() {
+    use loom_compiler::libraries::Library;
+    use loom_runtime::host::{Binding, Effect, Kind};
+
+    let mut libraries = Libraries::standard();
+    libraries.declare(
+        Library::from_json(
+            r#"{"name":"sample","summary":"Test requests","functions":[
+        {"name":"fetch","parameters":["id"],"kind":"async","returnType":"string"},
+        {"name":"cached","parameters":[],"kind":"source","returnType":"string"}
+    ]}"#,
+        )
+        .unwrap(),
+    );
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let fetch = Binding {
+        name: "sample.fetch",
+        kind: Kind::Async,
+        access: Trust::Untrusted,
+        min_arguments: 1,
+        max_arguments: 1,
+        replies: &[],
+    };
+    let surface = Surface { viewport: Size { width: 180., height: 200. }, ..surface() };
+    for (initial, target, reserved) in
+        [("[:]", "result[row]", false), ("nil", "result", false), ("nil", "result", true)]
+    {
+        let conditional = format!(
+            "if {target} == nil {{ Rect().frame(height: 24).onAppear {{ {target} = await sample.fetch(row) }} }} else {{ Rect().frame(height: 64) }}"
+        );
+        let body = if reserved { format!("ZStack {{ {conditional} }}.frame(height: 64)") } else { conditional };
+        let source = format!(
+            "import sample
+state rows = [1, 2]
+state result = {initial}
+ScrollView {{ List(spacing: 0) {{ for row in rows key row {{ {body} }} }} }}.frame(height: 200)"
+        );
+        let bytes = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[fetch], surface, &mut Host).unwrap();
+        assert_eq!(rows(&page).heights, [if reserved { 64. } else { 24. }; 2]);
+        let mut calls = page
+            .session()
+            .effects()
+            .iter()
+            .filter_map(|effect| {
+                let Effect::Await { request, branch, args, .. } = effect else { return None };
+                let [Value::Int(row)] = args[..] else { panic!("missing row") };
+                Some((row, *request, *branch))
+            })
+            .collect::<Vec<_>>();
+        calls.sort_unstable();
+        if initial == "[:]" {
+            assert_eq!(calls.iter().map(|call| call.0).collect::<Vec<_>>(), [1, 2]);
+            for ((_, request, branch), value) in calls.into_iter().rev().zip(["second", "first"]) {
+                let reply = Event::Reply { request, branch, answer: Ok(Input::Text(value)) };
+                page.step(&[reply], &[], surface, &mut Host).unwrap();
+                if value == "second" {
+                    assert_eq!(rows(&page).heights, [24., 64.]);
+                }
+            }
+            let session = page.session();
+            let Value::Record(id) = session.state()[1] else { panic!("missing results") };
+            let (keys, values) = session.values().record(id).unwrap();
+            assert_eq!(keys.iter().map(|&key| session.values().string(key).unwrap()).collect::<Vec<_>>(), ["1", "2"]);
+            let [Value::String(first), Value::String(second)] = values else { panic!("missing answers") };
+            assert_eq!(session.values().string(*first).unwrap(), "first");
+            assert_eq!(session.values().string(*second).unwrap(), "second");
+        } else {
+            assert!(!calls.is_empty());
+            assert_eq!(page.session().state()[1], Value::Null);
+            for (_, request, branch) in calls {
+                let reply = Event::Reply { request, branch, answer: Ok(Input::Text("ready")) };
+                page.step(&[reply], &[], surface, &mut Host).unwrap();
+            }
+            let Value::String(answer) = page.session().state()[1] else { panic!("missing answer") };
+            assert_eq!(page.session().values().string(answer).unwrap(), "ready");
+        }
+        assert_eq!(rows(&page).heights, [64., 64.]);
+    }
+}

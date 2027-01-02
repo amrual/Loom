@@ -285,7 +285,12 @@ pub fn position(x: f64, slots: &[Frame]) -> f64 {
         let high = center(&pair[1]) * direction;
         if x < high {
             let low = center(&pair[0]) * direction;
-            return i as f64 + swift_max(0., x - low) / (high - low);
+            let span = high - low;
+            return if span > 0. && span.is_finite() {
+                i as f64 + swift_max(0., x - low) / span
+            } else {
+                i as f64
+            };
         }
     }
     slots.len().saturating_sub(1) as f64

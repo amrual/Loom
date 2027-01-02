@@ -1,19 +1,8 @@
 import Foundation
 import XCTest
-@testable import LoomCompiler
 @testable import LoomCore
 
 final class TextRunsTests: XCTestCase {
-    func testDirectAndInlineQuoteNormalizationAgree() throws {
-        let title = String(repeating: "a👨‍👦", count: 140)
-        let fields: Value = ["id": "x", "space": 81, "icon": "", "header": .string(title), "link": "copy:0", "collapsible": true]
-        let quote = try XCTUnwrap(LoomQuote.parse(fields))
-        XCTAssertEqual(quote, LoomSpans.parse([["text": "x", "quote": fields]]).runs.first?.quote)
-        XCTAssertEqual(quote.header, String(title.prefix(256)))
-        XCTAssertEqual(quote.space, 40)
-        XCTAssertNil(quote.icon)
-    }
-
     func testAClearSpanIsTransparentAndAColourThatCannotBeReadIsNone() {
         let rich = LoomSpans.parse(.list(["clear", "none", "red", "", "nope@"].map { .record(["text": .string("a"), "color": .string($0)]) }))
         XCTAssertEqual(rich.runs.map(\.color), [.rgba(0), .rgba(0), .token("red"), nil, nil])

@@ -300,7 +300,7 @@ final class RowPinsTests: LoomUITestCase {
 
     func testDirectPinnedMediaMovesWithTheRows() throws {
         let photo = EmptyControl(layerBacked: true)
-        let (list, pins, _) = try pair(Self.fixture("row-pin-hosted-view"), media: { element, _ in element.style.image == "live:0" ? photo : EmptyControl(layerBacked: true) })
+        let (list, pins, _) = try pair(Self.fixture("row-pin-hosted-view"), media: { element, _ in element.image == "live:0" ? photo : EmptyControl(layerBacked: true) })
         XCTAssertTrue(photo.view.superview === pins)
         for offset in [0, 100, 200, 350] {
             scroll(list, to: offset)

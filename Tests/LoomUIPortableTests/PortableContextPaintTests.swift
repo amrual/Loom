@@ -326,7 +326,7 @@ final class PortableContextPaintTests: XCTestCase {
         let backend = Backend()
         LoomPictureBackends.current = backend
         defer { LoomPictureBackends.current = nil }
-        let ink = LoomContextInk(document: try LoomCompiler.compile("Rect().frame(width: 12, height: 8)"))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile("Rect().frame(width: 12, height: 8)"))
         ink.prepare(state: [:], size: CGSize(width: 12, height: 8), theme: .light, images: [:], labels: [:])
         let tiles = LoomContextPaintTiles()
         tiles.plan = .transformed(LoomTransform(translationX: 3, y: 4), [.prepared(ink)])
@@ -344,7 +344,7 @@ final class PortableContextPaintTests: XCTestCase {
         LoomPictureBackends.current = backend
         defer { LoomPictureBackends.current = nil }
         let caret = "ZStack(alignment: .topLeading) { if shown { Rect().frame(width: 2, height: 8).offset(x: 9, y: 5) } }.fillWidth().fillHeight()"
-        let ink = LoomContextInk(document: try LoomCompiler.compile("state shown = false\n\(caret)"))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile("state shown = false\n\(caret)"))
         tiles.plan = .prepared(ink)
         for regions in [[], [CGRect(x: 8, y: 4, width: 4, height: 10)]] {
             ink.prepare(state: ["shown": .bool(!regions.isEmpty)], size: Self.side, theme: .light)
@@ -352,13 +352,13 @@ final class PortableContextPaintTests: XCTestCase {
             _ = shot(tiles)
             XCTAssertEqual(backend.regions, regions)
         }
-        let turned = LoomContextInk(document: try LoomCompiler.compile("Rect().frame(width: 20, height: 4).rotation(45)"))
+        let turned = LoomPictureDrawing.Page(document: try LoomCompiler.compile("Rect().frame(width: 20, height: 4).rotation(45)"))
         turned.prepare(state: [:], size: CGSize(width: 20, height: 4), theme: .light)
         XCTAssertEqual(turned.drawnFrame, .infinite)
     }
 
     func testInkPreparationKeepsImageFallbackAndState() throws {
-        let ink = LoomContextInk(document: try LoomCompiler.compile("state side = 4\nHStack { Rect().frame(width: side, height: 8).id(\"anchor\") }"))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile("state side = 4\nHStack { Rect().frame(width: side, height: 8).id(\"anchor\") }"))
         let first = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 255], width: 1, height: 1, bytesPerRow: 4, space: LoomRasterSpace.sRGB))
         let second = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 255, 0, 0, 0, 255], width: 2, height: 1, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         var theme = LoomTheme.light

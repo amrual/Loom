@@ -113,6 +113,18 @@ fn channels(values: Values<'_>, plan: &Plan<'_>, surface: LayerSurface, is_absol
 }
 
 pub fn tracks(input: Input<'_>, surface: LayerSurface) -> Option<(usize, Vec<LayerTrack>)> {
+    if let Input::List([Input::Text("captureHint"), Input::Double(shown)]) = input {
+        use crate::controls::capture_hint::{FADE_IN, VISIBLE_DURATION, FADE_OUT};
+        let duration = VISIBLE_DURATION + FADE_OUT;
+        return Some((0, vec![LayerTrack {
+            path: "opacity",
+            width: 1,
+            values: vec![shown.clamp(0., 1.), 1., 1., 0.],
+            times: vec![0., FADE_IN / duration, VISIBLE_DURATION / duration, 1.],
+            duration,
+            ..Default::default()
+        }]));
+    }
     match surface {
         LayerSurface { is_contents: false, .. } => Some((0, run(input, surface)?)),
         LayerSurface { pictures: 0, .. } => Some((0, vec![fade(input)?])),
@@ -176,4 +188,15 @@ fn pictures(input: Input<'_>, last: usize) -> (usize, Vec<LayerTrack>) {
         }
     });
     (shown, Vec::from_iter(track))
+}
+
+#[test]
+fn a_capture_hint_fades_from_its_shown_opacity_and_holds_before_leaving() {
+    let (_, tracks) = tracks(Input::List(&[Input::Text("captureHint"), Input::Double(0.4)]), LayerSurface::default()).unwrap();
+    assert_eq!(tracks.len(), 1);
+    let track = &tracks[0];
+    assert_eq!(track.path, "opacity");
+    assert_eq!(track.duration, 2.8);
+    assert_eq!(track.values, [0.4, 1., 1., 0.]);
+    assert_eq!(track.times, [0., 0.15 / 2.8, 2.5 / 2.8, 1.]);
 }

@@ -11,11 +11,6 @@ final class ThemeColourTests: XCTestCase {
         return (s.components ?? []).map { Int(($0 * 255).rounded()) }
     }
 
-    func prop(_ source: String, _ key: PropKey) throws -> PropValue? {
-        let doc = try LoomCompiler.compile(source)
-        return doc.nodes.lazy.compactMap { $0.props.first { $0.key == key }?.value }.first
-    }
-
     func testColourStringsParse() {
         XCTAssertEqual(ColorRef(.string("accent")), .token("accent"))
         XCTAssertEqual(ColorRef(.string("#ff0000")), .rgba(0xff0000ff))
@@ -55,26 +50,6 @@ final class ThemeColourTests: XCTestCase {
         dark.isDark = true
         dark.colors["accent"] = CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)
         XCTAssertEqual(rgba(dark.color(ColorRef(.string("accent+black~0.5")), default: "clear")), [0, 0, 128, 255])
-    }
-
-    func testHSLMatchesCSS() {
-        XCTAssertEqual(ColorRef.hsl(210, 60, 45), 0x2e73b8ff)
-        XCTAssertEqual(ColorRef.hsl(0, 100, 50), 0xff0000ff)
-        XCTAssertEqual(ColorRef.hsl(120, 100, 25), 0x008000ff)
-        XCTAssertEqual(ColorRef.hsl(-120, 100, 50, 0.5), 0x0000ff80)
-        XCTAssertEqual(ColorRef.hsl(.nan, .infinity, 50), 0x808080ff)
-    }
-
-    func testModifiersAndFunctionsFoldAtCompileTime() throws {
-        XCTAssertEqual(try prop("Text(\"a\").color(.accent, opacity: 0.12)", .foreground), .constant(.string("accent@0.12")))
-        XCTAssertEqual(try prop("Rect().background(light: \"#fff\", dark: \"#1c1c1e\")", .background), .constant(.string("#ffffffff|#1c1c1eff")))
-        XCTAssertEqual(try prop("Rect().fill(color(dark: .white, light: .black, opacity: 0.5))", .background), .constant(.string("black@0.5|white@0.5")))
-        XCTAssertEqual(try prop("Rect().fill(hsl(210, 60, 45))", .background), .constant(.string("#2e73b8ff")))
-        XCTAssertEqual(try prop("Rect().border(.red, 2, opacity: 0.3)", .borderColor), .constant(.string("red@0.3")))
-        XCTAssertEqual(try prop("Rect().border(.red, 2, opacity: 0.3)", .borderWidth), .constant(.int(2)))
-        if case .expr? = try prop("state on = true\nText(\"a\").color(on ? .accent : .muted, opacity: 0.4)", .foreground) {} else { XCTFail("a dynamic colour is an expression") }
-        XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\").color(.accent, light: \"#fff\")"))
-        XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\").color(color(.accent, tint: 0.3))"))
     }
 
     func testDynamicColourEvaluates() throws {

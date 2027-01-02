@@ -9,7 +9,7 @@ extension LoomRichMarkdown {
     }()
 
     static func mayHoldMarkers(_ text: String, rich: Bool, bold: Bool = true) -> Bool {
-        rich ? hasMarker(text) || text.utf8.contains(0xE1) && text.unicodeScalars.contains("\u{1FEF}") : text.utf8.contains(91) || bold && text.utf8.contains(42)
+        loom_markdown_rich(rich ? 2 : bold ? 3 : 4, text, text.utf8.count).reason == 1
     }
 
     @inline(__always) package static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)], limit: Int = .max) {

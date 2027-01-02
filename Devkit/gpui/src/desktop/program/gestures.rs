@@ -1,4 +1,4 @@
-use super::{super::{pinch, touch}, Input, Page, Point, input::{LINE, PHASE_CANCELLED, PHASE_CHANGED, PHASE_ENDED, PHASE_NONE, point, touched}};
+use super::{super::{pinch, touch, window}, Input, Page, Point, input::{LINE, PHASE_CANCELLED, PHASE_CHANGED, PHASE_ENDED, PHASE_NONE, point, touched}};
 use loom_bridge::{Roll, commands::control};
 
 const PHASES: [i64; 4] = [1, PHASE_CHANGED, PHASE_ENDED, PHASE_CANCELLED];
@@ -76,14 +76,26 @@ impl Page {
         self.release_held();
     }
 
+    fn scrolls_here(&self, at: [f64; 2]) -> u8 {
+        let [x, y] = point(at);
+        self.ask(&[Input::Text("scrollsAt"), x, y]).and_then(|found| found.first().copied()).unwrap_or_default()
+    }
+
+    pub(super) fn scrolls(&self, at: [f64; 2], in_scroll: bool) -> bool {
+        let found = self.scrolls_here(at);
+        if found & 12 != 0 {
+            return found & 8 != 0;
+        }
+        let scrolls = in_scroll || found & 1 != 0;
+        self.inner_under(at).map_or(scrolls, |(page, local)| page.scrolls(local, scrolls))
+    }
+
     fn finger_target(&self, at: [f64; 2], in_scroll: bool) -> touch::LoomHostFingerTarget {
         if self.has_popup() || self.shows_menu() {
             return Default::default();
         }
         if let Some((page, local)) = self.inner_under(at) {
-            let [x, y] = point(at);
-            let scrolls = self.ask(&[Input::Text("scrollsAt"), x, y]).is_some_and(|found| found.first().is_some_and(|found| found & 2 != 0));
-            return page.finger_target(local, in_scroll || scrolls);
+            return page.finger_target(local, in_scroll || self.scrolls_here(at) & 2 != 0);
         }
         touch::LoomHostFingerTarget { page: self.0.id, x: at[0], y: at[1], in_scroll }
     }
@@ -151,7 +163,7 @@ impl Page {
             let [x, y] = point(at);
             let [phase, momentum] = phases.map(Input::Int);
             vec![
-                vec![Input::Int(control::HOST_RESTS), Input::Bool(false)],
+                vec![Input::Int(control::HOST_RESTS), Input::Bool(window::ends_scroll_at_rest())],
                 vec![Input::Int(control::WHEEL), x, y, dx, dy, phase, momentum, Input::Bool(is_precise), Input::Int(0), Input::Bool(true)],
             ]
         });

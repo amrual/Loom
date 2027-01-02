@@ -404,7 +404,18 @@ impl Painter<'_> {
                 let levels = &levels[left + first..][..out.len()];
                 match self.blend {
                     Blend::Normal => return put_over(out, levels, self.filled[3]),
-                    Blend::Copy if self.filled[3] == 0 => return out.copy_from_slice(levels),
+                    Blend::Copy => {
+                        let filled = self.filled[3];
+                        if filled == 0 {
+                            out.copy_from_slice(levels);
+                        } else {
+                            let mask = u32::from_le_bytes([0, 0, 0, filled]);
+                            for (dst, &src) in out.iter_mut().zip(levels) {
+                                *dst = (u32::from_le_bytes(src) | mask).to_le_bytes();
+                            }
+                        }
+                        return;
+                    }
                     _ => {}
                 }
             }
@@ -495,4 +506,44 @@ fn soft_light(source: Color, under: Color) -> Color {
     }
     result[3] = source[3] + under[3] * (1.0 - source[3]);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Blend, Line, Paint, Painter, Source, Step, over_filled};
+    use crate::blocks::{in_blocks, rounded};
+
+    #[test]
+    fn paint_solid_copy_matches_float_path_for_every_level_and_page_opacity() {
+        let levels: Vec<[u8; 4]> =
+            (0..=255u8).map(|v| [v, v.wrapping_mul(3), v.wrapping_add(17), v.wrapping_mul(7)]).collect();
+        let step = Step { source: Source::Clear, shape: None, blend: Blend::Copy, opacity: 1.0 };
+        for is_opaque in [false, true] {
+            let filled = [0, 0, 0, if is_opaque { 255 } else { 0 }];
+            let painter = Painter {
+                step: &step,
+                cuts: &[],
+                clip: None,
+                columns: 0..256,
+                width: 256,
+                filled,
+                blend: Blend::Copy,
+            };
+            for left in [0usize, 3] {
+                for first in [0usize, 5] {
+                    for len in (0..=40usize).chain([levels.len() - left - first]) {
+                        let ink = Paint::Line(Line::Levels(&levels), left);
+                        let mut actual = vec![[9, 8, 7, 6]; len];
+                        painter.paint_solid(&mut actual, first, &ink);
+                        let mut expected = vec![[9, 8, 7, 6]; len];
+                        in_blocks(&mut expected, |index, block| {
+                            let source = painter.colors(&ink, first + index);
+                            *block = rounded(&source).map(|level| over_filled(level, filled));
+                        });
+                        assert_eq!(actual, expected, "{is_opaque} {left} {first} {len}");
+                    }
+                }
+            }
+        }
+    }
 }

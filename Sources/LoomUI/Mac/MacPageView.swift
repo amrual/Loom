@@ -127,12 +127,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package var overlayEffects: LoomOverlayEffectFactory?
     var overlayState: LoomOverlayEffects?
     var effectsHost: CALayer? { layer }
-    private weak var projection: CALayer?
-    func mountRenderedLayers(in host: CALayer?) {
-        guard let destination = host ?? layer, content.superlayer !== destination else { return }
-        projection = host
-        LoomLayerTransaction.still { planes.forEach(destination.addSublayer) }
-    }
     private var planes: [CALayer] { [display.lowerRoot, content, display.upperRoot, display.liftRoot].compactMap { $0 } }
     private var makeHostField: LoomNativeControlFactory?
     private var focusWatch: NSKeyValueObservation?
@@ -145,6 +139,9 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             session.set(LoomDisplaySettings.directionSlot, .bool(userInterfaceLayoutDirection == .rightToLeft))
             needsLayout = true
         }
+    }
+    var reducedTransparency = LoomAccessibilityDisplay.reduceTransparency() {
+        didSet { if reducedTransparency != oldValue { needsLayout = true } }
     }
     package var reducedMotion = false { didSet { if reducedMotion != oldValue { needsLayout = true } } }
     private var storedFrameClock: LoomFrameClock?
@@ -203,8 +200,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }
         (display.lowerRoot.zPosition, display.upperRoot.zPosition) = (LoomRaisedPlane.belowZ, 1)
         renderer.hostView = self
-        finishShaders = display.bindShaders(passthrough: true)
-        display.bindCaptureMasks()
+        finishShaders = display.bindPageLayers(passthrough: true)
         display.afterPresent = { [weak self] in
             if let self, !slots.mounts.isEmpty {
                 if updateSlots().map({ !$0 || self.mountSlots() }) != true { needsLayout = true }
@@ -249,24 +245,31 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             else if let image = theme.images?(name) { use(image) }
             return nil
         }
-        display.resourceLayer = { [weak self] resource, identity, instance, name, frame, paint, textFlags in
+        display.resourceLayer = { [weak self] resource, identity, instance, name, frame, paint, textFlags, group, radiusOrSpacing, strengthOrWidth, tint in
             guard let self else { return nil }
             if !rowIcons.isEmpty, let button = rowIcons[name] { return button.holder }
             if resource == .text || paint || resource == .glass || resource == .glassGroup || resource == .control {
+                if resource == .glassGroup {
+                    let key = NSNumber(value: identity << 8 | UInt64(resource.rawValue))
+                    let layer = panes.object(forKey: key) ?? LoomLayer()
+                    layer.bounds.size = frame.size
+                    renderer.applyGlassGroup(layer, spacing: radiusOrSpacing, width: strengthOrWidth, flags: textFlags)
+                    panes.setObject(layer, forKey: key)
+                    layer.surface?.page = renderer
+                    return layer
+                }
                 var unused: UInt8 = 0
                 guard let page = session.handle, let bytes = try? loom_page_element_into(page.id, instance, &unused, 0).bytes() else { return nil }
                 var reader = LoomRustReader(bytes)
                 if resource == .control {
-                    guard bytes.first == NodeKind.particles.rawValue, let tail = reader.splitTail(), let element = reader.hostedLeaf(size: frame.size), let made = LoomHostedEmitter.read(tail) else { return nil }
                     let layer = LoomLayer()
                     layer.bounds.size = frame.size
-                    renderer.applyEmitter(layer, element, effectBudget == nil && made.isSprite ? nil : made.emitter)
-                    return layer
+                    return renderer.applyEmitter(layer, &reader) ? layer : nil
                 }
-                if resource == .glass || resource == .glassGroup {
+                if resource == .glass {
                     guard let rows = reader.rows() else { return nil }
                     let key = NSNumber(value: identity << 8 | UInt64(resource.rawValue))
-                    let pane = renderer.pageSurface(rows, frame, group: resource == .glassGroup, scale: text.scale, reusing: panes.object(forKey: key))
+                    let pane = renderer.pageSurface(rows, frame, group: (group as? LoomLayer)?.surface?.glassGroup, flags: textFlags, radius: radiusOrSpacing, strength: strengthOrWidth, tint: tint, scale: text.scale, reusing: panes.object(forKey: key))
                     panes.setObject(pane, forKey: key)
                     pane?.surface?.page = renderer
                     return pane
@@ -312,12 +315,12 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             }
             if resource == .media, let element = slots.mounts[identity]?.element ?? artwork(identity, instance, name, frame.size) {
                 let previous = element.renderObject as? LoomHostedLayer
-                if let hosted = previous ?? (name.hasPrefix("frames:") ? LoomFramesLayer() : layerFactory?(element)) {
+                if let hosted = previous ?? (name.hasPrefix("frames:") ? LoomFramesLayer() : layerFactory?(element.slot)) {
                     if previous == nil {
                         element.renderObject = hosted
                         hosted.mount(in: self)
                     }
-                    LoomHostedLayersPlan.syncLayer(hosted, element: element, bounds: CGRect(origin: .zero, size: frame.size),
+                    LoomHostedLayersPlan.syncLayer(hosted, element: element.slot, bounds: CGRect(origin: .zero, size: frame.size),
                         previousSize: previous?.layer.bounds.size, scale: text.scale, space: LoomRasterSpace.of(window), theme: text.theme)
                     (hosted as? LoomHostedPlaybackLayer)?.tell({ [weak self] in self?.session }, as: identity)
                     return hosted.layer
@@ -355,7 +358,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
                     layer.contents = tint.flatMap { tint in shade.flatMap { ImageLayer.tinted($0, tint, grey: picture.greyTint) } } ?? shade
                     if animated, image != nil, self?.reducedMotion == false {
                         let fade = CABasicAnimation(keyPath: "contents")
-                        fade.duration = LoomSourceImageState<CGImage>.arrivalFade
+                        fade.duration = LoomImageLoad.arrivalFade
                         layer.add(fade, forKey: "contents")
                     }
                 }
@@ -645,7 +648,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         let interrupted = landing?.reply
         guard let next = try? Page("reload", Destination { [self] page, _, values, _ in
             try replace(document, on: page, context: context, values: values, images: deliveredImages); try page.attach(session)
-        }, LoomReloadState.slots(of: session), .init(), nil) else { return }
+        }, session.carriedSlots(), .init(), nil) else { return }
         ownedPage?.close(); ownedPage = next
         if trust == .app || playbackActive { session.activateSources() }
         updateNow()
@@ -1084,6 +1087,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     private var hostFlags: Int {
         LoomPlatformView.buttonFeedbackFlags | (renderer.dustFrozen ? 64 : 0) | (session.document.uses(.glassWave) && LoomPlatformView.appIsActive() ? 512 : 0)
+            | (reducedTransparency ? 32 : 0)
+            | (renderer.glassFactory == nil ? 0 : 1 << 31)
             | (LoomControlLens.enabled() && LoomLensLayers.available ? 1048576 : 0)
             | (session.document.meta["tabGroup"] == nil ? 0 : (LoomTabGroup.lensEnabled() ? 0 : 2048) | (LoomTabGroup.reduceMotion() == reducedMotion ? 0 : 131072))
     }
@@ -1166,7 +1171,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             if let lifted = display.liftRoot, lifted.superlayer == nil {
                 lifted.prepareLoomContent()
                 (lifted.zPosition, lifted.bounds.size) = (3, bounds.size)
-                (projection ?? layer)?.addSublayer(lifted)
+                layer?.addSublayer(lifted)
             }
             for (id, element) in artworks where (element.renderObject as? LoomHostedLayer)?.layer.superlayer == nil {
                 releaseSlot(element)
@@ -1447,9 +1452,9 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     @objc private func mediaDataChanged(_ notification: Notification) {
         guard let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
         for element in slots.elements where LoomMediaSource(element.style.image)?.dataID == id {
-            (element.renderObject as? LoomNativeControl)?.update(element, theme: text.theme, animated: true)
+            (element.renderObject as? LoomNativeControl)?.update(element.slot, theme: text.theme, animated: true)
             if let hosted = element.renderObject as? LoomHostedLayer {
-                LoomLayerTransaction.still { hosted.update(element, size: hosted.layer.bounds.size, scale: text.scale, space: LoomRasterSpace.of(window), theme: text.theme) }
+                LoomLayerTransaction.still { hosted.update(element.slot, size: hosted.layer.bounds.size, scale: text.scale, space: LoomRasterSpace.of(window), theme: text.theme) }
             }
         }
     }

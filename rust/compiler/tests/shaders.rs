@@ -401,3 +401,45 @@ Rect().fill("#FF0000").frame(width: 8, height: 4)
         assert_eq!(run(&source, Trust::App).err().unwrap().message, expected, "{pass}");
     }
 }
+
+#[test]
+fn shader_scanner_ignores_longer_identifiers_during_compilation() {
+    use loom_compiler::{Options, Trust, compile, libraries::Libraries};
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let non_arg_member = r#"shader glow """
+struct Bag { float4 args[4]; };
+LOOM_FILL(glow) {
+    Bag menu;
+    menu.args[3] = float4(1.0);
+    return half4(menu.args[3]);
+}
+"""
+MetalView("glow", 1.0)"#;
+    let err = compile(non_arg_member, &options).err().unwrap();
+    assert_eq!(err.message, "shader glow reads 0 arguments but gets 1");
+
+    let custom_helper = r#"shader glow """
+float4 my_loom_color(float4 x) { return x; }
+float my_loom_arg(LoomUniforms u, int i, float d) { return d; }
+LOOM_FILL(glow) {
+    float x = my_loom_arg(u, 5, 0.0);
+    return half4(my_loom_color(u.args[0]) + x);
+}
+"""
+MetalView("glow", 0.5)"#;
+    let doc = compile(custom_helper, &options).unwrap().document;
+    let shaders = doc.meta.get("shaders").unwrap().as_record().unwrap();
+    let entry = shaders.get("glow").unwrap().as_record().unwrap();
+    assert_eq!(entry.get("kind").unwrap().as_str(), Some("fill"));
+    assert_eq!(entry.get("args").unwrap().as_int(), Some(1));
+    assert_eq!(entry.get("colors").unwrap().as_list().unwrap().len(), 0);
+}

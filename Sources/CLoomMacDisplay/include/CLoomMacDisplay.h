@@ -35,6 +35,7 @@ typedef struct {
 } LoomMacMorphCurve;
 // Builds a morph of a text inside its container: the groups of leaving, moving and entering layers, their blur, the
 // reveal of a height that changes from revealFrom, and every layer of the plan with its animations.
+CALayer *_Nullable LoomMacPlayStream(CALayer *layer, CALayer *mask, CGImageRef _Nullable old, LoomTextMorphEdit plan);
 void LoomMacPlayMorph(CALayer *container, const LoomTextMorphLayer *layers, LoomTextMorphPlan plan, CGFloat revealFrom,
                       CGImageRef _Nullable oldLetters, CGImageRef _Nullable newLetters, CGImageRef _Nullable oldText, CGImageRef _Nullable newText,
                       NSArray *fills, LoomMacMorphCurve curve);
@@ -69,8 +70,8 @@ void LoomMacPlayMorph(CALayer *container, const LoomTextMorphLayer *layers, Loom
 - (nullable CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(pinnedLayer(node:ordinal:));
 @property (nonatomic) BOOL requiresResolvedPictures;
 @property (nonatomic) BOOL providesTextFields;
-@property (nonatomic, copy, nullable) id _Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame, BOOL paint, uint32_t textFlags);
-@property (nonatomic, copy, nullable) void (^glassPress)(CALayer *layer, CGAffineTransform press, NSInteger motion);
+@property (nonatomic, copy, nullable) id _Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame, BOOL paint, uint32_t flags, CALayer * _Nullable glassGroup, double radiusOrSpacing, double strengthOrWidth, CGColorRef _Nullable tint);
+@property (nonatomic, copy, nullable) void (^glassPress)(CALayer *layer, CGRect frame, CGAffineTransform press, NSInteger motion, uint32_t park);
 @property (nonatomic, copy, nullable) void (^thumbLens)(CALayer *host, CGRect frame, CGFloat progress, CGFloat scale, uint32_t flags, CGRect bounds, CGRect mask, CGFloat cornerRadius);
 @property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, uint32_t textFlags, LoomShaderList *_Nullable shader);
 @property (nonatomic, copy, nullable) void (^mediaOpacity)(CALayer *layer, CGFloat own, float shown, CGFloat sampled);

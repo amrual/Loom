@@ -3,23 +3,26 @@ import XCTest
 import LoomCompiler
 import LoomBridge
 
-final class PageScopeTests: XCTestCase {
+final class PageScopeTests: XCTestCase, LoomRuntimeDelegate {
+    func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {}
+    func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { runtime.flush() }
+
     func testHeadlessPageReadsTheUpdatedTreeAndCallsItsLibrary() throws {
         let libs = LoomLibraries([LoomLibrary(name: "api", summary: "", functions: [LoomFunction("save", ["value"], kind: .action, summary: "")])])
         var saved: [Value] = []
         libs.implementAction("api.save") { args, call in XCTAssertTrue(call.origin === self); saved += args }
         let doc = try LoomCompiler.compile("import api\nstate n = 1\nText(str(n)).id(\"label\")\non add() { n += 1; api.save(n) }", libraries: libs, trust: .app)
-        XCTAssertNil(LoomHeadlessPage.start(document: doc, libraries: libs, trust: .app, defaultAwaitTimeout: 0))
-        let page = try XCTUnwrap(LoomHeadlessPage.start(document: doc, initialState: ["n": 5], libraries: libs, trust: .app, defaultAwaitTimeout: 2))
-        page.origin = self
-        XCTAssertEqual(page.element("label")?.style.text, "5")
+        XCTAssertNil(LoomHeadlessPage.open(document: doc, libraries: libs, trust: .app, defaultAwaitTimeout: 0))
+        let page = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: ["n": 5], libraries: libs, trust: .app, defaultAwaitTimeout: 2))
+        page.delegate = self
+        XCTAssertEqual(LoomInputLookup.element(id: "label", in: page.root)?.style.text, "5")
         XCTAssertTrue(page.handle("add"))
-        XCTAssertEqual(page.element("label")?.style.text, "6")
+        XCTAssertEqual(LoomInputLookup.element(id: "label", in: page.root)?.style.text, "6")
         XCTAssertEqual(saved, [try XCTUnwrap(page.value(of: "n"))])
     }
 
     func testRejectedInputDoesNotPublishPanelPlacement() throws {
-        let runtime = LoomTestPage(document: try LoomCompiler.compile("Scene3D(camera: .perspective) { Panel3D(.texture, width: 2) { Rect() } }"), trust: .app)
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("Scene3D(camera: .perspective) { Panel3D(.texture, width: 2) { Rect() } }"), trust: .app)
         let page = try XCTUnwrap(runtime.pageSession)
         let panel = try XCTUnwrap(runtime.root.children.first)
         let id = try XCTUnwrap(page.projectedInstance(of: panel))
@@ -39,7 +42,7 @@ final class PageScopeTests: XCTestCase {
     }
 
     func testMalformedEffectsDoNotPublishChanges() throws {
-        let runtime = LoomTestPage(document: try LoomCompiler.compile("state n = 0\nRect()"), trust: .app)
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("state n = 0\nRect()"), trust: .app)
         let page = try XCTUnwrap(runtime.pageSession)
         page.dirty = false
         var reader = LoomRustReader([0,0,0,0, 0,0,0,0,0,0,240,127, 1,0,0,0, 0,0,0,0, 1,0,0,0, 3])

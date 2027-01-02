@@ -11,12 +11,12 @@ final class PortableHostPartsTests: HeldMotionTestCase {
         let view = LoomHostView(frame: .zero)
         var mountHost: LoomHost { view }
         var ink: LoomColor?
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) { ink = theme.colorOrNil(.token("ink")) }
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { ink = theme.colorOrNil(.token("ink")) }
     }
 
     private final class Artwork: LoomHostedArtwork {
         var ink: LoomColor?
-        override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { ink = theme.colorOrNil(.token("ink")) }
+        override func arrange(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, theme: LoomTheme) { ink = theme.colorOrNil(.token("ink")) }
     }
 
     private final class Plugin: LoomViewPlugin {
@@ -70,8 +70,8 @@ final class PortableHostPartsTests: HeldMotionTestCase {
     func testHostedControlsAndLayersTakeTheColorsOfTheirDocument() throws {
         let view = try view("meta tokens = [\"ink\": \"#ff0000\"]\nmeta tokensState = \"chosen\"\nstate chosen = null\nHStack { Media(\"field\").frame(width: 20, height: 20); Media(\"art\").frame(width: 20, height: 20) }")
         let control = Control(), art = Artwork(playsMedia: false)
-        view.media = { element, _ in element.style.image == "field" ? control : nil }
-        view.hostedLayers = { $0.style.image == "art" ? art : nil }
+        view.media = { element, _ in element.image == "field" ? control : nil }
+        view.hostedLayers = { $0.image == "art" ? art : nil }
         show(view)
         XCTAssertEqual([control.ink, art.ink], [LoomTheme.rgb(0xff0000), LoomTheme.rgb(0xff0000)])
         view.runtime.set("chosen", ["ink": "#00ff00"])

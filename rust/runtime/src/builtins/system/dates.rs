@@ -461,6 +461,9 @@ impl System<'_> {
         locale: Input<'_>,
         zone: Input<'_>,
     ) -> Result<Option<String>> {
+        if !(seconds.abs() < 1e15) {
+            return Ok(None);
+        }
         if matches!(zone, Text("UTC")) {
             return Ok(self.names(place, 0, field, locale, &[0.])?.and_then(|names| names.first().cloned()));
         }

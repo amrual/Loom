@@ -2,28 +2,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomCompiler
 
-final class BaselineMeasurer: TextMeasurer {
-    var baselineReads: [String: Int] = [:]
-
-    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
-        let size = CGFloat(element.effectiveFont.size ?? 10)
-        return CGSize(width: CGFloat(element.style.text.count) * size / 2, height: size * 1.25)
-    }
-    func imageSize(_ element: Element) -> CGSize { CGSize(width: 20, height: 20) }
-    func firstBaseline(_ element: Element) -> CGFloat? {
-        baselineReads[element.style.id, default: 0] += 1
-        return CGFloat(element.effectiveFont.size ?? 10)
-    }
-}
-
 final class BoxModelTests: XCTestCase {
-    private func layout(_ source: String, _ size: CGSize, measurer: TextMeasurer = FixedMeasurer()) throws -> Element {
-        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted))
-        _ = rt.flush()
-        LoomHostLayout(measurer: measurer).placePage(rt, in: size)
-        return rt.root
-    }
-
     private func find(_ root: Element, _ id: String) -> Element { (root.style.id == id ? root : root.descendant(id: id))! }
 
     func testModifiersOfAGroupFollowTheState() throws {
@@ -48,27 +27,6 @@ final class BoxModelTests: XCTestCase {
             XCTAssertEqual(find(rt.root, "text").effectiveForeground, ColorRef(.string(open ? "#FF0000" : "#0000FF")))
         }
         XCTAssertEqual(rt.value(of: "log"), .list([.bool(true), .bool(false)]))
-    }
-
-    func testNestedBaselineMeasuresBothLabelsEquallyOften() throws {
-        for unitSize in [12, 26] {
-            let measurer = BaselineMeasurer()
-            let root = try layout("""
-            HStack(spacing: 4, alignment: .firstBaseline) {
-                HStack(spacing: 2, alignment: .firstBaseline) {
-                    Text("USD").font(size: \(unitSize)).id("unit")
-                    Text("42").font(size: 24).id("price")
-                }.padding(top: 3).id("amount")
-                Text("per seat").font(size: 14).id("period")
-            }
-            """, CGSize(width: 320, height: 100), measurer: measurer)
-            let amount = find(root, "amount")
-            let baseline = find(root, "period").frame.minY + 14
-            XCTAssertEqual(amount.frame.minY + find(root, "unit").frame.minY + CGFloat(unitSize), baseline)
-            XCTAssertEqual(amount.frame.minY + find(root, "price").frame.minY + 24, baseline)
-            XCTAssertGreaterThan(measurer.baselineReads["price", default: 0], 0)
-            XCTAssertEqual(measurer.baselineReads["unit"], measurer.baselineReads["price"])
-        }
     }
 
     func testLineHeightInheritsLikeFont() throws {

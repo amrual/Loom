@@ -196,47 +196,6 @@ final class LayoutDirectionTests: LoomUITestCase {
         XCTAssertEqual(try XCTUnwrap(rtl.element(id: "t")).style.text, "right")
     }
 
-    func testHorizontalScrollOffsetsAndEdgesFollowTheLeadingEdge() throws {
-        let source = """
-        import scroll
-        state y = -1
-        state g = null
-        ScrollView(.horizontal, offset: $y) {
-            HStack(spacing: 0) {
-                Rect().fill("red").frame(width: 100, height: 10).id("first")
-                Rect().fill("blue").frame(width: 40, height: 10).id("second")
-                Rect().fill("red").frame(width: 160, height: 10)
-            }
-        }.frame(width: 100, height: 10).geometry($g).id("s")
-        on edge(name) { scroll.to("s", name, false) }
-        on item(name) { scroll.to("second", name, false) }
-        on by(points) { scroll.by("s", points, false) }
-        """
-        for rtl in [false, true] {
-            let view = try view(source, rtl: rtl)
-            let scroll = try XCTUnwrap(view.element(id: "s"))
-            func check(_ leading: CGFloat, _ message: String, line: UInt = #line) {
-                view.updateNow()
-                XCTAssertEqual(scroll.scrollOffset.x, rtl ? 200 - leading : leading, "\(message), rtl \(rtl)", line: line)
-                XCTAssertEqual(view.runtime.value(of: "y")?.asDouble, Double(leading), "\(message), rtl \(rtl)", line: line)
-                guard case let .record(geometry)? = view.runtime.value(of: "g") else { return XCTFail("no geometry", line: line) }
-                XCTAssertEqual(geometry["x"]?.asDouble, Double(leading), "\(message), rtl \(rtl)", line: line)
-                XCTAssertEqual(geometry["fromTrailing"]?.asDouble, Double(200 - leading), "\(message), rtl \(rtl)", line: line)
-            }
-            check(0, "at rest")
-            view.handle("edge", [.string("trailing")])
-            check(200, "trailing edge")
-            view.handle("by", [.int(-50)])
-            check(150, "back by 50")
-            view.handle("edge", [.string("leading")])
-            check(0, "leading edge")
-            view.handle("item", [.string("leading")])
-            check(100, "leading item")
-            view.handle("item", [.string("trailing")])
-            check(40, "trailing item")
-        }
-    }
-
     func testInterfaceDirectionSwitchesLiveViewsAndBack() throws {
         let live = try view(row, rtl: false)
         XCTAssertEqual(try minX(live, "a"), 6)

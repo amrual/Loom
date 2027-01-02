@@ -154,6 +154,7 @@ pub(super) struct Selection {
     glyphs: Vec<Glyph>,
     unit: u8,
     anchor: Range<usize>,
+    link_word: Option<Range<usize>>,
     range: Range<usize>,
     press: Option<Point>,
     dragged: bool,
@@ -247,7 +248,7 @@ impl Selection {
         }
         Some(Self {
             joins, head: None, others: Vec::new(), spot, direct, source, links, identity, resources: snap.resources, cached: Vec::new(), lines: Vec::new(), glyphs: Vec::new(),
-            headers: Vec::new(), tie: Tie::Recorded, unit, anchor: 0..0, range: 0..0, press: None, dragged: false,
+            headers: Vec::new(), tie: Tie::Recorded, unit, anchor: 0..0, link_word: None, range: 0..0, press: None, dragged: false,
         })
     }
 
@@ -371,6 +372,7 @@ impl Selection {
         let range = moved(&self.spot.text, &text, &self.range)?;
         let place = |at: usize| (at >= self.range.start && at <= self.range.end).then(|| range.start + at - self.range.start);
         self.anchor = place(self.anchor.start)?..place(self.anchor.end)?;
+        self.link_word = None;
         self.head = match self.head {
             Some(head) => Some(place(head)?),
             None => None,
@@ -461,6 +463,15 @@ impl Selection {
         Some(without(self.range.clone(), &covered))
     }
 
+    fn drag_anchor(&self, same_text: bool, reached: &Range<usize>) -> &Range<usize> {
+        if self.dragged && self.unit == WORD && let Some(word) = &self.link_word
+            && (!same_text || reached.end <= self.anchor.start || reached.start >= self.anchor.end)
+        {
+            return word;
+        }
+        &self.anchor
+    }
+
     fn extend(&mut self, p: Point, shift: bool) {
         let Some(line) = self.line(p) else { return };
         let (anchor, reached) = if shift {
@@ -468,7 +479,8 @@ impl Selection {
             let at = self.offset(line, p.x, false);
             (&self.range, at..at)
         } else {
-            (&self.anchor, self.span(self.offset(line, p.x, self.unit != CHARACTER)))
+            let reached = self.span(self.offset(line, p.x, self.unit != CHARACTER));
+            (self.drag_anchor(true, &reached), reached)
         };
         self.set(union(anchor.clone(), reached));
     }
@@ -729,7 +741,14 @@ impl LivePage {
         } else {
             self.metrics.presses.get_mut(index).and_then(Option::take)
         };
+        if shift && spot.is_none() && let Some(selection) = &mut self.selection
+            && self.page.text_is_covered(point, selection.spot.instance).ok()?
+        {
+            selection.press = None;
+            return self.selection.take();
+        }
         if shift && self.selection.as_ref().is_some_and(|selection| selection.joins && !selection.is_empty()) {
+            self.selection.as_mut()?.unit = CHARACTER;
             self.reach_point(point);
             let selection = self.selection.as_mut()?;
             (selection.press, selection.dragged) = (Some(point), false);
@@ -758,6 +777,7 @@ impl LivePage {
         let link = if unit == WORD {
             own.unwrap_or_else(|| selection.link_range(&snap, at))
         } else { None };
+        if link.is_some() { selection.link_word = Some(selection.span(at)); }
         selection.anchor = link.unwrap_or_else(|| selection.span(at));
         selection.range = selection.anchor.clone();
         Some(selection)
@@ -842,6 +862,7 @@ impl LivePage {
             let held = self.selection.as_mut().filter(|held| held.identity == id && held.range == s.range);
             if s.joins && let Some(page) = page && let Some(held) = held {
                 held.press = None;
+                held.unit = CHARACTER;
                 self.reach_point(page)?;
             } else {
                 s.anchor = s.range.clone();
@@ -1005,7 +1026,7 @@ impl LivePage {
         let home = self.selection.as_mut()?;
         let at = |instance| texts.iter().position(|&text| text == instance);
         let (from, to) = (at(home.spot.instance)?, at(head)?);
-        let (anchor, length) = (home.anchor.clone(), home.spot.text.len());
+        let (anchor, length) = (home.drag_anchor(from == to, &reached).clone(), home.spot.text.len());
         home.head = None;
         match from.cmp(&to) {
             Ordering::Equal => {
@@ -1146,7 +1167,12 @@ impl LivePage {
                     }
                 }
                 Control::Release { .. } | Control::CancelPress => {
-                    if let Some(s) = &mut self.selection { s.press = None; }
+                    if let Some(s) = &mut self.selection {
+                        if let Some(word) = s.link_word.take() && (s.range.start > s.anchor.start || s.range.end < s.anchor.end) {
+                            s.anchor = word;
+                        }
+                        s.press = None;
+                    }
                 }
                 Control::Key("c") if modifiers & (CONTROL | COMMAND) != 0 => {
                     copy = self.selected_string().unwrap_or_default();
@@ -1194,7 +1220,7 @@ fn selection_copy_scopes_utf16_and_clear_to_the_owning_text() {
         let identity = selectable(&snap, at).unwrap().0;
         live.selection = Some(Selection {
             source: spot.text.clone(), links: Vec::new(), spot, identity, resources: snap.resources, direct: true, headers: Vec::new(), tie: Tie::Recorded, cached: Vec::new(), lines: Vec::new(), glyphs: Vec::new(),
-            unit: 1, anchor: 5..9, range: 5..9, press: None, dragged: false, joins: false, head: None, others: Vec::new(),
+            unit: 1, anchor: 5..9, link_word: None, range: 5..9, press: None, dragged: false, joins: false, head: None, others: Vec::new(),
         });
     });
     let copy = Text("selectionCopy");

@@ -5,7 +5,6 @@ import LoomCore
 
 extension LoomPageView {
     func value(of slot: String) -> LoomApp.Value? { rowSession?.value(of: slot) }
-    func projectedPoint(fromView point: CGPoint) -> CGPoint { point }
     @discardableResult func handle(_ name: String, _ arguments: [LoomApp.Value] = []) -> Bool {
         defer { updateNow() }
         return rowSession?.handle(name, arguments) == true

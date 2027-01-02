@@ -481,7 +481,7 @@ fn mac_field(live: &mut super::LivePage) -> Option<(Rows, Option<FieldWindow>)> 
     let line = if wraps && !label.centers_lines { Frame { height: 0., ..area } } else { area };
     let mut rows = measured_rows(&snap, &live.metrics, instance, line, shown, Some(typed))?;
     rows.area = Frame { width: area.width + 1., ..area };
-    let window = if wraps && is_in_label && !label.hint {
+    let window = if (wraps || snap.layout.token_state(instance).is_some()) && is_in_label && !label.hint {
         shown_window(live, focused, &mut rows, area, label.centers_lines, &label.text, start..end)
     } else { None };
     Some((rows, window))
@@ -2595,6 +2595,10 @@ pub(crate) mod tests {
         let mut scrolls = Vec::new();
         while !data.is_empty() {
             let instance = count(&mut data);
+            if [u32::MAX - 7, u32::MAX - 8].contains(&(instance as u32)) {
+                assert!(!scrolls.is_empty());
+                continue;
+            }
             let _node = count(&mut data);
             if instance == u32::MAX as usize {
                 assert!(!scrolls.is_empty());
@@ -7754,15 +7758,20 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let snapshot = query(&[Input::Text("hostElements"), Input::Null]);
         let revision = i64::from_le_bytes(snapshot[16..24].try_into().unwrap());
         let list = crate::with_page_snapshot(id, |s| s.session.instances().iter()
-            .position(|item| item.kind == loom_runtime::layout::tree::Kind::ForEach as u8).unwrap()).unwrap();
-        let indices = [Input::Int(list as i64)];
-        let retry = || query(&[Input::Text("hostElements"), Input::Int(revision), Input::List(&indices)]);
+            .find(|item| item.kind == loom_runtime::layout::tree::Kind::ForEach as u8).unwrap().identity.0).unwrap();
+        let retry = || query(&[Input::Text("hostElements"), Input::Int(revision)]);
+        let frames = |since| query(&[Input::Text("hostFrames"), Input::Int(since)]);
         assert_eq!(retry().len(), 24);
         assert_eq!(step(id, Some(&packet(None, None)), Output::Advance).state, crate::DONE);
+        assert_eq!(frames(revision)[0], 0);
         let reply = retry();
         assert_eq!(&reply[16..24], &snapshot[16..24]);
-        let mut ranges = &reply[24..];
-        assert_eq!((count(&mut ranges), count(&mut ranges)), (list, 1));
+        assert_eq!(&reply[24..32], &list.to_le_bytes());
+        let mut ranges = &reply[32..];
+        assert_eq!(count(&mut ranges), 1);
+        assert_eq!(retry().len(), 24);
+        assert_eq!(frames(revision)[0], 24);
+        assert_eq!(frames(0)[0], 0);
         assert_eq!(std::array::from_fn::<_, 4, _>(|_| count(&mut ranges)), [0, 2, 0, 2]);
         assert!(ranges.is_empty());
         assert!(crate::free(id));

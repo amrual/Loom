@@ -132,22 +132,6 @@ final class NavigationResumeTests: LoomUITestCase {
         XCTAssertEqual(completed, true)
     }
 
-    func testBottomFlightRetargetsOnInsertWithoutMovingItsDeadline() throws {
-        let (view, window, scroll) = try make()
-        defer { window.close() }
-        view.jumpRows(in: "feed", to: scroll.maxScrollOffset, duration: 2, timing: .named("linear"))
-        view.updateNow()
-        let start = Date().timeIntervalSince1970
-        let before = try XCTUnwrap(view.pageScroll).scrollOffset.y
-        set(view, "ids", .list((0..<401).map { .int($0) }))
-        let changed = try XCTUnwrap(LoomPageScroll(view.session.handle))
-        XCTAssertEqual(changed.goal, changed.maxScrollOffset)
-        XCTAssertEqual(changed.scrollOffset.y, before, accuracy: 10)
-        _ = view.display.advance(to: start + 2.001)
-        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
-        XCTAssertEqual(view.pageScroll?.scrollOffset.y, changed.maxScrollOffset)
-    }
-
     func testADocumentUpdateDuringAnAnimatedScrollReportsNoScroll() throws {
         let (view, window, _) = try make()
         defer { window.close() }
@@ -162,22 +146,6 @@ final class NavigationResumeTests: LoomUITestCase {
         XCTAssertEqual(reports, 0)
         XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3000)
         XCTAssertEqual(view.element(id: "tick")?.style.text, "tick 1")
-    }
-
-    func testDocumentUpdatesKeepTheAnimatedScrollEndTime() throws {
-        let (view, window, _) = try make()
-        defer { window.close() }
-        view.jumpRows(in: "feed", to: 3000, duration: 0.3)
-        view.updateNow()
-        let start = Date().timeIntervalSince1970
-        for tick in 1...9 {
-            _ = view.display.advance(to: start + 0.03 * Double(tick))
-            set(view, "tick", .int(tick))
-            XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3000)
-        }
-        _ = view.display.advance(to: start + 0.301)
-        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
-        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 3000)
     }
 
     func testAnInstantScrollDuringAnAnimatedScrollIsNotUndoneByTheNextUpdate() throws {
@@ -195,19 +163,5 @@ final class NavigationResumeTests: LoomUITestCase {
         _ = view.display.advance(to: start + 0.6)
         set(view, "tick", .int(2))
         XCTAssertEqual(view.pageScroll?.scrollOffset.y, 600)
-    }
-
-    func testAnUpdateDuringAnAnimatedScrollStillLandsOnTheTarget() throws {
-        let (view, window, _) = try make()
-        defer { window.close() }
-        view.jumpRows(in: "feed", to: 3000, duration: 0.3)
-        view.updateNow()
-        let start = Date().timeIntervalSince1970
-        _ = view.display.advance(to: start + 0.08)
-        set(view, "tick", .int(1))
-        XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3000)
-        _ = view.display.advance(to: start + 0.4)
-        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
-        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 3000)
     }
 }

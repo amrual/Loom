@@ -1,23 +1,18 @@
+import CLoomBridge
 import Foundation
 
 public struct LoomSlotFade: Equatable {
-    public enum Step: Equatable {
-        case stay
-        case place
-        case move(from: [Double], LoomCurve)
-    }
-
     public static let strengths: [Double] = [0, 1, 1, 0]
 
-    public let start: Double
-    public let end: Double
+    private let top: Double
+    private let bottom: Double
     public let curve: LoomCurve?
 
     public init?(_ mask: Value?) {
         guard case let .record(mask)? = mask, let stops = mask["verticalFade"]?.asList, stops.count == 2,
               let top = stops[0].asFiniteDouble, let bottom = stops[1].asFiniteDouble else { return nil }
-        start = max(0, min(1, top))
-        end = max(start, min(1, bottom))
+        self.top = top
+        self.bottom = bottom
         if let duration = mask["duration"]?.asFiniteDouble, duration > 0 {
             curve = LoomCurve(kind: .timing(mask["curve"]?.asString ?? "linear"), duration: duration, delay: 0)
         } else {
@@ -25,14 +20,19 @@ public struct LoomSlotFade: Equatable {
         }
     }
 
-    public var locations: [Double] { [0, Double(Float(start)), Double(Float(end)), 1] }
+    public var locations: [Double] { step(from: nil, shown: nil)?.to ?? [] }
 
     public static func hides(_ locations: [Double]) -> Bool { locations.count == strengths.count && (locations[1] > 0 || locations[2] < 1) }
 
-    public func step(from placed: [Double]?, shown: @autoclosure () -> [Double]?) -> Step {
-        guard locations != placed else { return .stay }
-        guard let curve, let from = shown() ?? placed else { return .place }
-        return .move(from: from, curve)
+    public func step(from placed: [Double]?, shown: @autoclosure () -> [Double]?) -> (from: [Double]?, to: [Double])? {
+        var track = LoomGradientTrack(top: top, bottom: bottom, duration: curve?.duration ?? 0, first: .nan, start: 0, end: 0, last: 0, changes: false, moves: false)
+        if let placed, placed.count == 4 {
+            (track.first, track.start, track.end, track.last) = (placed[0], placed[1], placed[2], placed[3])
+        }
+        let reply = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), &track)
+        precondition(reply.state == LOOM_BRIDGE_DONE)
+        guard track.changes else { return nil }
+        return (track.moves ? shown() ?? placed : nil, [0, track.top, track.bottom, 1])
     }
 }
 

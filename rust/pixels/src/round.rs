@@ -102,6 +102,9 @@ impl Round {
             let reach = CONTINUOUS_CORNER_REACH * r;
             let deep = most(reach, soft);
             let upright = inverse.is_upright() && self.corners == [true; 4];
+            if inverse.is_upright() && self.unit > 0.0 && self.corners != [true; 4] && columns.end.saturating_sub(columns.start) > 32 {
+                return self.reach_continuous_asym(lines, columns, soft, slack);
+            }
             if upright && self.unit > 0.0 {
                 let half = [self.size[0] / 2.0, self.size[1] / 2.0];
                 let from_y = (lines[1][1] + lines[1][2] - self.middle[1]).abs() - half[1];
@@ -179,6 +182,113 @@ impl Round {
         let inner = if first.end - first.start > second.end - second.start { first } else { second };
         [inside(outer.0.floor() - 1.0, outer.1.ceil() + 2.0), inner]
     }
+
+    #[inline(never)]
+    fn reach_continuous_asym(
+        &self,
+        lines: [[f64; 3]; 2],
+        columns: &Range<i64>,
+        soft: f64,
+        slack: [f64; 2],
+    ) -> [Range<i64>; 2] {
+        let inside = |low: f64, high: f64| {
+            let start = (low as i64).clamp(columns.start, columns.end);
+            start..(high as i64).clamp(start, columns.end)
+        };
+        let within_x = |low_x: f64, high_x: f64, edge_y: f64| {
+            let (start_y, limit_y) = (lines[1][0] * 0.5 + lines[1][1] + lines[1][2] - self.middle[1], self.size[1] / 2.0 + edge_y);
+            if limit_y < 0.0 || start_y.abs() > limit_y || low_x > high_x {
+                return (f64::INFINITY, f64::NEG_INFINITY);
+            }
+            let (step_x, start_x) = (lines[0][0], lines[0][0] * 0.5 + lines[0][1] + lines[0][2] - self.middle[0]);
+            if step_x == 0.0 {
+                return if start_x >= low_x && start_x <= high_x {
+                    (f64::NEG_INFINITY, f64::INFINITY)
+                } else {
+                    (f64::INFINITY, f64::NEG_INFINITY)
+                };
+            }
+            let (from, to) = ((low_x - start_x) / step_x, (high_x - start_x) / step_x);
+            (least(from, to), most(from, to))
+        };
+        let r = self.radius();
+        let reach = CONTINUOUS_CORNER_REACH * r;
+        let deep = most(reach, soft);
+        let half = [self.size[0] / 2.0, self.size[1] / 2.0];
+        let y_at = lines[1][1] + lines[1][2];
+        let from_y = (y_at - self.middle[1]).abs() - half[1];
+        if from_y >= 2.0 * soft + slack[1] {
+            return [columns.start..columns.start, columns.start..columns.start];
+        }
+        let row_base = if y_at < self.middle[1] { 0 } else { 2 };
+        let (left_on, right_on) = (self.corners[row_base], self.corners[row_base + 1]);
+        let (out_x, in_x) = if !left_on && !right_on {
+            (soft, -soft)
+        } else if from_y <= -reach - soft - slack[1] {
+            (2.0 * soft, -soft)
+        } else if from_y > 0.0 {
+            (2.0 * soft, -deep)
+        } else {
+            let ext = CONTINUOUS_CORNER_REACH - 1.0;
+            let blend_x = ((half[0] / r - 1.0) / ext).clamp(0.0, 1.0);
+            let blend_y = ((half[1] / r - 1.0) / ext).clamp(0.0, 1.0);
+            let (y_sq, y_slope) = continuous_axis(from_y, blend_y, r);
+            let dist = |fx: f64| {
+                let (x_sq, x_slope) = continuous_axis(fx, blend_x, r);
+                let square = x_sq + y_sq;
+                if square == 0.0 { most(fx, from_y) } else { (square - square.sqrt()) / (x_slope + y_slope) }
+            };
+            let (mut o_lo, mut o_hi) = (-reach, 2.0 * soft);
+            for _ in 0..10 {
+                let mid = 0.5 * (o_lo + o_hi);
+                if dist(mid) >= soft { o_hi = mid; } else { o_lo = mid; }
+            }
+            let in_x = if from_y > -soft - slack[1] || soft > 0.5 * r {
+                -deep
+            } else if dist(-reach) > -soft {
+                -half[0] - 1.0
+            } else {
+                let (mut i_lo, mut i_hi) = (-reach, 0.0);
+                for _ in 0..10 {
+                    let mid = 0.5 * (i_lo + i_hi);
+                    if dist(mid) <= -soft { i_lo = mid; } else { i_hi = mid; }
+                }
+                i_lo
+            };
+            (o_hi, in_x)
+        };
+        let edge_y = if left_on || right_on { 2.0 * soft } else { soft };
+        let mut lo_out = -(half[0] + if left_on { out_x } else { soft } + slack[0]);
+        let mut hi_out = half[0] + if right_on { out_x } else { soft } + slack[0];
+        if left_on != right_on {
+            if left_on { lo_out = least(lo_out, -slack[0]); } else { hi_out = most(hi_out, slack[0]); }
+        }
+        let outer = within_x(lo_out, hi_out, edge_y + slack[1]);
+        let inner = if from_y <= -soft - slack[1] {
+            let mut lo_in = -(half[0] + if left_on { in_x } else { -soft } - slack[0]);
+            let mut hi_in = half[0] + if right_on { in_x } else { -soft } - slack[0];
+            if left_on != right_on && in_x < -half[0] {
+                if left_on { lo_in = slack[0]; } else { hi_in = -slack[0]; }
+            }
+            let (low, high) = within_x(lo_in, hi_in, edge_y - slack[1]);
+            inside(low.ceil() + 1.0, high.floor())
+        } else {
+            columns.start..columns.start
+        };
+        [inside(outer.0.floor() - 1.0, outer.1.ceil() + 2.0), inner]
+    }
+}
+
+fn continuous_axis(from_corner: f64, blend: f64, radius: f64) -> (f64, f64) {
+    let extension = CONTINUOUS_CORNER_REACH - 1.0;
+    let circle = from_corner / radius + 1.0;
+    let bend = ((1.14 - extension - circle) / 1.14).clamp(0.0, 1.0);
+    let bend_squared = bend * bend;
+    let curve = (circle + bend_squared * (0.28182 + bend * (0.672913 - 0.426068 * bend_squared))).max(0.0);
+    let curve_slope = 1.0 - bend * (0.494421 + bend * (1.770824 - 1.868719 * bend_squared));
+    let arc = circle.max(0.0);
+    let arc_sq = arc * arc;
+    (arc_sq + (curve * curve - arc_sq) * blend, (arc + (curve * curve_slope - arc) * blend) / radius)
 }
 
 /// How far from a corner a continuous curve leaves the edge, in radii.
@@ -387,6 +497,93 @@ mod tests {
                     }
                     assert_eq!(width.coverage(&area, &inverse, &outer, Some(&inner)), expected);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn continuous_asymmetric_corners_match_every_pixel() {
+        let area = Area { columns: -4..164, rows: -4..84 };
+        for mask in 1u8..15 {
+            let corners = [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0];
+            for (width, height, radius, unit) in [
+                (160., 76., 24., 1.),
+                (160., 76., 38., 0.5),
+                (50., 76., 38., 2.),
+                (160., 12., 6., 0.5),
+            ] {
+                for inverse in [
+                    Place { a: 1., b: 0., c: 0., d: 1., tx: 0.25, ty: -0.375 },
+                    Place { a: -1., b: 0., c: 0., d: 1., tx: 160.125, ty: 0.125 },
+                    Place { a: 1.25, b: 0., c: 0., d: -0.75, tx: -3.5, ty: 78.25 },
+                ] {
+                    let round = Round {
+                        middle: [80., 38.],
+                        size: [width, height],
+                        radius,
+                        corners,
+                        unit,
+                        continuous: true,
+                    };
+                    let mut expected = Runs::new(area.rows.start);
+                    for row in area.rows.clone() {
+                        for col in area.columns.clone() {
+                            expected.add(col, col + 1, round.coverage(inverse.center(col, row)));
+                        }
+                        expected.end_row();
+                    }
+                    assert_eq!(
+                        super::round_coverage(&area, &inverse, &round, None),
+                        expected,
+                        "{mask:#b} {width}x{height} r={radius} unit={unit} {inverse:?}"
+                    );
+                }
+            }
+        }
+        let wide = Area { columns: i64::MIN..i64::MAX, rows: 0..1 };
+        let tiny = Round { middle: [0., 0.5], size: [10., 10.], radius: 3., corners: [true, false, false, false], unit: 1., continuous: true };
+        let _ = tiny.reach(&Place { a: 1., b: 0., c: 0., d: 1., tx: 0., ty: 0. }, 0, &wide.columns);
+    }
+
+    #[test]
+    fn continuous_asymmetric_inner_bound_handles_high_soft_to_radius() {
+        let cases = [
+            (
+                Area { columns: 0..250, rows: 90..93 },
+                Place { a: 1., b: 0., c: 0., d: 1., tx: 0., ty: -0.3 },
+                Round { middle: [125., 120.], size: [240., 240.], radius: 60., corners: [true, false, false, false], unit: 1. / 180., continuous: true },
+            ),
+            (
+                Area { columns: -2..44, rows: -2..44 },
+                Place { a: 1., b: 0., c: 0., d: 1., tx: 0.125, ty: -0.25 },
+                Round { middle: [20., 20.], size: [40., 40.], radius: 0.33, corners: [true, false, false, false], unit: 1., continuous: true },
+            ),
+        ];
+        for (area, inverse, round) in cases {
+            let mut expected = Runs::new(area.rows.start);
+            for row in area.rows.clone() {
+                for col in area.columns.clone() {
+                    expected.add(col, col + 1, round.coverage(inverse.center(col, row)));
+                }
+                expected.end_row();
+            }
+            assert_eq!(super::round_coverage(&area, &inverse, &round, None), expected, "{round:?}");
+        }
+        let area = Area { columns: 0..160, rows: 0..160 };
+        let inverse = Place { a: 1., b: 0., c: 0., d: 1., tx: 0., ty: -0.3 };
+        for ratio in [0.1, 0.3, 0.49, 0.5, 0.55, 1.0, 1.5, 2.0] {
+            let radius = 40.0;
+            let unit = 0.5 / (radius * ratio);
+            for size in [[140., 140.], [140., 80.]] {
+                let round = Round { middle: [70., 70.], size, radius, corners: [true, false, false, false], unit, continuous: true };
+                let mut expected = Runs::new(area.rows.start);
+                for row in area.rows.clone() {
+                    for col in area.columns.clone() {
+                        expected.add(col, col + 1, round.coverage(inverse.center(col, row)));
+                    }
+                    expected.end_row();
+                }
+                assert_eq!(super::round_coverage(&area, &inverse, &round, None), expected, "ratio={ratio} size={size:?}");
             }
         }
     }

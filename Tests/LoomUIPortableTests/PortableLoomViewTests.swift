@@ -373,8 +373,8 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         """)
         var updates: [String] = []
         let context = LoomUIContext(theme: .light, localize: { $0 }), slot = LoomViewSlot(LoomHostView(frame: .zero))
-        slot.onUpdate = { updates.append($0.style.image) }
-        let view = LoomView(document: document, context: context, frame: window.root.bounds, media: { e, _ in e.style.id == "other" ? LoomViewSlot(LoomHostView()) : slot }, trust: .app)
+        slot.onUpdate = { updates.append($0.image) }
+        let view = LoomView(document: document, context: context, frame: window.root.bounds, media: { e, _ in e.id == "other" ? LoomViewSlot(LoomHostView()) : slot }, trust: .app)
         view.updateNow()
         view.runtime.set("label", .string("b"))
         view.updateNow()

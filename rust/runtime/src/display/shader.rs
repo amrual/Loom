@@ -1666,6 +1666,32 @@ mod tests {
     }
 
     #[test]
+    fn a_send_opening_clock_warps_to_its_end_then_advances_in_real_time() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let mut anchor = |fields: &[(&str, Input<'_>)]| {
+            let record = Input::Record(fields).value(&constants, &mut arena).unwrap();
+            ClockSpec::read(Values { constants: &constants, arena: &arena }, record).unwrap().unwrap().anchor.unwrap()
+        };
+        let opening = anchor(&[
+            ("since", Input::Double(200.)), ("from", Input::Double(0.62)), ("to", Input::Double(2.1)),
+            ("duration", Input::Double(0.15)), ("curve", Input::List(&[Input::Double(1. / 3.), Input::Int(0), Input::Double(2. / 3.), Input::Int(1)])),
+        ]);
+        for frame in 0..=30 {
+            let now = 200. + 0.15 * f64::from(frame) / 30.;
+            let p = ((now - 200.) / 0.15).clamp(0., 1.);
+            let expected = 0.62 + (2.1 - 0.62) * p * p * (3. - 2. * p);
+            assert!((opening.time(now) - expected).abs() <= 1e-4, "frame {frame}");
+        }
+        assert!((opening.time(200.25) - 2.2).abs() <= 1e-9);
+        let named = anchor(&[
+            ("since", Input::Double(200.)), ("to", Input::Int(1)), ("duration", Input::Int(1)),
+            ("curve", Input::Text("cubicBezier(0.333333, 0, 0.666667, 1)")),
+        ]);
+        assert!((named.time(200.25) - 0.15625).abs() <= 1e-4);
+    }
+
+    #[test]
     fn a_texture_names_another_element_with_its_wrap_and_filter() {
         let constants = Constants::default();
         let mut arena = Arena::default();

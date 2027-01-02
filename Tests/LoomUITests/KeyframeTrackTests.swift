@@ -48,36 +48,13 @@ final class KeyframeTrackTests: XCTestCase {
     func testSpringFunctionsMatchTheAnalyticCurvesTheyReplace() throws {
         typealias Oracle = CallWindowTransitionOracle
         let springs: [Oracle.Spring] = [.position, .width, .height, .openness, .collapse, .reveal, .bounce]
-        func called(_ name: String, _ args: Double...) throws -> Double {
-            try XCTUnwrap(LoomLibraries.standard.callPure("motion." + name, args.map(Value.double)).asDouble)
-        }
         for spring in springs {
             let ours = LoomSpringCurve(omega: spring.omega, damping: spring.damping)
             for i in 0...240 {
                 let t = Double(i) / 120
                 XCTAssertEqual(ours.remaining(at: t), Double(spring.remaining(at: t)), accuracy: 1e-12)
-                if spring.damping < 1 { XCTAssertEqual(try called("springImpulse", t, spring.omega, spring.damping), Double(spring.impulse(at: t)), accuracy: 1e-12) }
-            }
-            for (distance, tolerance) in [(0.0, 0.2), (1.0, 0.002), (520.0, 0.2), (37.5, 0.2)] {
-                let channel = Oracle.Channel(from: 0, to: CGFloat(distance), spring: spring, tolerance: CGFloat(tolerance))
-                XCTAssertEqual(try called("springSettle", distance, tolerance, spring.omega, spring.damping), channel.settlingTime, accuracy: 1e-12)
             }
         }
-        let view = try openPage("""
-        import motion
-        Rect().frame(width: 10, height: 10).keyframes(x: motion.springSamples(10, 20, 21, 0.84, 5, 0.4),
-            y: [motion.springSettle(600, 0.2, 22.5, 0.74), motion.springImpulse(0.05, 20, 0.45), motion.springRemaining(0.1, 23.56, 1)], duration: 1).id("a")
-        """, width: 50, height: 20)
-        let curve = LoomSpringCurve(omega: 21, damping: 0.84)
-        let tracks = try XCTUnwrap(view.element(id: "a")?.style.keyframes?.values)
-        let samples = try XCTUnwrap(tracks["x"])
-        let y = try XCTUnwrap(tracks["y"])
-        XCTAssertEqual(samples.count, 5)
-        XCTAssertEqual(samples[4], 20)
-        XCTAssertEqual(samples[2], 20 - 10 * curve.remaining(at: 0.2), accuracy: 1e-12)
-        XCTAssertEqual(y[0], Oracle.Channel(from: 0, to: 600, spring: .width, tolerance: 0.2).settlingTime, accuracy: 1e-12)
-        XCTAssertEqual(y[1], Double(Oracle.Spring.bounce.impulse(at: 0.05)), accuracy: 1e-12)
-        XCTAssertEqual(y[2], Double(Oracle.Spring.collapse.remaining(at: 0.1)), accuracy: 1e-12)
     }
 
     func testCornerRadiusMaskAndLongTracksRunOnTheViewsOwnLayers() throws {

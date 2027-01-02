@@ -257,6 +257,40 @@ fn protected_layer3_frames_keep_the_encoder_trim_with_or_without_a_shifted_tag()
 }
 
 #[test]
+fn exact_length_lame_tag_keeps_encoder_delay_and_padding() {
+    let sound = frame().repeat(4);
+    let compact = Frame {
+        bit_rate: 4,
+        mode: 0,
+        length: 182,
+        ..PLAIN
+    };
+    let head = [255, 0xfa, compact.bit_rate << 4, 0];
+    for tag in [b"Info", b"Xing"] {
+        for encoder in ["LAME3.100", "Lavf60.00", "Lavc60.00"] {
+            let body = [
+                &head[..],
+                &[0xd0, 0xbf],
+                &[0; 32],
+                &tag[..],
+                &number(0x0f, 4),
+                &number(4, 4),
+                &number(0, 4),
+                &[0; 100],
+                &number(0, 4),
+                encoder.as_bytes(),
+                &[0; 12],
+                &number((576 << 12) | 1000, 3),
+            ]
+            .concat();
+            assert_eq!(body.len(), compact.length);
+            let file = [body, sound.clone()].concat();
+            assert_eq!(decode(&file).frames, 4 * 1152 - 576 - 1000, "{tag:?} {encoder}");
+        }
+    }
+}
+
+#[test]
 fn any_bit_rate_and_channel_count_may_follow() {
     let free: Vec<u8> = (0..5)
         .flat_map(|i| {

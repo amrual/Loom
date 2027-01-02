@@ -9,7 +9,7 @@ final class MediaContainerClipTests: LoomUITestCase {
         let slot = LoomViewSlot(EmptyControl().view)
         slot.hitPolicy = .none
         var sources: [String] = []
-        slot.onUpdate = { sources.append($0.style.image) }
+        slot.onUpdate = { sources.append($0.image) }
         let doc = try LoomCompiler.compile(#"state icon = "idle"\#nMedia(icon).frame(width: 18, height: 18)"#)
         let view = openPage(document: try Document(data: doc.encoded()), frame: CGRect(x: 0, y: 0, width: 18, height: 18), media: { _, _ in slot })
         view.updateNow()

@@ -140,3 +140,32 @@ ScrollView {
         evaluations(1)
     );
 }
+
+#[test]
+fn binding_slots_do_not_claim_expression_owners() {
+    let root = std::env::temp_dir().join(format!("loom-profile-binding-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("page.loom");
+    fs::write(
+        &file,
+        r#"state query = "hi"
+VStack {
+    TextField($query)
+    Text("Value \(query)")
+}
+"#,
+    )
+    .unwrap();
+    let report = command(&[file.to_str().unwrap().into(), "--json".into()]).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let report = json::parse(&report).unwrap();
+    let rows = report.field("functions").as_list().unwrap()[0]
+        .field("rows")
+        .as_list()
+        .unwrap();
+    let names: Vec<_> = rows
+        .iter()
+        .map(|row| (row.string("name").unwrap(), row.field("site").integer("line")))
+        .collect();
+    assert_eq!(names, [("text.text", Some(4))]);
+}

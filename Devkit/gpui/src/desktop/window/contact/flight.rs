@@ -300,14 +300,18 @@ pub(super) fn defer_placement(time: f64, distance: f64) -> bool {
     true
 }
 
-pub(in super::super) fn restage(time: f64) {
-    if let Some(flight) = FLIGHT.get() {
-        let sample = flight.motion.sample(time);
-        let pending = super::super::PENDING.with_borrow(|p| (p.redraw, p.redraw_alone, p.updates, p.scroll_only));
-        if pending.0 || pending.1 { super::frame_log::source(116); }
-        super::super::collecting_rows(true, || update(Flight { pending: false, ..flight }, sample.position, sample.finished.then(|| flight.motion.impact()), false));
-        super::super::PENDING.with_borrow_mut(|p| (p.redraw, p.redraw_alone, p.updates, p.scroll_only) = pending);
-    }
+pub(in super::super) fn is_pure() -> bool {
+    FLIGHT.get().is_some_and(|flight| flight.bounce.is_none() && !flight.pending)
+}
+
+pub(in super::super) fn restage(time: f64) -> bool {
+    let Some(flight) = FLIGHT.get() else { return false };
+    let sample = flight.motion.sample(time);
+    let pending = super::super::PENDING.with_borrow(|p| (p.redraw, p.redraw_alone, p.updates, p.scroll_only));
+    if pending.0 || pending.1 { super::frame_log::source(116); }
+    super::super::collecting_rows(true, || update(Flight { pending: false, ..flight }, sample.position, sample.finished.then(|| flight.motion.impact()), false));
+    super::super::PENDING.with_borrow_mut(|p| (p.redraw, p.redraw_alone, p.updates, p.scroll_only) = pending);
+    flight.bounce.is_none() && !flight.pending && !sample.finished && FLIGHT.get().is_some()
 }
 
 pub(super) fn stationary(at: Point<Pixels>) -> bool {

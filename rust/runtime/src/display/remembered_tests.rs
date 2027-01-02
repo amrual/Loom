@@ -65,10 +65,7 @@ impl Shown {
     }
 
     fn remembered(&self) -> usize {
-        fn count<T>(of: &Remembered<T>) -> usize {
-            of.0.len()
-        }
-        count(&self.scene.pies) + count(&self.scene.strips)
+        self.scene.pies.iter().count() + self.scene.strips.iter().count()
     }
 
     fn of_kind(&self, kind: Kind) -> Vec<u32> {
@@ -161,4 +158,35 @@ fn what_is_remembered_follows_a_view_to_a_new_element() {
     assert_eq!(kept.get(id), Some(&5));
     kept.begin(|_| false);
     assert_eq!(kept.get(id), None);
+}
+
+#[test]
+fn only_writing_animation_state_needs_a_table() {
+    let view = View { element: 2, id: InstanceId(13) };
+    let mut kept = Remembered::<u32>::default();
+    kept.begin_checked(|_, _, _| panic!());
+    assert_eq!(kept.get(view.id), None);
+    assert_eq!(kept.get_mut(view.id), None);
+    assert_eq!(kept.keep_undrawn(view.id), None);
+    assert!(!kept.is_drawn(view.id));
+    assert_eq!(kept.take(view), None);
+    assert_eq!(kept.drawn().count() + kept.iter().count() + kept.iter_mut().count(), 0);
+    assert!(kept.0.is_none());
+
+    kept.put(view, 7);
+    assert_eq!(kept.take(view), Some(7));
+    assert!(kept.0.is_some());
+    assert_eq!(*kept.of_new(view, || 11), 11);
+    kept.begin_with(|_| false, |_| panic!());
+    assert_eq!(kept.drawn().count(), 0);
+    kept.begin_with(|v| v == view, |value| *value += 1);
+    assert_eq!(kept.keep_undrawn(view.id).copied(), Some(12));
+    assert_eq!(kept.keep_undrawn(view.id), None);
+    for (_, value) in kept.iter_mut() {
+        *value += 3;
+    }
+    assert_eq!(kept.drawn().copied().collect::<Vec<_>>(), [15]);
+    kept.begin_checked(|_, _, _| false);
+    assert_eq!(kept.get(view.id), None);
+    assert_eq!(*kept.of(view), 0);
 }

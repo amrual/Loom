@@ -125,7 +125,6 @@ final class HostApplication: LinuxWindowWatchHost {
     func sendAction(named name: String, from sender: AnyObject?) -> Bool { base.sendAction(named: name, from: sender) }
     func setActivationPolicy(_ policy: PlatformActivationPolicy) { base.setActivationPolicy(policy) }
     func windowHit(at point: CGPoint) -> PlatformWindowHit? { base.windowHit(at: point) }
-    func competingWindow(excluding window: AnyObject?) -> PlatformWindow? { base.competingWindow(excluding: window) }
     func relaunchAfterExit() throws { try base.relaunchAfterExit() }
     func systemColor(_ color: PlatformSystemColor, appearance: PlatformAppearance) -> PlatformColor { base.systemColor(color, appearance: appearance) }
 }

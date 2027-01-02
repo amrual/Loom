@@ -2,6 +2,7 @@ use crate::binary::Constants;
 use crate::builtins::spans::rich;
 pub use crate::builtins::spans::emphasis::{RichMarkdown, marker, rich_markdown};
 pub use crate::builtins::spans::ranges::SpanPart;
+pub use crate::builtins::spans::markdown::utf8_run_ranges;
 pub(crate) mod attributes;
 pub use attributes::{SpanFields, span_plan};
 mod markdown;

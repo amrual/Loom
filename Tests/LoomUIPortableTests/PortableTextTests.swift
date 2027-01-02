@@ -189,7 +189,7 @@ final class PortableTextTests: XCTestCase {
 
     func testInkMeasuresTheSameLabelAgainWhenTheThemeFontChanges() throws {
         let source = "VStack { Text(\"Topic\").font(.body).id(\"label\") }"
-        let ink = LoomContextInk(document: try LoomCompiler.compile(source))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile(source))
         ink.prepare(state: [:], size: CGSize(width: 200, height: 100), theme: .light)
         let before = try XCTUnwrap(ink.geometry(of: "label")).frame.height
         var theme = LoomTheme.light
@@ -199,8 +199,8 @@ final class PortableTextTests: XCTestCase {
     }
 
     #if !canImport(CoreGraphics)
-    private func ink(_ source: String, theme: LoomTheme = .light, labels: [String: LoomCoreTextBackend.Label] = [:]) throws -> LoomContextInk {
-        let ink = LoomContextInk(document: try LoomCompiler.compile(source))
+    private func ink(_ source: String, theme: LoomTheme = .light, labels: [String: LoomCoreTextBackend.Label] = [:]) throws -> LoomPictureDrawing.Page {
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile(source))
         ink.prepare(state: [:], size: CGSize(width: 200, height: 100), theme: theme, images: [:], labels: labels)
         return ink
     }

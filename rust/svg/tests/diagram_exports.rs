@@ -84,3 +84,35 @@ fn color_mix_accepts_functional_colors_and_fallbacks_with_commas_or_spaces() {
         assert!(icon(&source).nodes.is_empty(), "{invalid}");
     }
 }
+
+#[test]
+fn relative_color_resolves_var_fallback_with_spaces_and_nested_calls() {
+    for (expr, expected) in [
+        (
+            "hsl(from var(--missing, #cccccc) h s clamp(0, l + 23, 100) / alpha)",
+            "#ffffff",
+        ),
+        (
+            "rgb(from var(--missing, rgb(236, 236, 254)) clamp(0, r + 5, 255) clamp(0, g + 5, 255) clamp(0, b + 5, 255) / alpha)",
+            "#f1f1ff",
+        ),
+        (
+            "rgb(from var(--missing, hsl(240, 100%, 50%)) r g b)",
+            "#0000ff",
+        ),
+        (
+            "rgb(from var(--missing, #ff0000)\tr g b)",
+            "#ff0000",
+        ),
+    ] {
+        let source = format!(
+            r#"<svg viewBox="0 0 10 10" style="--_c:{expr}"><rect width="10" height="10" fill="var(--_c)"/></svg>"#
+        );
+        let plain = format!(
+            r#"<svg viewBox="0 0 10 10" style="--_c:{expr}"><rect width="10" height="10" fill="{expected}"/></svg>"#
+        );
+        assert_eq!(icon(&source), icon(&plain), "{expr}");
+    }
+    let missing_channels = r#"<svg viewBox="0 0 10 10" style="--_c:hsl(from var(--missing, #cccccc))"><rect width="10" height="10" fill="var(--_c)"/></svg>"#;
+    assert!(icon(missing_channels).nodes.is_empty());
+}

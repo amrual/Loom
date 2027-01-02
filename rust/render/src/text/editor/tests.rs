@@ -451,6 +451,17 @@ fn points_outside_the_lines_go_to_the_nearest_character() {
 }
 
 #[test]
+fn hit_ignores_nan_coordinates() {
+    let mut laid = plain("ab\ncd", 200.);
+    assert_eq!(laid.hit(Point { x: 0., y: f64::NAN }), (0, 0.));
+    assert_eq!(laid.hit(Point { x: f64::NAN, y: 1. }), (0, 0.));
+    assert_eq!(laid.hit(Point { x: f64::NAN, y: f64::NAN }), (0, 0.));
+    assert_eq!(laid.hit(Point { x: f64::INFINITY, y: 1. }).0, 2);
+    assert_eq!(laid.hit(Point { x: 0., y: f64::INFINITY }), (4, 1.));
+    assert_eq!(laid.hit(Point { x: 0., y: f64::NEG_INFINITY }), (0, 0.));
+}
+
+#[test]
 fn a_right_to_left_line_runs_from_the_right() {
     let mut laid = styled("שלום abc", 200., 0., |style| {
         style.alignment = Edge::Right

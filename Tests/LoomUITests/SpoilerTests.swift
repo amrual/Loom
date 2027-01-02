@@ -5,14 +5,14 @@ import XCTest
 @testable import LoomUI
 
 final class SpoilerTests: XCTestCase {
-    func render(_ source: String) throws -> (LoomView, NSWindow) {
-        let view = try loomView(source, width: 400, height: 200, encoded: true)
+    func render(_ source: String) throws -> (LoomMacPageView, NSWindow) {
+        let view = try openPage(source, width: 400, height: 200, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }
 
-    func click(_ view: LoomView, _ p: CGPoint) {
+    func click(_ view: LoomMacPageView, _ p: CGPoint) {
         view.mouseDown(with: event(view, .leftMouseDown, p, at: 0))
         view.mouseUp(with: event(view, .leftMouseUp, p, at: 0))
     }
@@ -24,17 +24,18 @@ final class SpoilerTests: XCTestCase {
             Text("Code ||1234||").markdown(.rich).textAlign(.center).frame(width: wide ? 260 : 160, height: wide ? 52 : 28).id("line")
         }
         """, width: 300, height: 100)
-        let layer = try XCTUnwrap(view.element(id: "line")?.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "line"))
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
         let initial = dust.frame
-        layer.reveal()
+        click(view, dust.convert(CGPoint(x: dust.bounds.midX, y: dust.bounds.midY), to: view.layer))
+        view.updateNow()
         let overlay = try XCTUnwrap(layer.sublayers?.first { $0.contents != nil && $0.animation(forKey: "opacity") != nil })
         let original = overlay.frame
         let animation = try XCTUnwrap(overlay.animation(forKey: "opacity"))
         let fade = try XCTUnwrap(dust.animation(forKey: "opacity"))
         view.runtime.set("wide", .bool(true))
         view.updateNow()
-        XCTAssertTrue(layer.revealed)
+        XCTAssertTrue(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false))
         XCTAssertEqual(layer.bounds.size, CGSize(width: 260, height: 52))
         XCTAssertEqual(dust.frame, initial.offsetBy(dx: 50, dy: 12))
         XCTAssertEqual(overlay.frame.midX, original.midX + 50)
@@ -45,8 +46,7 @@ final class SpoilerTests: XCTestCase {
         XCTAssertTrue(overlay.animation(forKey: "opacity") === animation)
         XCTAssertTrue(dust.animation(forKey: "opacity") === fade)
         let resized = try XCTUnwrap(overlay.contents as AnyObject?)
-        layer.layoutAttachments()
-        layer.refresh()
+        view.updateNow()
         XCTAssertTrue(overlay.contents as AnyObject? === resized)
         view.runtime.set("wide", .bool(false))
         view.updateNow()
@@ -55,14 +55,12 @@ final class SpoilerTests: XCTestCase {
         XCTAssertTrue(overlay.animation(forKey: "opacity") === animation)
         let raster = try XCTUnwrap(overlay.contents as AnyObject?)
         layer.bounds.size.width += 20
-        layer.layoutAttachments()
-        layer.refresh()
+        view.updateNow()
         XCTAssertTrue(overlay.contents as AnyObject? === raster)
         XCTAssertEqual(overlay.frame.midX, original.midX + 10)
         XCTAssertEqual(dust.frame, initial.offsetBy(dx: 10, dy: 0))
         layer.contentsScale *= 2
-        layer.layoutAttachments()
-        layer.refresh()
+        view.updateNow()
         XCTAssertEqual(overlay.contentsScale, layer.contentsScale)
         XCTAssertFalse(overlay.contents as AnyObject? === raster)
         XCTAssertTrue(overlay.animation(forKey: "opacity") === animation)
@@ -87,10 +85,11 @@ final class SpoilerTests: XCTestCase {
                 .record(["text": .string("#"), "image": .string(visible)])
             ])
         }
-        let view = LoomView(document: doc, theme: theme, initialState: ["label": spans("a", "b")], frame: NSRect(x: 0, y: 0, width: 260, height: 44))
+        let view = openPage(document: doc, theme: theme, initialState: ["label": spans("a", "b")], frame: NSRect(x: 0, y: 0, width: 260, height: 44))
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "label")?.renderObject as? TextLayer)
-        let box = try XCTUnwrap(layer.box)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "label"))
+        let label = try XCTUnwrap(view.element(id: "label"))
+        let box = view.text.box(label, maxWidth: label.frame.width)
         let rects = try box.embeddedRects(box.images.map { $0.range }).map { try XCTUnwrap($0) }
         XCTAssertEqual(rects.count, 2)
         func alphas(_ mode: TextBox.SpoilerMode) throws -> [UInt8] {
@@ -105,35 +104,35 @@ final class SpoilerTests: XCTestCase {
         XCTAssertEqual(try alphas(.hidden), [0, 255])
         XCTAssertEqual(try alphas(.only), [255, 0])
         XCTAssertEqual(try alphas(.shown), [255, 255])
-        layer.reveal()
+        let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
+        click(view, dust.convert(CGPoint(x: dust.bounds.midX, y: dust.bounds.midY), to: view.layer))
+        view.updateNow()
         let overlay = try XCTUnwrap(layer.sublayers?.first { $0.contents != nil && $0.animation(forKey: "opacity") != nil })
         view.runtime.set("label", spans("a", "c"))
         view.updateNow()
-        XCTAssertTrue(layer.revealed)
+        XCTAssertTrue(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false))
         XCTAssertTrue(overlay.superlayer === layer)
         view.runtime.set("label", spans("d", "c"))
         view.updateNow()
-        XCTAssertFalse(layer.revealed)
+        XCTAssertFalse(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false))
         XCTAssertNil(overlay.superlayer)
         XCTAssertEqual(layer.sublayers?.first { $0 is CAEmitterLayer }?.opacity, 1)
     }
 
-    func testRichMarkdownAndSpansMarkSpoilers() throws {
+    func testRichMarkdownAndSpansMarkSpoilers() {
         let r = LoomRichMarkdown.parse("code ||1234|| and \\|| a || lone")
         XCTAssertEqual(r.string, "code 1234 and || a || lone")
         XCTAssertEqual(r.spoilers, [NSRange(location: 5, length: 4)])
-        let doc = try LoomCompiler.compile("Text { Span(\"a \"); Span(\"b\").spoiler(); Span(\"c\").spoiler().bold() }")
-        let spans = doc.nodes.lazy.compactMap { $0.props.first { $0.key == .spans }?.value }.first
-        guard case let .constant(list)? = spans else { return XCTFail("spans fold") }
+        let list: Value = [["text": "a "], ["text": "b", "spoiler": true], ["text": "c", "spoiler": true, "weight": "bold"]]
         XCTAssertEqual(LoomSpans.parse(list).spoilers, [NSRange(location: 2, length: 2)], "adjacent spoiler runs merge")
     }
 
     func testHiddenSpoilerHasDustAndClickRevealsIt() throws {
-        let (view, window) = try render("VStack { Text(\"Your code is ||123456||, keep it\").markdown(.rich).padding(leading: 10, top: 10) }")
+        let (view, window) = try render("VStack { Text(\"Your code is ||123456||, keep it\").id(\"label\").markdown(.rich).padding(leading: 10, top: 10) }")
         let e = try XCTUnwrap(text(view))
-        let box = try XCTUnwrap(e.textLayout as? TextBox)
+        let box = try XCTUnwrap(view.text.box(e, maxWidth: e.frame.width))
         XCTAssertEqual(box.spoilers, [NSRange(location: 13, length: 6)])
-        let layer = try XCTUnwrap(e.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "label"))
         let dust = layer.sublayers?.compactMap { $0 as? CAEmitterLayer } ?? []
         XCTAssertEqual(dust.count, 1)
         let rect = box.spoilerRects()[0]
@@ -141,18 +140,20 @@ final class SpoilerTests: XCTestCase {
         XCTAssertEqual(dust[0].frame.minX, rect.minX + 10, accuracy: 0.01)
         XCTAssertEqual(dust[0].emitterCells?.first?.birthRate ?? 0, Float((rect.width - 4) * (rect.height - 4)) * 0.35, accuracy: 0.5)
         XCTAssertEqual(dust[0].speed, 0, "dust is frozen while the window is not key")
-        let frame = view.frameInRoot(e)
+        let frame = view.rect(of: e)
         let inside = CGPoint(x: frame.minX + 10 + rect.midX, y: frame.minY + 10 + rect.midY)
-        XCTAssertEqual(view.resolvedCursor(at: inside), .pointingHand)
+        var pointer = try XCTUnwrap(view.session.handle?.observe([.string("pointer"), .double(inside.x), .double(inside.y), .bool(false)]))
+        _ = try XCTUnwrap(pointer.byte())
+        XCTAssertEqual(try XCTUnwrap(pointer.integer(4)), 1)
         click(view, CGPoint(x: frame.minX + 12, y: inside.y))
-        XCTAssertFalse(layer.revealed, "a click outside the spoiler keeps it hidden")
+        XCTAssertFalse(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false), "a click outside the spoiler keeps it hidden")
         click(view, inside)
-        XCTAssertTrue(layer.revealed)
-        XCTAssertNil(view.spoiler(at: inside))
+        XCTAssertTrue(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false))
+        XCTAssertNil(view.session.handle?.observe([.string("concealed"), .double(inside.x), .double(inside.y)]))
         XCTAssertEqual(layer.sublayers?.compactMap { $0 as? CAEmitterLayer }.first?.animation(forKey: "opacity")?.duration, 0.2)
         view.runtime.set("unused", .int(1))
         view.updateNow()
-        XCTAssertTrue(layer.revealed, "an update with the same text keeps it revealed")
+        XCTAssertTrue(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false), "an update with the same text keeps it revealed")
         _ = window
     }
 
@@ -169,7 +170,7 @@ final class SpoilerTests: XCTestCase {
         }
         """)
         let e = try XCTUnwrap(view.element(id: "code"))
-        let box = try XCTUnwrap(view.textBox(e))
+        let box = try XCTUnwrap(view.text.box(e, maxWidth: e.frame.width))
         let rect = try XCTUnwrap(box.spoilerRects().first)
         let frame = view.rect(of: e)
         let inside = CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY)
@@ -179,7 +180,8 @@ final class SpoilerTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "reveals"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "phases"), .string("reveal:spoiler;"))
-        XCTAssertEqual(view.rustPage?.drawnText("code")?.spoilers, [], "the document drops the spoiler once it is shown")
+        let updated = try XCTUnwrap(view.element(id: "code"))
+        XCTAssertEqual(view.text.box(updated, maxWidth: updated.frame.width).spoilers, [], "the document drops the spoiler once it is shown")
         click(view, inside)
         XCTAssertEqual(view.runtime.value(of: "reveals"), .int(1), "a revealed text reports nothing again")
         _ = window
@@ -190,25 +192,27 @@ final class SpoilerTests: XCTestCase {
         state message = "Code ||123456||"
         VStack { Text(message).markdown(.rich).id("message") }
         """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "message")?.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "message"))
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
-        layer.reveal()
+        click(view, dust.convert(CGPoint(x: dust.bounds.midX, y: dust.bounds.midY), to: view.layer))
+        view.updateNow()
         let overlay = try XCTUnwrap(layer.sublayers?.first { $0.contents != nil && $0.animation(forKey: "opacity") != nil })
-        layer.layoutAttachments()
-        layer.refresh()
+        view.updateNow()
         XCTAssertTrue(overlay.superlayer === layer)
         XCTAssertTrue(dust.superlayer === layer)
         view.runtime.set("message", .string("Code ||654321||"))
         view.updateNow()
-        XCTAssertTrue(view.element(id: "message")?.renderObject === layer)
-        XCTAssertFalse(layer.revealed)
+        XCTAssertTrue(view.attachmentLayer(id: "message") === layer)
+        XCTAssertFalse(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false))
         XCTAssertNil(overlay.superlayer)
         XCTAssertNil(dust.superlayer)
         XCTAssertEqual(layer.sublayers?.filter { $0 is CAEmitterLayer }.count, 1)
-        layer.reveal()
-        XCTAssertTrue(layer.revealed)
+        let fresh = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
+        click(view, fresh.convert(CGPoint(x: fresh.bounds.midX, y: fresh.bounds.midY), to: view.layer))
+        view.updateNow()
+        XCTAssertTrue(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false))
         XCTAssertEqual(layer.sublayers?.filter { $0.contents != nil && $0.animation(forKey: "opacity") != nil }.count, 1)
     }
 
@@ -217,9 +221,10 @@ final class SpoilerTests: XCTestCase {
         state show = true
         VStack { if show { Text("Code ||123456||").markdown(.rich).id("message") } }
         """, width: 300, height: 80)
-        let layer = try XCTUnwrap(view.element(id: "message")?.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "message"))
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
-        layer.reveal()
+        click(view, dust.convert(CGPoint(x: dust.bounds.midX, y: dust.bounds.midY), to: view.layer))
+        view.updateNow()
         XCTAssertNotNil(dust.animation(forKey: "opacity"))
         view.runtime.set("show", .bool(false))
         view.updateNow()
@@ -229,24 +234,26 @@ final class SpoilerTests: XCTestCase {
     }
 
     func testDisabledSpoilerTextPassesClicksToItsRow() throws {
-        let (view, window) = try render("state taps = 0\nVStack { HStack { Text(\"Your code is ||123456||, keep it\").markdown(.rich).disabled(true) }.padding(10).onTap { taps = taps + 1 } }")
+        let (view, window) = try render("state taps = 0\nVStack { HStack { Text(\"Your code is ||123456||, keep it\").id(\"label\").markdown(.rich).disabled(true) }.padding(10).onTap { taps = taps + 1 } }")
         let e = try XCTUnwrap(text(view))
-        let box = try XCTUnwrap(e.textLayout as? TextBox)
-        let layer = try XCTUnwrap(e.renderObject as? TextLayer)
+        let box = try XCTUnwrap(view.text.box(e, maxWidth: e.frame.width))
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "label"))
         let rect = box.spoilerRects()[0]
-        let frame = view.frameInRoot(e)
+        let frame = view.rect(of: e)
         let inside = CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY)
-        XCTAssertNil(view.spoiler(at: inside))
-        XCTAssertNotEqual(view.resolvedCursor(at: inside), .pointingHand)
+        XCTAssertNil(view.session.handle?.observe([.string("concealed"), .double(inside.x), .double(inside.y)]))
+        var pointer = try XCTUnwrap(view.session.handle?.observe([.string("pointer"), .double(inside.x), .double(inside.y), .bool(false)]))
+        _ = try XCTUnwrap(pointer.byte())
+        XCTAssertNotEqual(try XCTUnwrap(pointer.integer(4)), 1)
         click(view, inside)
-        XCTAssertFalse(layer.revealed, "a disabled text keeps its spoilers hidden")
+        XCTAssertFalse(!(layer.sublayers?.contains { $0 is CAEmitterLayer && $0.opacity > 0 } ?? false), "a disabled text keeps its spoilers hidden")
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(1), "the click reaches the row")
         _ = window
     }
 
     func testRendererFreezesAndThawsDustWithKeyState() throws {
-        let (view, window) = try render("VStack { Text(\"a ||b c d e|| f\").markdown(.rich) }")
-        let layer = try XCTUnwrap(text(view)?.renderObject as? TextLayer)
+        let (view, window) = try render("VStack { Text(\"a ||b c d e|| f\").id(\"label\").markdown(.rich) }")
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "label"))
         let dust = try XCTUnwrap(layer.sublayers?.compactMap { $0 as? CAEmitterLayer }.first)
         view.renderer.dustFrozen = false
         XCTAssertEqual(dust.speed, 1)
@@ -274,9 +281,9 @@ final class SpoilerTests: XCTestCase {
     }
 
     func testShimmerMaskMatchesTextViewShimmer() throws {
-        let (view, window) = try render("state on = true\nVStack { Text(\"Thinking\").mask(on ? \"shimmer\" : \"\") }")
+        let (view, window) = try render("state on = true\nVStack { Text(\"Thinking\").id(\"label\").mask(on ? \"shimmer\" : \"\") }")
         let e = try XCTUnwrap(text(view))
-        let layer = try XCTUnwrap(e.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: e.style.id))
         let mask = try XCTUnwrap(layer.mask as? CAGradientLayer)
         XCTAssertEqual(mask.frame, layer.bounds.insetBy(dx: -2, dy: -3))
         XCTAssertEqual(mask.locations, [0, 0.15, 0.3])
@@ -298,7 +305,7 @@ final class SpoilerTests: XCTestCase {
             Rect().frame(width: 80, height: 12).gradient(type: "shimmer", colors: ["#00000020", "#FFFFFF80"], band: 40, duration: 1.2).id("skeleton")
         }
         """)
-        func layer(_ id: String) throws -> CALayer { try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer) }
+        func layer(_ id: String) throws -> CALayer { try XCTUnwrap(view.attachmentLayer(id: id)) }
         func band(in layer: CALayer) -> CALayer? {
             layer.animation(forKey: "shimmer") != nil ? layer : layer.sublayers?.lazy.compactMap { band(in: $0) }.first
         }
@@ -314,14 +321,14 @@ final class SpoilerTests: XCTestCase {
     }
 
     func testSpoilerViewIsFreed() throws {
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakLayer: CALayer?
         try autoreleasepool {
             let (view, window) = try render("VStack { Text(\"a ||b|| c\").markdown(.rich).id(\"line\") }")
             weakView = view
             weakLayer = try XCTUnwrap(view.attachmentLayers(id: "line").first)
             let e = try XCTUnwrap(view.element(id: "line"))
-            let rect = try XCTUnwrap(view.textBox(e)?.spoilerRects().first)
+            let rect = try XCTUnwrap(view.text.box(e, maxWidth: e.frame.width).spoilerRects().first)
             let frame = view.rect(of: e)
             click(view, CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY))
             window.contentView = nil

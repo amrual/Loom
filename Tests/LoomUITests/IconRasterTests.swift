@@ -277,14 +277,18 @@ final class IconImageTests: XCTestCase {
         let raster = LoomIconRaster(byteLimit: 1 << 20, countLimit: 16)
         let v = try vector()
         let image = try XCTUnwrap(LoomIconImage.make(v, scaling: .raster, raster: raster))
+        weak var colored: CGImage?
         autoreleasepool {
             _ = cgImage(image, scale: 2)
             _ = drawn(image, density: 1.5)
             _ = drawn(image, density: 2)
+            let masks = image.representations.compactMap { $0 as? LoomIconMaskRep }
+            XCTAssertEqual(masks.count, 1)
+            let held = masks.first?.colored
+            colored = held
+            XCTAssertNotNil(held)
         }
-        let masks = image.representations.compactMap { $0 as? LoomIconMaskRep }
-        XCTAssertEqual(masks.count, 1)
-        XCTAssertFalse(masks.contains { $0.holdsColored })
+        XCTAssertNil(colored)
         XCTAssertEqual(raster.statistics.bytes, 20 * 16)
     }
 

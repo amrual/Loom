@@ -38,9 +38,8 @@ final class HostedMotionPlanTests: XCTestCase {
             return [7] + count(list.count) + entries
         }
         func packed(_ value: Value) -> [UInt8] { Array(LoomRustPacket(value).bytes.dropFirst(4)) }
-        let grown = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1, 0, -7, 12, 0, 1], still = [1.0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
         let points: [Value] = [3, 1000, 500, 0.5].map(Value.double)
-        let whole = row(fields([("enter", count(2) + track(6, [[0] + grown, [1] + still]) + track(9, [[0, 0], [1, 1]])), ("level", [4] + double(0.3)), ("exit", [7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]), ("growsFromPivot", [2]), ("move", packed(curve("easeOut"))), ("glide", packed(curve("spring", points)))]))
+        let whole = row(fields([("enter", count(3) + track(6, [[0, 0.5], [1, 1]]) + track(11, [[0, -7, 12], [1, 0, 0]]) + track(9, [[0, 0], [1, 1]])), ("level", [4] + double(0.3)), ("exit", [7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]), ("growsFromPivot", [2]), ("move", packed(curve("easeOut"))), ("glide", packed(curve("spring", points)))]))
         let style = try XCTUnwrap(decode(whole)).style, read = try XCTUnwrap(style.hostedMotion)
         XCTAssertEqual(style.image, "clip")
         XCTAssertEqual([read.move, read.glide], [LoomCurve(kind: .timing("easeOut"), duration: 0.4, delay: 0.1), LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0.1)])

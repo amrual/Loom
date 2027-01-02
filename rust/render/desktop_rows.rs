@@ -1177,7 +1177,7 @@ pub(super) fn lay<'a>(
     resolve: impl FnOnce(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
     missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Laid<'a>, Error> {
-    resolve_layout(
+    resolve_layout_inner(
         cache,
         flow,
         request,
@@ -1186,6 +1186,30 @@ pub(super) fn lay<'a>(
         resolve,
         missing,
         None,
+        true,
+    )
+}
+
+pub(super) fn measure<'a>(
+    cache: &mut Paragraphs,
+    flow: Flow<'_>,
+    request: &loom_render::page_text::TextRequest<'a>,
+    theme: &mut loom_render::runtime::Theme,
+    field_lines: Option<loom_render::page_text::FieldLines>,
+    resolve: impl FnOnce(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
+    missing: impl FnMut(&str, &str) -> Result<(), Error>,
+    shape_block: bool,
+) -> Result<Laid<'a>, Error> {
+    resolve_layout_inner(
+        cache,
+        flow,
+        request,
+        theme,
+        field_lines,
+        resolve,
+        missing,
+        None,
+        shape_block,
     )
 }
 
@@ -1197,7 +1221,31 @@ pub(super) fn resolve_layout<'a>(
     field_lines: Option<loom_render::page_text::FieldLines>,
     resolve: impl FnOnce(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
     missing: impl FnMut(&str, &str) -> Result<(), Error>,
+    lookup: Option<&mut super::desktop_text_cache::Lookup<'_>>,
+) -> Result<Laid<'a>, Error> {
+    resolve_layout_inner(
+        cache,
+        flow,
+        request,
+        theme,
+        field_lines,
+        resolve,
+        missing,
+        lookup,
+        true,
+    )
+}
+
+fn resolve_layout_inner<'a>(
+    cache: &mut Paragraphs,
+    flow: Flow<'_>,
+    request: &loom_render::page_text::TextRequest<'a>,
+    theme: &mut loom_render::runtime::Theme,
+    field_lines: Option<loom_render::page_text::FieldLines>,
+    resolve: impl FnOnce(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
+    missing: impl FnMut(&str, &str) -> Result<(), Error>,
     mut lookup: Option<&mut super::desktop_text_cache::Lookup<'_>>,
+    shape_block: bool,
 ) -> Result<Laid<'a>, Error> {
     use super::{desktop_text, face};
     use loom_render::page_font::PageFont;
@@ -1421,7 +1469,10 @@ pub(super) fn resolve_layout<'a>(
             |h| LineGrid::fixed_height(ascent, descent, h),
         )
     };
-    let block = if request.text.is_empty() && field_lines.is_none() {
+    let needs_block = shape_block || !quotes.ranges.is_empty();
+    let block = if !needs_block {
+        resources::ShapedText::unshaped(&rows)?
+    } else if request.text.is_empty() && field_lines.is_none() {
         super::desktop_counter::single("\u{200b}", font, desktop_text::kerning(request))?
     } else {
         resources::ShapedText::shape(

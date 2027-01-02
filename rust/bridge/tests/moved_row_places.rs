@@ -546,3 +546,22 @@ fn rows_that_leave_in_several_changes_before_one_frame_all_fade() {
         }
     }
 }
+
+#[test]
+fn animated_host_moves_preserve_the_anchor_and_realized_rows() {
+    let bytes = compiled(
+        "state rows = range(0, 60)
+ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(width: 20, height: 20) } } }",
+    );
+    let rows: Vec<_> = (0..60).map(Input::Int).collect();
+    let mut scrolled = Shown::open(&bytes, Input::List(&rows), 100., 200.);
+    scrolled.page.set_structural_animation(0.4);
+    scrolled.move_rows(None, &[(12, 2)]);
+    assert_eq!(scrolled.offset(), 220.);
+
+    let mut top = Shown::open(&bytes, Input::List(&rows), 100., 0.);
+    assert!(top.part(5).is_some());
+    top.page.set_structural_animation(0.4);
+    top.move_rows(None, &[(5, 1)]);
+    assert!(top.part(5).is_some());
+}

@@ -36,21 +36,16 @@ extension CALayer: LoomPausableLayer {
     var holdsAnimations: Bool { speed == 0 }
     var animationNames: [String] { animationKeys() ?? [] }
 
-    func pausableAnimation(named name: String) -> LoomPausableAnimation? {
-        animation(forKey: name).map {
-            LoomPausableAnimation(repeatCount: $0.repeatCount, repeatDuration: $0.repeatDuration, isRemovedOnCompletion: $0.isRemovedOnCompletion)
-        }
+    func repeatsForever(_ name: String) -> Bool {
+        guard let animation = animation(forKey: name) else { return false }
+        return LoomInactivePausePolicy.repeatsForever(repeatCount: animation.repeatCount, repeatDuration: animation.repeatDuration)
     }
-
-    func removeAnimation(named name: String) { removeAnimation(forKey: name) }
 
     func forEachPausableChild(_ body: (LoomPausableLayer) -> Void) {
         sublayers?.forEach(body)
         if let mask { body(mask) }
     }
 }
-
-extension LoomLayer: LoomPauseMarkedLayer {}
 
 final class LoomLayer: CALayer {
     private(set) var modelShadowOpacity: Float = 0
@@ -68,7 +63,6 @@ final class LoomLayer: CALayer {
         set { ownerLink = newValue?.link }
     }
     final var surface: LoomSurface?
-    final var inactivePauseMark: UInt32 = 0
     var hosted: LoomHostedLayer?
     var hostedKey: String?
     var hostedPlaying = false
@@ -127,101 +121,60 @@ final class LoomLayer: CALayer {
 extension LoomPageLayers {
     var limits: LoomLimits { LoomLimits.of(trust) }
 
-    func applyBackdropSurface(_ l: LoomLayer, _ s: LoomBackdropStyle) {
-        applyGlass(l, s)
-        applyMaterial(l, s)
-        applyVariableBlur(l, s.backdrop)
-        applyDisplacement(l, s.backdrop)
-    }
+    static let burstKey = "loom.burst"
 
-    func applyEmitter(_ l: LoomLayer, _ e: Element, _ made: LoomHostedEmitter?) {
-        guard let made else {
-            l.surface?.emitter?.retireFromSuperlayer()
-            l.surface?.emitter = nil
-            return
+    func applyEmitter(_ layer: LoomLayer, _ reader: inout LoomRustReader) -> Bool {
+        guard reader.byte() == NodeKind.particles.rawValue, let action = reader.byte() else { return false }
+        if action == 0 {
+            layer.surface?.emitter?.retireFromSuperlayer()
+            layer.surface?.emitter = nil
+            return true
         }
-        let surface = l.surfaceIfNeeded()
-        let emitter = surface.emitter ?? LoomEmitterLayer()
-        if surface.emitter == nil {
-            l.addSublayer(emitter)
+        guard let area = reader.rect(), let shape = reader.text(), let mode = reader.text(),
+              let render = reader.text(), let burst = reader.double() else { return false }
+        let surface = layer.surfaceIfNeeded()
+        let emitter: CAEmitterLayer
+        if let current = surface.emitter {
+            emitter = current
+        } else {
+            emitter = CAEmitterLayer()
+            emitter.delegate = LoomActionlessDelegate.shared
+            layer.addSublayer(emitter)
             surface.emitter = emitter
             if particleEmitters == nil { particleEmitters = .weakObjects() }
             particleEmitters?.add(emitter)
             if dustFrozen { SpoilerDust.freeze(emitter, true) }
         }
-        let size = l.bounds.size, v = e.style.particles
-        emitter.frame = l.bounds
-        emitter.emitterPosition = CGPoint(x: size.width * made.area.minX, y: size.height * made.area.minY)
-        emitter.emitterSize = CGSize(width: size.width * made.area.width, height: size.height * made.area.height)
-        emitter.emitterShape = CAEmitterLayerEmitterShape(rawValue: LoomSurfaceValues.field(v, "shape")?.text ?? "point")
-        emitter.emitterMode = CAEmitterLayerEmitterMode(rawValue: LoomSurfaceValues.field(v, "mode")?.text ?? "volume")
-        emitter.renderMode = CAEmitterLayerRenderMode(rawValue: LoomSurfaceValues.field(v, "renderMode")?.text ?? "unordered")
-        guard emitter.emission != made.emission else {
-            guard emitter.playing != made.playing else { return }
-            emitter.playing = made.playing
-            return burst(emitter)
+        emitter.frame = layer.bounds
+        emitter.emitterPosition = area.origin
+        emitter.emitterSize = area.size
+        emitter.emitterShape = CAEmitterLayerEmitterShape(rawValue: shape)
+        emitter.emitterMode = CAEmitterLayerEmitterMode(rawValue: mode)
+        emitter.renderMode = CAEmitterLayerRenderMode(rawValue: render)
+        if action & 2 != 0 {
+            guard let hidden = reader.byte(), let keys = reader.items(minimum: 40, { r in (0..<5).compactMap { _ in r.double() } }) else { return false }
+            let keyed = LoomParticleColors.apply(keys, to: emitter)
+            guard let cells = reader.items(minimum: 208, { r -> CAEmitterCell? in
+                guard let image = r.text(), let numbers = r.items(minimum: 8, { $0.double() }), numbers.count == 25 else { return nil }
+                return CAEmitterCell.particle(image, numbers, isKeyed: keyed, theme: theme, contentsScale: scale)
+            }) else { return false }
+            emitter.isHidden = hidden != 0
+            emitter.emitterCells = cells
+            emitter.beginTime = CACurrentMediaTime()
         }
-        (emitter.emission, emitter.spill, emitter.playing, emitter.isHidden) = (made.emission, 0, made.playing, made.hidden)
-        let isKeyed = LoomParticleColors.apply(made.emission.keys, to: emitter)
-        emitter.emitterCells = made.emission.cells.map { $0.emitterCell(emitter, isKeyed: isKeyed, theme: theme, contentsScale: scale) }
-        emitter.beginTime = CACurrentMediaTime()
-        burst(emitter)
-    }
-
-    static var burstKey: String { "loom.burst" }
-
-    private func burst(_ emitter: LoomEmitterLayer) {
-        let seconds = emitter.emission?.burst
-        emitter.removeAnimation(forKey: Self.burstKey)
-        emitter.birthRate = emitter.playing && seconds == nil ? 1 : 0
-        guard emitter.playing, let seconds else { return }
-        if effectBudget != nil, !emitterGate.take((hostView as? any LoomPageView)?.runtime.userActions ?? 0) { return }
-        let a = CABasicAnimation("birthRate", from: 1, to: 1, seconds: seconds)
-        emitter.add(a, forKey: Self.burstKey)
+        if action & 4 != 0 {
+            emitter.removeAnimation(forKey: Self.burstKey)
+            emitter.birthRate = action & 8 != 0 ? 1 : 0
+            if burst > 0, effectBudget == nil || emitterGate.take((hostView as? any LoomPageView)?.runtime.userActions ?? 0) {
+                emitter.add(CABasicAnimation("birthRate", from: 1, to: 1, seconds: burst), forKey: Self.burstKey)
+            }
+        }
+        return true
     }
 }
 
-final class LoomEmitterLayer: CAEmitterLayer {
-    var emission: LoomHostedEmitter.Emission?
-    var playing = true, spill: CGFloat = 0
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
-
-struct LoomHostedEmitter {
-    struct Emission: Equatable {
-        let burst: Double?
-        let keys: [[Double]]
-        let cells: [Cell]
-    }
-
-    struct Cell: Equatable {
-        let image: String
-        let numbers: [Double]
-    }
-
-    let area: CGRect
-    let playing, hidden: Bool
-    let emission: Emission
-
-    static func read(_ bytes: LoomRustReader?) -> (isSprite: Bool, emitter: LoomHostedEmitter?)? {
-        guard var reader = bytes, let sprite = reader.byte() else { return nil }
-        return (sprite != 0, LoomHostedEmitter(&reader))
-    }
-
-    private init?(_ reader: inout LoomRustReader) {
-        guard let area = reader.rect(), let playing = reader.byte(), let hidden = reader.byte(), let burst = reader.double(),
-              let keys = reader.items(minimum: 40, { r in (0..<5).compactMap { _ in r.double() } }),
-              let cells = reader.items(minimum: 208, { r -> Cell? in
-                  guard let image = r.text(), let numbers = r.items(minimum: 8, { $0.double() }), numbers.count == 25 else { return nil }
-                  return Cell(image: image, numbers: numbers)
-              }) else { return nil }
-        (self.area, self.playing, self.hidden) = (area, playing != 0, hidden != 0)
-        emission = Emission(burst: burst > 0 ? burst : nil, keys: keys, cells: cells)
-    }
-}
-
-extension LoomHostedEmitter.Cell {
-    func emitterCell(_ emitter: LoomEmitterLayer, isKeyed: Bool, theme: LoomTheme, contentsScale: CGFloat) -> CAEmitterCell {
+extension CAEmitterCell {
+    static func particle(_ image: String, _ numbers: [Double], isKeyed: Bool, theme: LoomTheme, contentsScale: CGFloat) -> CAEmitterCell {
         let c = CAEmitterCell(), n = numbers, color = isKeyed ? [1, 1, 1, 1] : Array(n[15..<19])
         (c.birthRate, c.lifetime, c.lifetimeRange) = (Float(n[0]), Float(n[1]), Float(n[2]))
         (c.velocity, c.velocityRange, c.emissionLongitude, c.emissionRange) = (n[3], n[4], n[5], n[6])
@@ -233,9 +186,6 @@ extension LoomHostedEmitter.Cell {
         let size = CGFloat(n[14]), name = image
         let bitmap = name.isEmpty ? Self.dot(size: size, scale: contentsScale) : (theme.images?(name) ?? ImageLayer.render(name, size: CGSize(width: size, height: size), color: LoomTheme.rgb(0xFFFFFF), scale: contentsScale, weight: nil))
         (c.contents, c.contentsScale) = (bitmap, contentsScale)
-        let life = CGFloat(c.lifetime + c.lifetimeRange), travel = life * (abs(c.velocity) + abs(c.velocityRange) + life * hypot(c.xAcceleration, c.yAcceleration) / 2)
-        let radius = hypot(CGFloat(bitmap?.width ?? 0), CGFloat(bitmap?.height ?? 0)) / (2 * contentsScale)
-        emitter.spill = max(emitter.spill, travel + radius * (abs(c.scale) + abs(c.scaleRange) + max(0, c.scaleSpeed) * life))
         return c
     }
 

@@ -17,33 +17,36 @@ final class ToggleLensTests: LoomUITestCase {
         super.tearDown()
     }
 
-    private func makeView(_ body: String = "Toggle(value: on).onTap { on = !on }") throws -> (LoomView, Element, MountedSwitch) {
-        try hostedView("state on = false\nVStack { \(body) }")
+    private func makeView(_ body: String = "Toggle(value: on).onTap { on = !on }") throws -> (LoomMacPageView, Element, MountedSwitch) {
+        try hostedPage("state on = false\nVStack { \(body) }")
     }
 
-    private func mouse(_ type: NSEvent.EventType, at e: Element, dx: CGFloat = 0, in view: LoomView) -> NSEvent {
+    private func mouse(_ type: NSEvent.EventType, at e: Element, dx: CGFloat = 0, in view: LoomMacPageView) -> NSEvent {
         let r = view.rect(of: e)
         let p = view.convert(NSPoint(x: r.midX + dx, y: r.midY), to: nil)
         return NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
-    private func click(_ toggle: Element, in view: LoomView) {
+    private func click(_ toggle: Element, in view: LoomMacPageView) {
         view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
         view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
     }
 
-    private func pressSpace(in view: LoomView) throws {
+    private func pressSpace(in view: LoomMacPageView) throws {
         view.window?.makeFirstResponder(view)
-        if view.focused?.kind != .toggle { view.moveFocus(forward: true) }
-        XCTAssertEqual(view.focused?.kind, .toggle)
+        let toggle = try XCTUnwrap(view.elements(where: { $0.kind == .toggle }).first)
+        if view.session.handle?.observe([.string("keyboardFocus")]) == nil { XCTAssertTrue(view.automationKey("tab")) }
+        var focus = try XCTUnwrap(view.session.handle?.observe([.string("keyboardFocus")]))
+        _ = try XCTUnwrap(focus.integer(8))
+        XCTAssertEqual(focus.count(), Int(toggle.node))
         view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil,
                                                           characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)))
     }
 
-    private func show(_ view: LoomView, at time: Double) {
-        view.rustPage?.clock = { time }
-        view.rustPage?.sync(.motion)
-        view.rustPage?.flushPendingSync()
+    private func show(_ view: LoomMacPageView, at time: Double) {
+        _ = view.display.advance(to: time)
+        view.updateNow()
+        view.updateNow()
     }
 
     private func assertOver(_ lens: CGRect?, _ knob: CGRect?, _ note: String = "", line: UInt = #line) {
@@ -81,8 +84,8 @@ final class ToggleLensTests: LoomUITestCase {
             if glassy {
                 let glass = try XCTUnwrap(shown.glass)
                 XCTAssertTrue(glass.root.superlayer === shown.lens)
-                XCTAssertEqual(try XCTUnwrap(glass.currentProgress), 1, accuracy: 1e-3)
-                XCTAssertTrue(glass.hasSurface)
+                XCTAssertEqual(try XCTUnwrap(glass.stage.state?.progress), 1, accuracy: 1e-3)
+                XCTAssertNotNil(glass.surface)
                 assertOver(shown.lensFrame, lifted)
             } else {
                 XCTAssertNil(shown.lens)
@@ -101,7 +104,7 @@ final class ToggleLensTests: LoomUITestCase {
             show(view, at: start + 5)
             XCTAssertEqual(shown.knob?.opacity, 1)
             XCTAssertNil(shown.lens, "lens \(lens)")
-            XCTAssertEqual(view.rustPage?.thumbLenses.mounted.count, 0)
+            XCTAssertEqual(view.thumbLenses.mounted.count, 0)
         }
     }
 
@@ -155,7 +158,7 @@ final class ToggleLensTests: LoomUITestCase {
             XCTAssertNil(shown.lens)
             XCTAssertEqual(shown.knob?.opacity, 1)
         }
-        XCTAssertEqual(view.rustPage?.thumbLenses.mounted.count, 0)
+        XCTAssertEqual(view.thumbLenses.mounted.count, 0)
         view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
         XCTAssertNil(shown.lens)
         XCTAssertEqual(shown.knob?.opacity, 1)
@@ -180,13 +183,13 @@ final class ToggleLensTests: LoomUITestCase {
         }
     }
 
-    private func hostedView(_ source: String) throws -> (LoomView, Element, MountedSwitch) {
-        let view = try loomView(source, width: 200, height: 100, encoded: true)
+    private func hostedPage(_ source: String) throws -> (LoomMacPageView, Element, MountedSwitch) {
+        let view = try openPage(source, width: 200, height: 100, encoded: true)
         shown(view)
         var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
+        view.tree.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
         let toggle = try XCTUnwrap(found)
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertEqual(view.isLive, true)
         let mounted = MountedSwitch(view: view, toggle: toggle)
         XCTAssertNotNil(mounted.knob)
         XCTAssertNotNil(mounted.track)
@@ -194,7 +197,7 @@ final class ToggleLensTests: LoomUITestCase {
     }
 
     func testDisablingAButtonCancelsItsDraggedSwitch() throws {
-        let (view, toggle, shown) = try hostedView("""
+        let (view, toggle, shown) = try hostedPage("""
         state locked = false
         state taps = 0
         Button { Toggle(value: false).controlled(true) }.disabled(locked).onTap { taps += 1 }
@@ -215,11 +218,11 @@ final class ToggleLensTests: LoomUITestCase {
             "Toggle(value: false).disabled(true).onTap { taps += 1 }",
             "HStack { Toggle(value: false) }.disabled(true).onTap { taps += 1 }",
         ] {
-            let (view, toggle, shown) = try hostedView("state taps = 0\nVStack { \(source) }")
+            let (view, toggle, shown) = try hostedPage("state taps = 0\nVStack { \(source) }")
             view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
             view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
             let row = try XCTUnwrap(toggle.parent)
-            view.activate(toggle.style.disabled ? toggle : row)
+            view.tap(toggle.style.disabled ? toggle : row)
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "taps"), .int(2), source)
             XCTAssertFalse(shown.isOn, source)
@@ -227,7 +230,7 @@ final class ToggleLensTests: LoomUITestCase {
     }
 
     func testADisabledBoundToggleTellsWhyWithoutChangingItsValue() throws {
-        let (view, toggle, shown) = try hostedView("""
+        let (view, toggle, shown) = try hostedPage("""
         state on = false
         state taps = 0
         VStack { Toggle(isOn: $on).disabled(true).onTap { taps += 1 } }
@@ -241,7 +244,7 @@ final class ToggleLensTests: LoomUITestCase {
     }
 
     func testASwitchDraggedInADisabledRowRunsTheTapAndGoesBack() throws {
-        let (view, toggle, shown) = try hostedView("""
+        let (view, toggle, shown) = try hostedPage("""
         state taps = 0
         HStack { Toggle(value: false) }.disabled(true).onTap { taps += 1 }
         """)
@@ -257,7 +260,7 @@ final class ToggleLensTests: LoomUITestCase {
     func testADraggedSwitchInsideATappableRowKeepsItsPositionUnlessControlled() throws {
         for (allow, controlled) in [(false, false), (true, false), (false, true), (true, true)] {
             let body = "HStack { Text(\"Row\"); Spacer(); Toggle(value: on).controlled(\(controlled)) }.frame(width: 180, height: 44).onTap { taps = taps + 1; if \(allow) { on = !on } }"
-            let (view, toggle, shown) = try hostedView("state on = false\nstate taps = 0\nVStack { \(body) }")
+            let (view, toggle, shown) = try hostedPage("state on = false\nstate taps = 0\nVStack { \(body) }")
             let label = "allow \(allow) controlled \(controlled)"
             view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
             view.mouseDragged(with: mouse(.leftMouseDragged, at: toggle, dx: 12, in: view))
@@ -272,7 +275,7 @@ final class ToggleLensTests: LoomUITestCase {
 
     func testAClickMovesASwitchWhoseHostAnswersLaterUnlessControlled() throws {
         for controlled in [false, true] {
-            let (view, toggle, shown) = try hostedView("state on = false\nstate asks = 0\nVStack { Toggle(value: on).controlled(\(controlled)).onTap { asks = asks + 1 } }")
+            let (view, toggle, shown) = try hostedPage("state on = false\nstate asks = 0\nVStack { Toggle(value: on).controlled(\(controlled)).onTap { asks = asks + 1 } }")
             view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
             view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
             view.updateNow()
@@ -287,7 +290,7 @@ final class ToggleLensTests: LoomUITestCase {
     func testFlippingASwitchBackBeforeTheHostAnswersAsksForTheShownSide() throws {
         let source = "state on = false\nstate asked = []\nVStack { Toggle(value: on).onChange { asked = asked + [newValue] } }"
         for input in ["click", "drag", "space"] {
-            let (view, toggle, shown) = try hostedView(source)
+            let (view, toggle, shown) = try hostedPage(source)
             click(toggle, in: view)
             XCTAssertTrue(shown.isOn, input)
             switch input {
@@ -308,7 +311,7 @@ final class ToggleLensTests: LoomUITestCase {
 
     func testADragThatEndsOnTheSideAlreadyAskedForRunsNothing() throws {
         let source = "state on = false\nstate taps = 0\nVStack { Toggle(value: on).onTap { taps += 1 } }"
-        let (waiting, toggle, shown) = try hostedView(source)
+        let (waiting, toggle, shown) = try hostedPage(source)
         click(toggle, in: waiting)
         waiting.mouseDown(with: mouse(.leftMouseDown, at: toggle, dx: 10, in: waiting))
         waiting.mouseDragged(with: mouse(.leftMouseDragged, at: toggle, dx: 14, in: waiting))
@@ -316,7 +319,7 @@ final class ToggleLensTests: LoomUITestCase {
         waiting.updateNow()
         XCTAssertTrue(shown.isOn)
         XCTAssertEqual(waiting.runtime.value(of: "taps"), .int(1))
-        let (answered, other, later) = try hostedView(source)
+        let (answered, other, later) = try hostedPage(source)
         answered.mouseDown(with: mouse(.leftMouseDown, at: other, dx: -10, in: answered))
         answered.mouseDragged(with: mouse(.leftMouseDragged, at: other, dx: 10, in: answered))
         answered.runtime.set("on", .bool(true))
@@ -329,7 +332,7 @@ final class ToggleLensTests: LoomUITestCase {
 
     func testAClickOnASwitchWithItsOwnStateFlipsItOnce() throws {
         for body in ["Toggle(value: on).onTap { on = !on }", "Toggle(isOn: $on)", "HStack { Toggle(value: on) }.frame(width: 180, height: 44).onTap { on = !on }"] {
-            let (view, toggle, shown) = try hostedView("state on = false\nVStack { \(body) }")
+            let (view, toggle, shown) = try hostedPage("state on = false\nVStack { \(body) }")
             view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
             view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
             view.updateNow()
@@ -340,11 +343,11 @@ final class ToggleLensTests: LoomUITestCase {
 
     func testKeyboardAndVoiceOverPressMoveTheSwitchLikeAClick() throws {
         for controlled in [false, true] {
-            let (view, _, shown) = try hostedView("state on = false\nstate asks = 0\nVStack { Toggle(value: on).controlled(\(controlled)).onTap { asks = asks + 1 } }")
+            let (view, _, shown) = try hostedPage("state on = false\nstate asks = 0\nVStack { Toggle(value: on).controlled(\(controlled)).onTap { asks = asks + 1 } }")
             try pressSpace(in: view)
             XCTAssertEqual(view.runtime.value(of: "asks"), .int(1))
             XCTAssertEqual(shown.isOn, !controlled, "controlled \(controlled)")
-            let (spoken, _, pressed) = try hostedView("state on = false\nstate asks = 0\nVStack { Toggle(value: on).controlled(\(controlled)).onTap { asks = asks + 1 } }")
+            let (spoken, _, pressed) = try hostedPage("state on = false\nstate asks = 0\nVStack { Toggle(value: on).controlled(\(controlled)).onTap { asks = asks + 1 } }")
             let item = try XCTUnwrap(spoken.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.first { $0.accessibilityRole() == .checkBox })
             XCTAssertTrue(item.accessibilityPerformPress())
             XCTAssertEqual(spoken.runtime.value(of: "asks"), .int(1))
@@ -354,7 +357,7 @@ final class ToggleLensTests: LoomUITestCase {
 
     func testReuseClearsTheLens() throws {
         LoomControlLens.enabled = { true }
-        let (view, toggle, shown) = try hostedView("state on = false\nstate round = 0\nVStack { for i in [round] key i { Toggle(value: on).onTap { on = !on } } }")
+        let (view, toggle, shown) = try hostedPage("state on = false\nstate round = 0\nVStack { for i in [round] key i { Toggle(value: on).onTap { on = !on } } }")
         let start = Date().timeIntervalSince1970
         show(view, at: start)
         let rest = try XCTUnwrap(shown.knobFrame)
@@ -364,18 +367,18 @@ final class ToggleLensTests: LoomUITestCase {
         if LoomLensLayers.available {
             assertOver(shown.lensFrame, shown.knobFrame)
             XCTAssertEqual(shown.knob?.opacity, 0)
-            XCTAssertEqual(view.rustPage?.thumbLenses.mounted.count, 1)
+            XCTAssertEqual(view.thumbLenses.mounted.count, 1)
         }
         view.runtime.set("round", .int(1))
         view.updateNow()
         var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
+        view.tree.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
         let next = try XCTUnwrap(found)
         let reused = MountedSwitch(view: view, toggle: next)
         XCTAssertEqual(reused.knobFrame, rest)
         XCTAssertNil(reused.lens)
         XCTAssertEqual(reused.knob?.opacity, 1)
-        XCTAssertEqual(view.rustPage?.thumbLenses.mounted.count, 0)
+        XCTAssertEqual(view.thumbLenses.mounted.count, 0)
         view.mouseUp(with: mouse(.leftMouseUp, at: next, in: view))
         XCTAssertEqual(reused.knobFrame, rest)
         show(view, at: start + 2)
@@ -385,16 +388,16 @@ final class ToggleLensTests: LoomUITestCase {
 }
 
 struct MountedSwitch {
-    let view: LoomView
+    let view: LoomMacPageView
     let toggle: Element
 
     var layers: [CALayer] {
-        view.rustPage?.flushPendingSync()
+        view.updateNow()
         CATransaction.flush()
         guard let root = view.layer else { return [] }
         let area = view.rect(of: toggle).insetBy(dx: -12, dy: -12)
         var found: [CALayer] = []
-        let hosts = view.rustPage?.thumbLenses.mounted.values.map(\.host) ?? []
+        let hosts = view.thumbLenses.mounted.values.map(\.host)
         func visit(_ layer: CALayer) {
             let frame = root.convert(layer.bounds, from: layer)
             if layer !== root, !frame.isEmpty, area.contains(frame) { found.append(layer) }
@@ -410,9 +413,9 @@ struct MountedSwitch {
     var knob: CALayer? { parts.last { $0.shadowOpacity > 0 } }
     var track: CALayer? { parts.first { $0.shadowOpacity == 0 } }
     var lens: CALayer? { layers.first { $0 !== knob && $0 !== track } }
-    var glass: LoomLensLayers? { view.rustPage?.thumbLenses.mounted.values.first { $0.host === lens }?.lens }
+    var glass: LoomLensLayers? { view.thumbLenses.mounted.values.first { $0.host === lens }?.lens }
     var lensFrame: CGRect? {
-        guard let lens, let frame = glass?.currentFrame else { return nil }
+        guard let lens, let frame = glass?.stage.state?.frame else { return nil }
         return view.layer?.convert(frame, from: lens)
     }
     var knobFrame: CGRect? { frame(knob) }

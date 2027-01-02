@@ -57,7 +57,7 @@ final class ScrollPathStageTests: OpenStageTestCase {
         }.fillWidth().fillHeight().background("#ffffff")
         """), context: context, frame: window.root.bounds, trust: .app)
         view.hostedLayers = { [unowned self] element in
-            switch element.style.image {
+            switch element.image {
             case "sticker": return Self.artwork()
             case "document":
                 let layer = SimpleLayer(), host = LoomLayerHost(document: inner, context: context, size: element.frame.size, layers: { _ in Self.artwork() })

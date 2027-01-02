@@ -175,7 +175,7 @@ final class SystemFactsTests: XCTestCase {
             for time in stride(from: 970_000_000.0, to: 972_500_000, by: 10_800) {
                 offsets.insert(system.loomTimeZone.secondsFromGMT(for: Date(timeIntervalSince1970: time)))
                 let expected = LoomFormatters.answer(1, [.double(time), "MMM d, HH:mm", 0, 0, 0, .null, .null], system)?.first
-                XCTAssertEqual(VM.call(.formatDatePattern, [.double(time), "MMM d, HH:mm"], system), expected, "\(name) \(time)")
+                XCTAssertEqual(builtin("formatDatePattern", [.double(time), "MMM d, HH:mm"], system), expected, "\(name) \(time)")
             }
             XCTAssertEqual(offsets.count, 2, name)
         }
@@ -190,50 +190,50 @@ final class SystemFactsTests: XCTestCase {
                 let t = Value.int(date), field = Value.string(pattern)
                 let expected = LoomFormatters.answer(1, [t, field, 0, 0, 0, .null, .null], env)?.first
                 let before = questions
-                XCTAssertEqual(VM.call(.formatDatePattern, [t, field], env), expected, "\(locale) \(date)")
+                XCTAssertEqual(builtin("formatDatePattern", [t, field], env), expected, "\(locale) \(date)")
                 if date == dates.last || date == 600_220_800 { XCTAssertLessThanOrEqual(questions - before, 1, locale) }
             }
         }
     }
 
     func testTheTextsOfThePageAreTheOnesOfTheSystem() throws {
-        typealias Call = (name: String, function: Builtin, arguments: [Value], question: UInt8, asked: [Value])
+        typealias Call = (name: String, function: String, arguments: [Value], question: UInt8, asked: [Value])
         let days: [Double] = [1_711_846_800.25, 951_782_400, -86_400.5, 4_102_444_800]
         var calls: [Call] = []
         for value in [0, 0.5, -1.25, 1234.565, 1e6 / 7, -98_765.4321, 0.045, 12, 1e12 + 0.3, 1e15 + 0.125, 1e15 + 0.25, 1e15 + 0.75, 1e16, -1.7e18, 8.19e24] {
-            calls.append(("number", .formatNumber, [.double(value)], 0, [.double(value), 1, .null, .null, .null]))
+            calls.append(("number", "formatNumber", [.double(value)], 0, [.double(value), 1, .null, .null, .null]))
             for digits in [0, 1, 2, 5] {
-                calls.append(("digits", .formatNumber, [.double(value), .int(digits)], 0, [.double(value), 1, .null, .null, .int(digits)]))
-                calls.append(("percent", .formatPercent, [.double(value), .int(digits)], 0, [.double(value), 3, .null, .null, .int(digits)]))
+                calls.append(("digits", "formatNumber", [.double(value), .int(digits)], 0, [.double(value), 1, .null, .null, .int(digits)]))
+                calls.append(("percent", "formatPercent", [.double(value), .int(digits)], 0, [.double(value), 3, .null, .null, .int(digits)]))
             }
             for code in ["USD", "EUR", "JPY", "KWD", "RUB"] {
-                calls.append(("currency", .formatCurrency, [.double(value), .string(code)], 0, [.double(value), 2, .null, .string(code), .null]))
+                calls.append(("currency", "formatCurrency", [.double(value), .string(code)], 0, [.double(value), 2, .null, .string(code), .null]))
             }
         }
         for day in days {
             for (name, look) in [("short", [1, 0]), ("medium", [2, 0]), ("long", [3, 0]), ("full", [4, 0]), ("time", [0, 1]), ("dateTime", [2, 1]), ("dateTimeSeconds", [2, 2])] {
-                calls.append((name, .formatDate, [.double(day), .string(name)], 1, [.double(day), .null, .int(look[0]), .int(look[1]), 0, .null, .null]))
+                calls.append((name, "formatDate", [.double(day), .string(name)], 1, [.double(day), .null, .int(look[0]), .int(look[1]), 0, .null, .null]))
             }
             for source in ["yMMMd", "MMMEd", "jm", "yMMMMEEEEd", "Hms", "GyMMMd", "dMMMjm"] {
-                calls.append((source, .formatDate, [.double(day), .string(source)], 1, [.double(day), .string(source), 5, 0, 0, .null, .null]))
+                calls.append((source, "formatDate", [.double(day), .string(source)], 1, [.double(day), .string(source), 5, 0, 0, .null, .null]))
             }
             for pattern in ["yyyy-MM-dd HH:mm:ss.SSS", "EEE d MMM ''yy 'at' h:mm a", "LLLL y, QQQ, D", "ccc cccc k K", "B h:mm", "MMMMM EEEEE G", "HH:mm XXX", "u uu U UU r rr g A", Self.weeks] {
-                calls.append((pattern, .formatDatePattern, [.double(day), .string(pattern)], 1, [.double(day), .string(pattern), 0, 0, 0, .null, .null]))
+                calls.append((pattern, "formatDatePattern", [.double(day), .string(pattern)], 1, [.double(day), .string(pattern), 0, 0, 0, .null, .null]))
             }
             for distance in [0, 1, -59, 61, -3_600, 7_300, 86_399, -86_401, 604_800, -1_209_700, 2_678_400, -2_678_400, 31_536_000, -31_622_401, 94_694_400, 3.4e9] {
-                calls.append(("relative", .relativeDate, [.double(day + distance), .double(day)], 4, [.double(day + distance), .double(day)]))
+                calls.append(("relative", "relativeDate", [.double(day + distance), .double(day)], 4, [.double(day + distance), .double(day)]))
             }
         }
         for seconds in [0, 5.9, 60, 61, 3_599, 3_600, 3_605, 3_629, 45_296, 86_399, 86_400, 90_061, 2_700_000, 8_726_399, 1e8] {
-            calls.append(("duration", .formatDuration, [.double(seconds)], 6, [.double(seconds), false]))
-            calls.append(("full", .formatDuration, [.double(seconds), "full"], 6, [.double(seconds), true]))
+            calls.append(("duration", "formatDuration", [.double(seconds)], 6, [.double(seconds), false]))
+            calls.append(("full", "formatDuration", [.double(seconds), "full"], 6, [.double(seconds), true]))
         }
         for (locale, zone) in zip(["en_US", "ru_RU", "de_CH", "es_ES", "hi_IN", "ar_SA", "fa_IR", "ja_JP", "th_TH", "br_FR", "xx"], Array(repeating: ["Europe/Berlin", "Asia/Kathmandu"], count: 6).joined()) {
             let system = FixedEnvironment(locale: locale, zone: zone)
             let direct = LoomFormatters.formatterZone(system.loomTimeZone, at: Date()) == system.loomTimeZone
             for call in calls where direct || !call.name.contains("z") {
                 let expected = LoomFormatters.answer(call.question, call.asked, system)?.first?.asString
-                XCTAssertEqual(VM.call(call.function, call.arguments, system).asString, expected, "\(locale) \(zone) \(call.name) \(call.arguments)")
+                XCTAssertEqual(builtin(call.function, call.arguments, system).asString, expected, "\(locale) \(zone) \(call.name) \(call.arguments)")
             }
         }
     }

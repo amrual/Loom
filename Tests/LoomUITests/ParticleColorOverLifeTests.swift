@@ -132,15 +132,14 @@ final class ParticleColorOverLifeTests: XCTestCase {
 
     func testACellWithoutKeyframesTakesItsColourAndSpeeds() {
         let numbers: [Double] = [4, 2, 1, 40, 5, 0.5, 0.25, 3, 1, 1, 0.5, 0.25, 6, 7, 8, 1, 0.5, 0, 0.58, 0.1, 0.2, -0.5, 0.25, 0, -0.58]
-        let cell = LoomHostedEmitter.Cell(image: "", numbers: numbers)
-        let plain = cell.emitterCell(LoomEmitterLayer(), isKeyed: false, theme: .light, contentsScale: 1)
+        let plain = CAEmitterCell.particle("", numbers, isKeyed: false, theme: .light, contentsScale: 1)
         XCTAssertEqual([plain.birthRate, plain.lifetime, plain.lifetimeRange], [4, 2, 1])
         XCTAssertEqual([plain.velocity, plain.velocityRange, plain.emissionLongitude, plain.emissionRange, plain.spin, plain.spinRange], [40, 5, 0.5, 0.25, 3, 1])
         XCTAssertEqual([plain.scale, plain.scaleRange, plain.scaleSpeed, plain.xAcceleration, plain.yAcceleration], [1, 0.5, 0.25, 6, 7])
         XCTAssertEqual(plain.color?.components, [1, 0.5, 0, 0.58])
         XCTAssertEqual([plain.redRange, plain.greenRange, plain.blueRange, plain.alphaRange], [0.1, 0.1, 0.1, 0.2])
         XCTAssertEqual([plain.redSpeed, plain.greenSpeed, plain.blueSpeed, plain.alphaSpeed], [-0.5, 0.25, 0, -0.58])
-        let keyed = cell.emitterCell(LoomEmitterLayer(), isKeyed: true, theme: .light, contentsScale: 1)
+        let keyed = CAEmitterCell.particle("", numbers, isKeyed: true, theme: .light, contentsScale: 1)
         XCTAssertEqual(keyed.color?.components, [1, 1, 1, 1])
         XCTAssertEqual([keyed.redSpeed, keyed.greenSpeed, keyed.blueSpeed, keyed.alphaSpeed], [0, 0, 0, 0])
     }

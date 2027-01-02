@@ -734,24 +734,34 @@ impl Turn<'_, '_> {
     }
 }
 
-fn ordered(count: u32, edits: &[Edit], mut placed: Vec<Placed>) -> Vec<Range<u32>> {
-    placed.sort_by_key(|p| (p.at, std::cmp::Reverse(p.edit)));
-    let mut dropped: Vec<_> = edits.iter().flat_map(|e| e.dropped.iter().cloned()).collect();
-    dropped.sort_unstable_by_key(|range| range.start);
-    dropped.push(count..count);
-    let mut order: Vec<Range<u32>> = Vec::with_capacity(2 * (placed.len() + dropped.len()));
+fn ordered(count: u32, edits: &[Edit], mut placed: Vec<Placed>, order: &mut Vec<Range<u32>>) {
+    let mut sorted;
+    let dropped = if let [edit] = edits {
+        &edit.dropped
+    } else {
+        placed.sort_by_key(|p| (p.at, std::cmp::Reverse(p.edit)));
+        sorted = edits.iter().flat_map(|e| e.dropped.iter().cloned()).collect::<Vec<_>>();
+        sorted.sort_unstable_by_key(|range| range.start);
+        &sorted
+    };
+    order.reserve(2 * placed.len() + 1);
     let mut from = 0;
     let mut placed = placed.into_iter().peekable();
-    for gap in dropped {
+    for gap in dropped.iter().cloned().chain(std::iter::once(count..count)) {
         while let Some(block) = placed.next_if(|block| block.at <= gap.start) {
-            order.extend([from..block.at, block.rows]);
+            if from < block.at {
+                order.push(from..block.at);
+            }
+            if !block.rows.is_empty() {
+                order.push(block.rows);
+            }
             from = block.at;
         }
-        order.push(from..gap.start);
+        if from < gap.start {
+            order.push(from..gap.start);
+        }
         from = gap.end;
     }
-    order.retain(|range| !range.is_empty());
-    order
 }
 
 impl Session<'_> {
@@ -862,20 +872,17 @@ impl Session<'_> {
         self.next_identity = next_identity;
         self.spare = apart.splice(&mut self.frame, &mut placed, first);
         self.frame.reused.clear();
-        let mut news = Rearranged {
-            before: count as u32,
-            order: std::iter::once(0..count as u32).collect(),
-            lists: edits
-                .iter()
-                .filter(|edit| edit.changes())
-                .map(|edit| edit.id)
-                .collect(),
-            dirty: Vec::new(),
-            reused_in_fresh: false,
-            from_list_ops: false,
-        };
-        if !news.lists.is_empty() {
-            let order = ordered(count as u32, &edits, placed);
+        let (mut order, mut lists) = self.frame.rearranged.take()
+            .filter(|old| old.order.capacity() <= 256 && old.lists.capacity() <= 256)
+            .map(|old| (old.order, old.lists))
+            .unwrap_or_default();
+        order.clear();
+        lists.clear();
+        lists.extend(edits.iter().filter(|edit| edit.changes()).map(|edit| edit.id));
+        if lists.is_empty() {
+            order.push(0..count as u32);
+        } else {
+            ordered(count as u32, &edits, placed, &mut order);
             let left = self.frame.instances.len() - leaving;
             let moved = self.frame.arrange(&order, left);
             for edit in &edits {
@@ -896,8 +903,15 @@ impl Session<'_> {
                 }
             }
             self.frame.local_plan = None;
-            news.order = order;
         }
+        let news = Rearranged {
+            before: count as u32,
+            order,
+            lists,
+            dirty: Vec::new(),
+            reused_in_fresh: false,
+            from_list_ops: false,
+        };
         for edit in edits {
             if let Some(list) = self.frame.lists.get_mut(&edit.id) {
                 list.window = edit.window;
@@ -917,6 +931,31 @@ impl Session<'_> {
         self.row_resource_base = resources;
         Ok(())
     }
+}
+
+#[test]
+fn row_order_skips_empty_spans_and_keeps_inner_insertions_first() {
+    let edit = |dropped| Edit {
+        list: 0,
+        id: InstanceId(1),
+        window: rows::Window::default(),
+        kept: Vec::new(),
+        added: Vec::new(),
+        dropped,
+    };
+    let block = |at, edit, rows| Placed { at, edit, rows };
+    let mut order = Vec::with_capacity(8);
+    let buffer = order.as_ptr();
+    let single = [edit(vec![2..4, 4..6])];
+    let placed = vec![block(2, 0, 10..12), block(4, 0, 12..12), block(10, 0, 12..13)];
+    ordered(10, &single, placed, &mut order);
+    assert_eq!(order, [0..2, 10..12, 6..10, 12..13]);
+    order.clear();
+    let both = [edit(vec![6..8, 9..10]), edit(vec![2..4])];
+    let placed = vec![block(6, 0, 10..12), block(6, 1, 12..14)];
+    ordered(10, &both, placed, &mut order);
+    assert_eq!(order, [0..2, 4..6, 12..14, 10..12, 8..9]);
+    assert_eq!(order.as_ptr(), buffer);
 }
 
 #[test]

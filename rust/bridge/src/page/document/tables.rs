@@ -2,10 +2,10 @@ use crate::{LoomBridgeAnswer, bytes};
 use loom_runtime::{
     binary::{BinaryPrefix, Constants, DecodeError, ReadLimits},
     document::{
-        ActionOp, Continuation, Document, HostCall, Instruction, Program, TimerTarget,
-        VectorLimits, decode_body,
+        Document, HostCall, Program, VectorLimits, decode_body, with_facts,
     },
-    model::{PropertyValue, StringId, TableRange, Value},
+    model::{StringId, TableRange, Value},
+    session::{Input, packet},
 };
 use std::collections::HashMap;
 
@@ -35,7 +35,6 @@ struct Tables<'a> {
     words: Vec<u8>,
     shapes: HashMap<&'a [StringId], u32>,
     last_shape: Option<(&'a [StringId], u32)>,
-    literals: HashMap<&'a [StringId], u32>,
 }
 
 impl<'a> Tables<'a> {
@@ -62,24 +61,16 @@ impl<'a> Tables<'a> {
         self.words([start as u32, s.len() as u32]);
     }
 
-    fn keys(&mut self, keys: &'a [StringId], literal: bool) {
-        if !literal
-            && let Some((previous, index)) = self.last_shape
+    fn keys(&mut self, keys: &'a [StringId]) {
+        if let Some((previous, index)) = self.last_shape
             && std::ptr::eq(keys, previous)
         {
             self.word(index);
             return;
         }
-        let table = if literal {
-            &mut self.literals
-        } else {
-            &mut self.shapes
-        };
-        let next = table.len() as u32;
-        let index = *table.entry(keys).or_insert(next);
-        if !literal {
-            self.last_shape = Some((keys, index));
-        }
+        let next = self.shapes.len() as u32;
+        let index = *self.shapes.entry(keys).or_insert(next);
+        self.last_shape = Some((keys, index));
         self.word(index);
         if index != next {
             return;
@@ -112,43 +103,12 @@ impl<'a> Tables<'a> {
             Value::Record(id) => {
                 let (keys, values) = constants.record(id).unwrap();
                 self.word(7);
-                self.keys(keys, false);
+                self.keys(keys);
                 for &v in values {
                     self.value(constants, v);
                 }
             }
             Value::Spans(_) => unreachable!(),
-        }
-    }
-
-    fn instruction(&mut self, doc: &'a Document<'_>, instruction: &Instruction) {
-        use Instruction::*;
-        match *instruction {
-            Push(value) => {
-                self.word(0);
-                self.value(&doc.constants, value);
-            }
-            Slot(s) => self.words([1, s.0]),
-            Local(n) => self.words([2, n.into()]),
-            Field(s) => self.words([3, s.0]),
-            Index => self.word(4),
-            Unary(op) => self.words([5, op.into()]),
-            Binary(op) => self.words([6, op.into()]),
-            Jump(n) => self.words([7, n]),
-            JumpIfFalse(n) => self.words([8, n]),
-            Call(f, n) => self.words([9, f.into(), n.into()]),
-            Concat(n) => self.words([10, n]),
-            List(n) => self.words([11, n]),
-            Record(range) => {
-                self.word(12);
-                self.keys(range.slice(&doc.program.literal_keys).unwrap(), true);
-            }
-            Host(f, n) => self.words([13, f, n.into()]),
-            Apply(f, n) => self.words([14, f.0, n.into()]),
-            Each(op, f, base) => self.words([15, op.into(), f.0, base.into()]),
-            Frame(n) => self.words([16, n.into()]),
-            Store(n) => self.words([17, n.into()]),
-            ShortCircuit(op, n) => self.words([18, op.into(), n]),
         }
     }
 
@@ -228,119 +188,17 @@ impl<'a> Tables<'a> {
         self.arguments(p, call.arguments);
     }
 
-    fn continuation(&mut self, c: Continuation) {
-        self.words([
-            c.timeout.map_or(u32::MAX, |v| v.0),
-            c.result_local.map_or(u32::MAX, u32::from),
-            c.resume.map_or(u32::MAX, |v| v.0),
-            c.error_local.map_or(u32::MAX, u32::from),
-            c.on_error.map_or(u32::MAX, |v| v.0),
-        ]);
-    }
+}
 
-    fn operations(&mut self, p: &Program, range: TableRange) {
-        use ActionOp::*;
-        self.word(range.count);
-        for op in range.slice(&p.operations).unwrap() {
-            match *op {
-                Set(s, e) => self.words([0, s.0, e.0]),
-                Append(s, e) => self.words([1, s.0, e.0]),
-                Remove(s, e) => self.words([2, s.0, e.0]),
-                Toggle(s) => self.words([3, s.0]),
-                Emit(name, args) => {
-                    self.words([4, name.0]);
-                    self.arguments(p, args);
-                }
-                SetField(s, i, name, e) => self.words([5, s.0, i.0, name.0, e.0]),
-                Animate(duration, ops) => {
-                    self.words([6, duration]);
-                    self.operations(p, ops);
-                }
-                If(e, yes, no) => {
-                    self.words([7, e.0]);
-                    self.operations(p, yes);
-                    self.operations(p, no);
-                }
-                Host(ref call) => {
-                    self.word(8);
-                    self.call(p, call);
-                }
-                Bind(e) => self.words([9, e.0]),
-                SetLocal(i, e) => self.words([10, i.into(), e.0]),
-                SetIndex(s, i, e) => self.words([11, s.0, i.0, e.0]),
-                Timer(kind, delay, key, target, ops) => {
-                    self.words([12, kind.into(), key.map_or(u32::MAX, |v| v.0), delay.0]);
-                    match target {
-                        TimerTarget::Discard => self.word(0),
-                        TimerTarget::Bind => self.word(1),
-                        TimerTarget::Local(i) => self.words([2, i.into()]),
-                        TimerTarget::State(s) => self.words([3, s.0]),
-                    }
-                    self.operations(p, ops);
-                }
-                CancelTimer(e) => self.words([13, e.0]),
-                AwaitHost(ref call, c) => {
-                    self.word(14);
-                    self.call(p, call);
-                    self.continuation(c);
-                }
-                Jump(a) => self.words([15, a.0]),
-                AwaitGroup(race, branches, c) => {
-                    self.words([16, race.into(), branches.count]);
-                    for call in branches.slice(&p.branches).unwrap() {
-                        self.call(p, call);
-                    }
-                    self.continuation(c);
-                }
-            }
-        }
-    }
-
-    fn nodes(&mut self, doc: &'a Document<'_>) {
-        let tree = &doc.tree;
-        self.word(tree.nodes.len() as u32);
-        let mut owners = vec![0; tree.properties.len()];
-        for (index, node) in tree.nodes.iter().enumerate() {
-            self.word(u32::from(node.kind) | (u32::from(node.locals) << 8));
-            let props = node.properties;
-            if props.count == 0 {
-                self.word(0);
-            } else if owners[props.start as usize] != 0 {
-                self.word(owners[props.start as usize]);
-            } else {
-                owners[props.start as usize] = 1 << 31 | index as u32;
-                self.word(props.count);
-                for prop in props.slice(&tree.properties).unwrap() {
-                    let key = u32::from(prop.key);
-                    match prop.value {
-                        PropertyValue::Constant(v) => {
-                            self.word(key);
-                            self.value(&doc.constants, v);
-                        }
-                        PropertyValue::Expression(id) => self.words([key | (1 << 16), id.0]),
-                        PropertyValue::Binding(id) => self.words([key | (2 << 16), id.0]),
-                        PropertyValue::Action(id) => self.words([key | (3 << 16), id.0]),
-                    }
-                }
-            }
-            let children = node.children.slice(&tree.children).unwrap();
-            let count = node.children.count;
-            if let Some(first) = children.first()
-                && count <= u32::from(u16::MAX)
-                && children
-                    .iter()
-                    .enumerate()
-                    .all(|(i, id)| id.0 == first.0 + i as u32)
-            {
-                self.words([count | (1 << 31), first.0]);
-            } else {
-                self.word(count);
-                for id in children {
-                    self.word(id.0);
-                }
-            }
-        }
-        self.word(doc.root.0);
+pub(crate) fn edited(input: &[u8], limits: ReadLimits, vectors: VectorLimits, edits: &[u8]) -> Read {
+    let page = packet::unpacked(edits, usize::MAX, |edits| match edits {
+        Input::List([Input::Text(title), metadata @ Input::Record(_)]) => Some(with_facts(input, limits, vectors, title, metadata)),
+        _ => None,
+    });
+    match page.flatten() {
+        Some(Ok(page)) => Read { offset: 0, failed: false, output: bytes(|| Some(page)) },
+        Some(Err(error)) => failure(error),
+        None => INVALID,
     }
 }
 
@@ -369,10 +227,8 @@ pub(crate) fn validate(input: &[u8], limits: ReadLimits, mut vectors: VectorLimi
     let mut out = Tables {
         words: Vec::with_capacity(
             64 + 8 * constants.string_count()
-                + 13 * doc.tree.nodes.len()
-                + doc.slots.len()
-                + 8 * doc.program.instructions.len()
-                + 8 * doc.tree.properties.len(),
+                + 4 * doc.tree.nodes.len()
+                + 8 * doc.slots.len(),
         ),
         ..Tables::default()
     };
@@ -389,20 +245,7 @@ pub(crate) fn validate(input: &[u8], limits: ReadLimits, mut vectors: VectorLimi
     for id in &doc.functions {
         out.word(id.0);
     }
-    let p = &doc.program;
-    out.word(p.expressions.len() as u32);
-    for expression in &p.expressions {
-        out.word(expression.count);
-        for instruction in expression.slice(&p.instructions).unwrap() {
-            out.instruction(&doc, instruction);
-        }
-    }
-    out.word(p.actions.len() as u32);
-    for action in &p.actions {
-        out.word(action.exclusive.into());
-        out.operations(p, action.ops);
-    }
-    out.nodes(&doc);
+    out.words([doc.root.0, doc.tree.nodes.len() as u32]);
     out.word(doc.handlers.len() as u32);
     for handler in &doc.handlers {
         out.words([handler.name.0, handler.parameters.into(), handler.action.0]);
@@ -410,7 +253,7 @@ pub(crate) fn validate(input: &[u8], limits: ReadLimits, mut vectors: VectorLimi
     out.word(doc.sources.len() as u32);
     for source in &doc.sources {
         out.word(source.slot.0);
-        out.call(p, &source.call);
+        out.call(&doc.program, &source.call);
     }
     out.value(constants, doc.meta.unwrap_or(Value::Null));
     out.words([places.vectors as u32, doc.vectors().len() as u32]);
@@ -486,6 +329,41 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_written_with_every_record_and_the_longest_text_of_its_metadata() {
+        let text = |text: &str| [&(text.len() as u32).to_le_bytes(), text.as_bytes()].concat();
+        let long = "x".repeat(1 << 20);
+        let rows = (0..256).flat_map(|row: i64| [&[7, 1, 0, 0, 0][..], &text("id"), &[3], &row.to_le_bytes()].concat());
+        let edits = [
+            &b"LPI1\x06\x02\0\0\0\x05"[..], &text("News"), &[7, 2, 0, 0, 0], &text("long"), &[5], &text(&long),
+            &text("rows"), &[6, 0, 1, 0, 0], &rows.collect::<Vec<_>>(),
+        ].concat();
+        let page = b"LOOM\x01\0\x01\x01a\0\0\0\0\x01\x05\0\0\0\0";
+        let write = |edits: &[u8]| super::edited(page, DecodeProfile::Standard.into(), VectorLimits::APP, edits);
+        let answer = write(&edits);
+        assert!(!answer.failed);
+        let bytes = crate::find::<Vec<u8>>(answer.output.id).unwrap();
+        let read = loom_runtime::document::decode(&bytes, DecodeProfile::Standard).unwrap();
+        let constants = &read.constants;
+        let fields = |value| {
+            let Value::Record(record) = value else { panic!("{value:?}") };
+            let (keys, values) = constants.record(record).unwrap();
+            (keys.iter().map(|&key| constants.string(key).unwrap()).collect::<Vec<_>>(), values)
+        };
+        assert_eq!(constants.string(read.title), Some("News"));
+        let (keys, values) = fields(read.meta.unwrap());
+        assert_eq!(keys, ["long", "rows"]);
+        assert!(matches!(values[0], Value::String(id) if constants.string(id) == Some(&long)));
+        let Value::List(rows) = values[1] else { panic!("{:?}", values[1]) };
+        for (row, &record) in constants.list(rows).unwrap().iter().enumerate() {
+            assert_eq!(fields(record), (vec!["id"], &[Value::Int(row as i64)][..]));
+        }
+        assert_eq!(rows.count, 256);
+        assert!(crate::free(answer.output.id));
+        assert!(write(&edits[..edits.len() - 1]).failed);
+        assert!(write(b"LPI1\0").failed);
+    }
+
+    #[test]
     fn header_returns_original_utf8_ranges_without_reading_the_body() {
         let header = b"LOOM\x02\0\x02\x05\xef\xbb\xbf\xc3\xa9\x03a.b\0\x01\0\x02\x01\x01";
         let state = loom_runtime::binary::read_state_table(header, DecodeProfile::Standard).unwrap();
@@ -540,22 +418,15 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_property_list_refers_to_the_first_node_even_at_index_zero() {
+    fn a_page_says_its_root_the_number_of_its_nodes_and_what_they_set() {
         let mut input = b"LOOM\x01\0\x01\0\0\0\0\0\x03".to_vec();
         for _ in 0..2 {
             input.extend([5, 0, 1, 10, 0, 3, 5, 0]);
         }
         input.extend([0, 7, 0, 2, 0, 1, 2]);
         let table = result(read(&input));
-        assert_eq!(&table[..9], &[1, 8, 0, 0, 0, 0, 0, 0, 3]);
-        assert_eq!(&table[9..16], &[5, 1, 10, 3, 0xffff_fffd, u32::MAX, 0]);
-        assert_eq!(&table[16..19], &[5, 1 << 31, 0]);
-        assert_eq!(&table[19..], &[7 << 8, 0, 1 << 31 | 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 1 << 5, 0, 1 << 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 8, 10, 11]);
-        input.swap(33, 34);
-        assert_eq!(
-            &result(read(&input))[19..],
-            &[7 << 8, 0, 2, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 1 << 5, 0, 1 << 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 8, 10, 11]
-        );
+        assert_eq!(&table[..8], &[1, 8, 0, 0, 0, 0, 2, 3]);
+        assert_eq!(&table[8..], &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 1 << 5, 0, 1 << 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 8, 10, 11]);
     }
 
     #[test]

@@ -9,15 +9,11 @@ final class ImageLoadsTests: XCTestCase {
         private var waiting: [() -> Void] = []
 
         func add(_ action: @escaping () -> Void) {
-            lock.lock()
-            waiting.append(action)
-            lock.unlock()
+            lock.withLock { waiting.append(action) }
         }
 
         var count: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return waiting.count
+            lock.withLock { waiting.count }
         }
 
         func run() {
@@ -34,8 +30,7 @@ final class ImageLoadsTests: XCTestCase {
     private final class Bench {
         let turns = Turns()
         let queue = OperationQueue()
-        let ready = LoomImageCache<LoomImageKey>(byteLimit: 1 << 20, countLimit: 64)
-        let partial = LoomImageCache<LoomImageKey>(byteLimit: 1 << 20, countLimit: 64)
+        let cache = LoomImageCache<LoomImageKey>(byteLimit: 1 << 20, countLimit: 64)
         let deliveries: LoomImageDeliveries
         var loads: LoomImageLoads!
         var commits = 0
@@ -47,8 +42,8 @@ final class ImageLoadsTests: XCTestCase {
         init(render: LoomImageLoads.Render? = nil) {
             queue.maxConcurrentOperationCount = 1
             var committed: () -> Void = {}
-            deliveries = LoomImageDeliveries(schedule: turns.add, commit: { committed(); $0() })
-            loads = LoomImageLoads(stores: .init(ready: ready, partial: partial), queue: queue, deliveries: deliveries, schedule: turns.add)
+            deliveries = LoomImageDeliveries(limit: 12, schedule: turns.add, commit: { committed(); $0() })
+            loads = LoomImageLoads(cache: cache, queue: queue, deliveries: deliveries, schedule: turns.add)
             committed = { [unowned self] in commits += 1 }
             loads.register(.init(prefix: "photo:", start: { [unowned self] key, deliver in
                 starts.append(key.name)
@@ -84,7 +79,6 @@ final class ImageLoadsTests: XCTestCase {
         let first = bench.load("photo:1"), second = bench.load("photo:1")
         let other = bench.load("photo:1", options: LoomImageOptions(radius: 4))
         XCTAssertEqual(bench.loads.active, 2)
-        XCTAssertEqual(bench.loads.started, 2)
         bench.turns.runAll()
         XCTAssertEqual(bench.starts, ["photo:1", "photo:1"])
         first?.cancel()
@@ -99,10 +93,10 @@ final class ImageLoadsTests: XCTestCase {
     func testARequestCancelledBeforeItsTurnNeverStarts() {
         let bench = Bench()
         bench.load("photo:1")?.cancel()
-        let kept = bench.load("photo:2")
+        let kept = [bench.load("photo:3"), bench.load("photo:2")]
         bench.turns.runAll()
-        XCTAssertEqual(bench.starts, ["photo:2"])
-        kept?.cancel()
+        XCTAssertEqual(bench.starts, ["photo:3", "photo:2"])
+        kept.forEach { $0?.cancel() }
     }
 
     func testUnknownNamesAreNotLoaded() {
@@ -124,30 +118,6 @@ final class ImageLoadsTests: XCTestCase {
         request?.cancel()
     }
 
-    func testVisibleRequestsStartBeforeSpeculativeOnes() {
-        let bench = Bench()
-        let requests = (1 ... 4).map { bench.load("photo:\($0)") }
-        XCTAssertEqual(requests[0]?.setViewportPriority(false), true)
-        XCTAssertEqual(requests[2]?.setViewportPriority(false), true)
-        bench.turns.runAll()
-        XCTAssertEqual(bench.starts, ["photo:2", "photo:4", "photo:1", "photo:3"])
-        requests.forEach { $0?.cancel() }
-    }
-
-    func testOneVisibleRequestKeepsASharedLoadVisible() {
-        let bench = Bench()
-        let hidden = bench.load("photo:1"), shown = bench.load("photo:1"), other = bench.load("photo:2")
-        XCTAssertEqual(hidden?.setViewportPriority(false), true)
-        bench.turns.runAll()
-        XCTAssertEqual(bench.starts, ["photo:1", "photo:2"])
-        let later = bench.load("photo:3"), pair = bench.load("photo:3"), last = bench.load("photo:4")
-        XCTAssertEqual(later?.setViewportPriority(false), true)
-        pair?.cancel()
-        bench.turns.runAll()
-        XCTAssertEqual(bench.starts, ["photo:1", "photo:2", "photo:4", "photo:3"])
-        [hidden, shown, other, later, last].forEach { $0?.cancel() }
-    }
-
     func testStagesReachTheRequestAndTheFinalImageIsKept() {
         let bench = Bench()
         var updates: [(Int?, Bool)] = []
@@ -165,8 +135,8 @@ final class ImageLoadsTests: XCTestCase {
         XCTAssertNil(bench.load("photo:1") { updates.append(($0?.width, $1)) })
         XCTAssertEqual(updates.last?.0, 9)
         XCTAssertEqual(updates.last?.1, false)
-        XCTAssertEqual(bench.partial.bytes, 0)
-        XCTAssertEqual(request?.setViewportPriority(false), false)
+        XCTAssertEqual(bench.cache.previewBytes, 0)
+        request?.cancel()
         late?.cancel()
         XCTAssertEqual(bench.stops, [])
     }
@@ -194,32 +164,88 @@ final class ImageLoadsTests: XCTestCase {
     }
 
     func testStagesThatWaitForAWorkerAreReplacedByTheNewest() {
-        let bench = Bench()
+        let bench = Bench(), names = (0 ..< 50).map { "photo:\($0)" }
         bench.queue.isSuspended = true
         var widths: [Int?] = []
-        let request = bench.load("photo:1") { image, _ in widths.append(image?.width) }
+        let requests = names.map { bench.load($0) { image, _ in widths.append(image?.width) } }
         bench.turns.runAll()
         for (width, final) in [(1, false), (2, false), (3, true), (4, false), (5, true)] {
-            bench.senders["photo:1"]?(image(width), final)
+            for name in names { bench.senders[name]?(image(width), final) }
         }
         bench.settle()
-        XCTAssertEqual(bench.rendered, [3])
-        XCTAssertEqual(widths, [3])
+        XCTAssertEqual(bench.rendered, Array(repeating: 3, count: 50))
+        XCTAssertEqual(widths, Array(repeating: 3, count: 50))
+        requests.forEach { $0?.cancel() }
+    }
+
+    func testAStageThatComesWhileAnotherIsDrawnIsNotLost() {
+        var bench: Bench!, drawn: [Int] = []
+        bench = Bench { [unowned self] image, _ in
+            drawn.append(image.width)
+            if image.width == 1 { for width in 2 ... 4 { bench.senders["photo:1"]?(self.image(width), width > 2) } }
+            return image
+        }
+        let request = bench.load("photo:1")
+        bench.turns.runAll()
+        bench.senders["photo:1"]?(image(1), false)
+        bench.settle()
+        XCTAssertEqual(drawn, [1, 3])
         request?.cancel()
     }
 
-    func testARequestPromotedWhileQueuedIsRenderedFirst() {
+    func testANewerDrawnStageKeepsThePlaceOfTheOneItReplaces() {
         let bench = Bench()
-        bench.queue.isSuspended = true
-        let first = bench.load("photo:1"), second = bench.load("photo:2")
-        XCTAssertEqual(first?.setViewportPriority(false), true)
-        XCTAssertEqual(second?.setViewportPriority(false), true)
+        var updates: [String] = []
+        let requests = ["photo:1", "photo:2"].map { name in
+            bench.load(name) { image, _ in updates.append("\(name) \(image?.width ?? 0)") }
+        }
         bench.turns.runAll()
-        bench.senders["photo:1"]?(image(1), true)
-        bench.senders["photo:2"]?(image(2), true)
-        XCTAssertEqual(second?.setViewportPriority(true), true)
+        for (name, width, final) in [("photo:1", 1, false), ("photo:2", 5, false), ("photo:1", 2, false), ("photo:1", 3, true)] {
+            bench.senders[name]?(image(width), final)
+            bench.queue.waitUntilAllOperationsAreFinished()
+        }
+        XCTAssertEqual(bench.rendered, [1, 5, 2, 3])
+        XCTAssertEqual(bench.turns.count, 1)
+        bench.turns.runAll()
+        XCTAssertEqual(updates, ["photo:1 3", "photo:2 5"])
+        XCTAssertEqual(bench.commits, 1)
+        requests.forEach { $0?.cancel() }
+    }
+
+    func testABusyMainThreadGetsOneDeliveryForEachPicture() {
+        let bench = Bench(), names = (0 ..< 12).map { "photo:\($0)" }
+        var widths: [Int?] = []
+        let requests = names.map { bench.load($0) { image, _ in widths.append(image?.width) } }
+        bench.turns.runAll()
+        for stage in 1 ... 3 {
+            for name in names { bench.senders[name]?(image(stage), stage == 3) }
+            bench.queue.waitUntilAllOperationsAreFinished()
+        }
+        XCTAssertEqual(bench.rendered.count, 36)
+        bench.turns.run()
+        XCTAssertEqual(widths, Array(repeating: 3, count: 12))
+        XCTAssertEqual(bench.turns.count, 0)
+        requests.forEach { $0?.cancel() }
+    }
+
+    func testASlowEarlierStageDoesNotReplaceALaterOne() {
+        let started = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        let bench = Bench { image, _ in
+            if image.width == 1 { started.signal(); gate.wait() }
+            return image
+        }
+        bench.queue.maxConcurrentOperationCount = 2
+        var widths: [Int?] = []
+        let request = bench.load("photo:1") { image, _ in widths.append(image?.width) }
+        bench.turns.runAll()
+        bench.senders["photo:1"]?(image(1), false)
+        started.wait()
+        bench.senders["photo:1"]?(image(2), false)
+        while bench.turns.count == 0 { Thread.sleep(forTimeInterval: 0.001) }
+        gate.signal()
         bench.settle()
-        XCTAssertEqual(bench.rendered, [2, 1])
+        XCTAssertEqual(widths, [2])
+        request?.cancel()
     }
 
     func testAFailureIsReportedAndTheNextRequestTriesAgain() {
@@ -281,9 +307,8 @@ final class ImageLoadsTests: XCTestCase {
         bench.turns.runAll()
         bench.senders["photo:1"]?(image(1), false)
         bench.queue.waitUntilAllOperationsAreFinished()
-        XCTAssertEqual(bench.deliveries.count, 1)
+        XCTAssertEqual(bench.turns.count, 1)
         request?.cancel()
-        XCTAssertEqual(bench.deliveries.count, 0)
         bench.senders["photo:1"]?(image(1), true)
         bench.settle()
         XCTAssertEqual(updates, 0)
@@ -318,12 +343,51 @@ final class ImageLoadsTests: XCTestCase {
             bench.settle()
             request?.cancel()
         }
-        XCTAssertEqual(bench.partial.count, 1)
+        XCTAssertEqual(bench.cache.previewCount, 1)
         staged?.cancel()
         var shown: Int?
         let again = bench.load("photo:0") { image, _ in shown = image?.width }
         XCTAssertEqual(shown, 5)
         again?.cancel()
+    }
+
+    func testExpiredPreviewDoesNotEvictANewerRequestForTheSameKey() {
+        let cache = LoomImageCache<Int>(byteLimit: 1024, countLimit: 8)
+        cache.stage(1, image(1))
+        cache.stage(1, nil)
+        cache.stage(1, image(2))
+        cache.stage(2, image(3))
+        XCTAssertEqual(cache.delivery(1)?.image.width, 2)
+        cache.stage(3, image(4))
+        XCTAssertNil(cache.delivery(1))
+    }
+
+    func testDeliveriesComeInOrderTwelveATurn() {
+        let turns = Turns()
+        var commits = 0, order: [Int] = []
+        let deliveries = LoomImageDeliveries(limit: 12, schedule: turns.add, commit: { commits += 1; $0() })
+        for index in 0 ..< 30 { deliveries.add { order.append(index) } }
+        for (turn, count) in [12, 24, 30].enumerated() {
+            XCTAssertEqual(turns.count, 1)
+            turns.run()
+            XCTAssertEqual(order, Array(0 ..< count))
+            XCTAssertEqual(commits, turn + 1)
+        }
+        XCTAssertEqual(turns.count, 0)
+    }
+
+    func testActionsAddedTogetherRunInOneCommit() {
+        let turns = Turns()
+        var commits = 0, order: [Int] = []
+        let batch = LoomImageDeliveries(limit: .max, schedule: turns.add, commit: { commits += 1; $0() })
+        for index in 0 ..< 20 { batch.add { order.append(index); if index == 0 { batch.add { order.append(99) } } } }
+        XCTAssertEqual(turns.count, 1)
+        turns.run()
+        XCTAssertEqual(order, Array(0 ..< 20))
+        XCTAssertEqual(commits, 1)
+        turns.run()
+        XCTAssertEqual(order.last, 99)
+        XCTAssertEqual(commits, 2)
     }
 
     func testDroppingTheLoadsStopsEveryLoader() {

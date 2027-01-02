@@ -13,7 +13,7 @@ final class NativeControlStageTests: OpenStageTestCase {
         var focusTarget: LoomFocusTarget? { field }
         var onSubmit: ((String) -> Void)?
         var shakes = 0
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) { field.backgroundColor = theme.isDark ? .white : .black }
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { field.backgroundColor = theme.isDark ? .white : .black }
         func shake() { shakes += 1 }
     }
 
@@ -35,7 +35,7 @@ final class NativeControlStageTests: OpenStageTestCase {
 
     private func context(_ theme: LoomTheme = .light, hosted input: Input?) -> LoomUIContext {
         LoomUIContext(theme: theme, localize: { $0 }, nativeControls: [.textField], makeNativeControl: input.map { input in { element, _ in element.kind == .textField ? input : nil } },
-                      measureNativeControl: { element, _ in element.style.id == "tall" ? CGSize(width: 50, height: 61) : nil })
+                      measureNativeControl: { element, _ in element.id == "tall" ? CGSize(width: 50, height: 61) : nil })
     }
 
     private func show(_ source: String, _ context: LoomUIContext) throws -> (view: LoomView, screen: Screen) {
@@ -103,7 +103,7 @@ final class NativeControlStageTests: OpenStageTestCase {
             LoomUIContext(theme: theme, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in
                 guard element.kind == .textField else { return nil }
                 let input = Input()
-                made[element.style.id] = input
+                made[element.id] = input
                 return input
             })
         }
@@ -133,7 +133,7 @@ final class NativeControlStageTests: OpenStageTestCase {
     func testASecretFieldIsNeverAskedOfTheHostAndThePageTakesItsText() throws {
         var made: [String] = []
         let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in
-            made.append(element.style.id)
+            made.append(element.id)
             return Input()
         })
         let (view, screen) = try show("""
@@ -269,7 +269,7 @@ final class NativeControlStageTests: OpenStageTestCase {
         hold(Screen.beep, { beeps += 1 }) { Screen.beep = $0 }
         let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in
             guard element.kind == .textField else { return nil }
-            return element.style.id == "inside" ? inside : outside
+            return element.id == "inside" ? inside : outside
         })
         let (view, screen) = try show("""
         state a = ""

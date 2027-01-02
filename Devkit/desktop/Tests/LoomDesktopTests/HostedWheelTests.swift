@@ -27,7 +27,7 @@ final class HostedWheelTests: HostedStageTestCase {
         let documents = try views.mapValues { try LoomCompiler.compile($0) }
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
         view.media = { [weak self, weak view] element, _ in
-            let name = element.style.image
+            let name = element.image
             guard let self, let document = documents[name] ?? documents["*"] else { return nil }
             let made = self.hosted[name] ?? LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, trust: .app)
             made.media = view?.media

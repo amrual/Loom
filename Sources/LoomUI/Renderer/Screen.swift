@@ -371,7 +371,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public let origin: AnyObject?
     let models: LoomModelAssetSource?
     let ownSounds: LoomAudioAssetSource?
-    let probe: Probe?
     private(set) var openedSession: LoomLayoutSession?
     public var session: LoomLayoutSession { openedSession ?? open() }
     let scrollActions = ScrollActions()
@@ -454,7 +453,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var offersSelected = true
     public var pointerCursor: ((CGPoint) -> String?)?
     var selectionRules = LoomSurfaceTextRules()
-    var hostMeasure: LoomNativeControlMeasure?
+    var hostMeasure: ((Element, CGFloat) -> CGSize?)?
     var publishedSize: CGSize?
     var glideStarted: (Element) -> Void = { _ in }
     var holdingScreen: (() -> Screen?)?
@@ -557,12 +556,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let images = parts.images, document = parts.document
         (self.document, title, state, updates, libraries) = (document, parts.title, parts.state, parts.updates, parts.libraries)
         (size, initialSize, opensRightToLeft, trust) = (parts.size, parts.size, parts.rightToLeft, parts.trust)
-        (origin, probe) = (parts.origin, parts.probe)
+        origin = parts.origin
         (models, ownSounds) = (parts.models, parts.sounds)
         (theme, chosenTheme, self.images, environment, clock) = (parts.theme, parts.chosenTheme, images, parts.environment, parts.clock)
         shade = parts.background ?? document.meta["background"]?.asString
         (tooltips, type) = (Tooltips(clock), Typesetter(palette: theme, images: images))
-        if probe?.keepsSizeSlots == true { publishedSize = size }
         painter = Painter(type: type, images: images, document: document)
         environment.type = type
         environment.symbols = { images.drawsSymbol($0) }
@@ -654,15 +652,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let clock = clock, installed = installed(in: libraries)
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
         let made = LoomLayoutSession(document: document, state: SystemDisplay.settings.seeded(state, for: document), measurer: type, environment: environment,
-                                     libraries: probe?.libraries(installed) ?? installed, trust: trust, maximumElements: maximumElements, visibleRowsOnly: true,
+                                     libraries: installed, trust: trust, maximumElements: maximumElements, visibleRowsOnly: true,
                                      windowClock: ({ clock.now }, { clock.media }, { clock.elapsed }), imageSizes: environment.imageSize, pageRules: pageRules)
-        (made.engine.rightToLeft, made.hostRules.buildsRowsAheadLater) = (rightToLeft, probe == nil)
+        (made.engine.rightToLeft, made.hostRules.buildsRowsAheadLater) = (rightToLeft, true)
         made.engine.holdsHiddenPages = made.runtime.hasPagers && !made.runtime.hasGeometryBindings
         if let publishedSize { _ = made.runtime.handle?.observe([.string("keepViewSize"), .double(publishedSize.width), .double(publishedSize.height)]) }
         made.runtime.actionTimerClock = { [weak self] in self?.isLed == true ? {} : self?.timer($0, $1, $2) }
         made.runtime.submitsSecret = { [weak self] in self?.submitSecret($0, $1) }
         made.runtime.answersWindow = { [weak self] in self?.answerWindow($0) }
-        probe?.prepare(made.runtime)
         made.runtime.delegate = self
         made.flushed = { [weak self, weak made] _, _ in
             if let self, let made, self.type.spoilers.cover(outside: made.runtime.root) { self.spoilersChanged?() }
@@ -1247,7 +1244,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         pendingRowPress = nil
     }
 
-    public var reducesMotion: Bool { probe.map { !$0.moves } ?? (runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion) }
+    public var reducesMotion: Bool { runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
 
     private func offerSelection() {
         defer { selectionGrew = false }
@@ -1552,8 +1549,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let e = runtime.projectedElement(instance: instance), e.kind != .timePicker, fieldIsVisible(e) { body(e) }
         }
     }
-
-    static let tabKinds = Field.kinds.union([.timePicker])
 
     func clears(_ e: Element, at local: CGPoint) -> Bool { e.kind == .searchField && drawsRustPage && hostedPage?.clears(e, at: local) == true }
 
@@ -1875,8 +1870,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func meta(_ key: String) -> Value? { openingMeta[key] ?? document.meta[key] }
 
-    var playsFixture: Bool { probe != nil || painter.isFixture }
-
     public func localized(_ key: String) -> String { environment.localized(key) }
 
     func ink(_ name: String) -> Ink { type.palette.ink(.token(name), "text") }
@@ -2002,7 +1995,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func handOverTab(back: Bool) -> Bool { sequence(first: self, next: \.parent).contains { $0.handsOverFocus?(self, back) == true } }
 
     private func tab(back: Bool) {
-        session.realizeAllRows(containing: Self.tabKinds)
+        session.realizeFieldRows()
         let current = focused
         if let current, current === tabStop(back: !back), handOverTab(back: back) { return }
         guard let next = tabStop(after: current, back: back) else { return }

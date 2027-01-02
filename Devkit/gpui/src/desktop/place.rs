@@ -74,6 +74,7 @@ thread_local! {
     static MOVED: Cell<Option<extern "C" fn(f32, f32)>> = const { Cell::new(None) };
     static WORK_AREA: Cell<Option<extern "C" fn(u32, LoomWindowPlace)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
+    static COVERED: RefCell<HashSet<u32>> = RefCell::default();
     static FLOATS: RefCell<HashSet<u32>> = RefCell::default();
     #[cfg(target_os = "windows")]
     static CORNERED: RefCell<HashSet<u32>> = RefCell::default();
@@ -378,7 +379,12 @@ fn fit(id: u32, scale: f32, window: &mut Window, cx: &App) {
     }
 }
 
+pub fn covers_title_bar(id: u32) -> bool {
+    COVERED.with_borrow(|covered| covered.contains(&id))
+}
+
 pub fn closed(id: u32) {
+    COVERED.with_borrow_mut(|covered| covered.remove(&id));
     AREAS.with_borrow_mut(|areas| areas.remove(&id));
     SCALES.with_borrow_mut(|scales| scales.remove(&id));
     STARTS.with_borrow_mut(|starts| starts.remove(&id));
@@ -559,6 +565,7 @@ pub fn loom_host_scale_window(id: u32, scale: f32) {
 pub fn loom_host_cover_title_bar(id: u32, x: f32, y: f32) {
     if !panes::is_open(id) && x.is_finite() && y.is_finite() {
         STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().buttons = Some(point(px(x), px(y))));
+        COVERED.with_borrow_mut(|covered| covered.insert(id));
     }
 }
 

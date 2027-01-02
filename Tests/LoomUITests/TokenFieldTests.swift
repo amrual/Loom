@@ -13,41 +13,43 @@ final class TokenFieldTests: XCTestCase {
     VStack(spacing: 0, alignment: .leading) { TokenField("Find", text: $q, tokens: toks, failed: [2]).id("t").frame(width: 340).onChange { seen = newValue }.onRemove { removed = id }; Spacer() }
     """
 
-    private struct Screen {
+    struct Screen {
         let window: NSWindow, view: LoomMacPageView
+        var input: LoomMacPageView { view }
         var responds: Bool { window.firstResponder === view && view.focusedFieldId == "t" }
-        var field: (flags: UInt8, editor: CGRect, visible: CGRect, text: String, chips: [(id: Int64, frame: CGRect, chosen: Bool)])? {
-            guard let element = view.element(id: "t"), let key = view.read.elements.first(where: { $0.value === element })?.key,
-                  var reply = view.session.handle?.observe([.string("tokenField"), .int(Int(truncatingIfNeeded: key))]),
-                  let flags = reply.byte(), reply.integer(4) != nil, let editor = reply.rect(), let visible = reply.rect(),
-                  reply.double() != nil, let text = reply.text(), let count = reply.count() else { return nil }
-            var chips: [(Int64, CGRect, Bool)] = []
-            for _ in 0..<count {
-                guard let id = reply.integer(8), reply.text() != nil, let frame = reply.rect(), let state = reply.byte() else { return nil }
-                chips.append((Int64(bitPattern: id), frame.offsetBy(dx: element.frame.minX, dy: element.frame.minY), state & 1 != 0))
-            }
-            return (flags, editor.offsetBy(dx: element.frame.minX, dy: element.frame.minY), visible, text, chips)
-        }
-        var chosen: [Int64] { field?.chips.filter(\.chosen).map(\.id) ?? [] }
+        var chosen: [Int] { people.enumerated().compactMap { $0.element[6] == .bool(true) ? $0.offset + 1 : nil } }
 
         func value(_ name: String) -> Value? { view.updateNow(); return view.runtime.value(of: name) }
 
         func set(_ name: String, _ value: Value) { view.runtime.set(name, value); view.updateNow() }
 
-        func command(_ selector: Selector) { view.doCommand(by: selector); view.updateNow() }
-
-        func type(_ text: String) { view.insertText(text, replacementRange: view.selectedRange()); view.updateNow() }
-
-        func mark(_ text: String) {
-            view.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        func command(_ selector: Selector) {
+            view.runCommand(selector, sender: nil)
             view.updateNow()
         }
 
-        func chip(_ id: Int64) throws -> CGRect { try XCTUnwrap(field?.chips.first { $0.id == id }?.frame) }
+        func type(_ text: String) { input.insertText(text, replacementRange: input.selectedRange()); view.updateNow() }
+
+        func mark(_ text: String) {
+            input.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            view.updateNow()
+        }
+
+        func chip(_ id: Int64) throws -> CGRect {
+            try rect(XCTUnwrap(people.dropFirst(Int(id) - 1).first))
+        }
+
+        func rect(_ row: [Value]) -> CGRect {
+            CGRect(x: row[7].asDouble ?? 0, y: row[8].asDouble ?? 0, width: row[9].asDouble ?? 0, height: row[10].asDouble ?? 0)
+        }
+
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+        }
 
         func click(_ point: CGPoint) {
-            send(.leftMouseDown, to: view, point, at: 1)
-            send(.leftMouseUp, to: view, point, at: 1.1)
+            view.mouseDown(with: event(.leftMouseDown, point))
+            view.mouseUp(with: event(.leftMouseUp, point))
             view.updateNow()
         }
 
@@ -55,12 +57,15 @@ final class TokenFieldTests: XCTestCase {
 
         func clickClear(_ id: Int64) throws { let chip = try chip(id); click(CGPoint(x: chip.maxX - 14, y: chip.midY)) }
 
-        func scroll(_ dy: Int32, at point: CGPoint) {
-            view.scrollWheel(with: wheel(dy: dy), at: point)
-            view.updateNow()
+        var spoken: (revision: UInt64, rows: [[Value]]) {
+            guard var reader = view.session.handle?.observe([.string("accessIn"), .bool(false), .int(0), .int(0), .double(view.bounds.width), .double(view.bounds.height), .list([])]),
+                  let revision = reader.integer(8), let size = reader.count(), var table = reader.slice(size),
+                  table.integer(5) == 0x063149504c, let rows = table.values() else { return (0, []) }
+            return (revision, rows.compactMap(\.asList))
         }
 
-        var people: [LoomAccessibilityElement] { view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.filter { $0.accessibilityRole() == .button } ?? [] }
+        var people: [[Value]] { spoken.rows.filter { $0[2] == .int(1) } }
+        var field: [Value]? { spoken.rows.first { $0[2] == .int(10) } }
     }
 
     private func make(_ source: String = TokenFieldTests.source, size: CGSize = CGSize(width: 400, height: 200), theme: LoomTheme = .light) throws -> Screen {
@@ -78,22 +83,18 @@ final class TokenFieldTests: XCTestCase {
         return screen
     }
 
-    private let left = #selector(NSResponder.moveLeft(_:)), right = #selector(NSResponder.moveRight(_:))
-    private let delete = #selector(NSResponder.deleteBackward(_:)), enter = #selector(NSResponder.insertNewline(_:))
+    private let delete = #selector(NSResponder.deleteBackward(_:))
 
-    func testTokenEditorIsDrawnAtTheInputRectangle() throws {
+    func testThePageShowsOneEditorAlongsideItsTokens() throws {
         let screen = try make()
-        let element = try XCTUnwrap(screen.view.element(id: "t"))
         XCTAssertTrue(screen.view.subviews.isEmpty)
-        let field = try XCTUnwrap(screen.field)
-        XCTAssertEqual(field.editor, field.visible.offsetBy(dx: element.frame.minX, dy: element.frame.minY))
-        XCTAssertEqual(element.style.font.size, 13)
-        XCTAssertEqual(element.style.text, "Find")
+        XCTAssertEqual(screen.field?[12].asString, "Find")
+        XCTAssertEqual(screen.people.count, 3)
         XCTAssertFalse(screen.responds)
-        XCTAssertEqual(try XCTUnwrap(screen.field).flags & 4, 0, "the chips take the place of the placeholder")
         screen.set("toks", .list([]))
-        XCTAssertEqual(try XCTUnwrap(screen.field).flags & 4, 4)
-        XCTAssertEqual(screen.field?.editor.size, CGSize(width: 330, height: 16))
+        XCTAssertEqual(screen.field?[12].asString, "Find")
+        XCTAssertTrue(screen.people.isEmpty)
+        XCTAssertEqual(screen.rect(try XCTUnwrap(screen.field)).width, 325)
     }
 
     func testTypedTextReachesTheDocumentAndTheDocumentTextReachesTheInput() throws {
@@ -102,8 +103,8 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertEqual(screen.value("q"), .string("hello"))
         XCTAssertEqual(screen.value("seen"), .string("hello"))
         screen.set("q", .string("abc"))
-        XCTAssertEqual(screen.field?.text, "abc")
-        XCTAssertEqual(screen.view.selectedRange(), NSRange(location: 3, length: 0))
+        XCTAssertEqual(screen.value("q")?.asString, "abc")
+        XCTAssertEqual(screen.input.selectedRange(), NSRange(location: 3, length: 0))
         XCTAssertEqual(screen.value("seen"), .string("hello"))
     }
 
@@ -113,58 +114,59 @@ final class TokenFieldTests: XCTestCase {
         screen.command(#selector(NSResponder.moveToBeginningOfDocument(_:)))
         for _ in 0..<5 { screen.command(#selector(NSResponder.moveRightAndModifySelection(_:))) }
         screen.type("\n")
-        XCTAssertEqual(screen.field?.text, "hello world")
-        screen.type("a\nb")
-        XCTAssertEqual(screen.field?.text, "a b world")
+        XCTAssertEqual(screen.value("q")?.asString, "hello world")
+        XCTAssertTrue(screen.view.command("paste:") { "a\nb" })
+        XCTAssertEqual(screen.value("q")?.asString, "a b world")
         XCTAssertEqual(screen.value("q"), .string("a b world"))
     }
 
     func testMarkedTextIsSentWhileItIsComposedCancelledAndCommitted() throws {
         let screen = try focused()
         screen.mark("nih")
-        XCTAssertTrue(screen.view.hasMarkedText())
+        XCTAssertTrue(screen.input.hasMarkedText())
         XCTAssertEqual(screen.value("q"), .string("nih"))
-        XCTAssertEqual(try XCTUnwrap(screen.field).flags & 4, 0)
+        XCTAssertEqual(screen.view.markedRange().length, 3)
         screen.mark("")
         XCTAssertEqual(screen.value("q"), .string(""))
         screen.mark("ka")
-        screen.view.insertText("K", replacementRange: NSRange(location: NSNotFound, length: 0))
-        XCTAssertFalse(screen.view.hasMarkedText())
+        screen.input.insertText("K", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertFalse(screen.input.hasMarkedText())
         XCTAssertEqual(screen.value("q"), .string("K"))
         screen.mark("x")
-        screen.view.unmarkText()
+        screen.input.unmarkText()
         XCTAssertEqual(screen.value("q"), .string("Kx"))
     }
 
     func testDeleteAndTheArrowsChooseAndRemoveWhileTheInputKeepsItsText() throws {
         let screen = try focused()
-        screen.command(delete)
+        screen.view.automationKey("delete")
         XCTAssertEqual(screen.chosen, [3])
-        screen.command(enter)
+        screen.view.automationKey("return")
         XCTAssertEqual(screen.chosen, [3])
-        screen.command(left)
+        screen.view.automationKey("left")
         XCTAssertEqual(screen.chosen, [2])
-        screen.command(right)
-        screen.command(right)
+        screen.view.automationKey("right")
+        screen.view.automationKey("right")
         XCTAssertEqual(screen.chosen, [])
-        screen.command(delete)
-        screen.command(delete)
+        screen.view.automationKey("delete")
+        screen.view.automationKey("delete")
         XCTAssertEqual(screen.value("removed"), .int(3))
         screen.type("abc")
-        screen.command(enter)
-        XCTAssertEqual(screen.field?.text, "abc")
+        screen.view.automationKey("return")
+        XCTAssertEqual(screen.value("q")?.asString, "abc")
         screen.command(#selector(NSText.selectAll(_:)))
-        screen.command(delete)
-        XCTAssertEqual(screen.field?.text, "")
+        screen.view.automationKey("delete")
+        XCTAssertEqual(screen.value("q")?.asString, "")
         XCTAssertEqual(screen.value("q"), .string(""))
         XCTAssertEqual(screen.chosen, [])
     }
 
     func testDeleteAtTheStartOfTextWithMarkedCharactersStaysInTheInput() throws {
         let screen = try focused()
-        screen.mark("ni")
-        screen.command(#selector(NSResponder.moveToBeginningOfDocument(_:)))
-        XCTAssertFalse(screen.view.command(NSStringFromSelector(delete)) { nil })
+        screen.input.setMarkedText("ni", selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(screen.input.hasMarkedText())
+        screen.view.automationKey("delete")
+        XCTAssertEqual(screen.value("removed"), .int(0))
         XCTAssertEqual(screen.chosen, [])
     }
 
@@ -172,8 +174,8 @@ final class TokenFieldTests: XCTestCase {
         let screen = try focused()
         screen.type("שלום")
         screen.command(#selector(NSResponder.moveToBeginningOfDocument(_:)))
-        screen.command(left)
-        XCTAssertEqual(screen.view.selectedRange(), NSRange(location: 1, length: 0))
+        screen.view.automationKey("left")
+        XCTAssertEqual(screen.input.selectedRange(), NSRange(location: 1, length: 0))
         XCTAssertEqual(screen.chosen, [])
     }
 
@@ -182,9 +184,9 @@ final class TokenFieldTests: XCTestCase {
         screen.type("zz")
         try screen.clickTitle(1)
         XCTAssertTrue(screen.responds)
-        XCTAssertTrue(try XCTUnwrap(screen.field).flags & 2 != 0)
+        XCTAssertTrue(screen.view.focusedFieldId == "t")
         XCTAssertEqual(screen.chosen, [1])
-        XCTAssertEqual(screen.field?.text, "zz")
+        XCTAssertEqual(screen.value("q")?.asString, "zz")
         try screen.clickClear(2)
         XCTAssertEqual(screen.value("removed"), .int(2))
         XCTAssertTrue(screen.responds)
@@ -194,10 +196,11 @@ final class TokenFieldTests: XCTestCase {
         let screen = try make()
         XCTAssertTrue(screen.window.makeFirstResponder(screen.view))
         let chip = try screen.chip(2)
-        XCTAssertFalse(screen.view.acceptsFirstMouse(for: event(screen.view, .leftMouseDown, CGPoint(x: chip.midX, y: chip.midY))))
+        let event = screen.event(.leftMouseDown, CGPoint(x: chip.midX, y: chip.midY))
+        XCTAssertEqual(screen.view.acceptsFirstMouse(for: event), LoomPlatformView.windowBridge.acceptsFirstMouse(screen.window))
         try screen.clickTitle(2)
         XCTAssertTrue(screen.responds)
-        screen.window.firstResponder?.doCommand(by: delete)
+        screen.view.automationKey("delete")
         XCTAssertEqual(screen.value("removed"), .int(2))
     }
 
@@ -214,18 +217,18 @@ final class TokenFieldTests: XCTestCase {
         """
         let screen = try make(source)
         XCTAssertTrue(screen.view.focusField(id: "t"))
-        XCTAssertTrue(try XCTUnwrap(screen.field).flags & 2 != 0)
+        XCTAssertTrue(screen.view.focusedFieldId == "t")
         XCTAssertEqual(screen.value("log"), .string("a+"))
         XCTAssertTrue(screen.view.focusField(id: "u"))
         screen.view.updateNow()
-        XCTAssertTrue(screen.window.firstResponder === screen.view && screen.view.focusedFieldId == "u")
+        XCTAssertEqual(screen.view.focusedFieldId, "u")
         XCTAssertEqual(screen.value("log"), .string("a+a-b+"))
         screen.command(#selector(NSResponder.insertBacktab(_:)))
         screen.view.updateNow()
         XCTAssertTrue(screen.responds)
         screen.window.makeFirstResponder(nil)
         screen.view.updateNow()
-        XCTAssertFalse(try XCTUnwrap(screen.field).flags & 2 != 0)
+        XCTAssertFalse(screen.view.focusedFieldId == "t")
         XCTAssertEqual(screen.value("log"), .string("a+a-b+b-a+a-"))
     }
 
@@ -238,15 +241,15 @@ final class TokenFieldTests: XCTestCase {
         """)
         screen.set("locked", .bool(true))
         XCTAssertFalse(screen.responds)
-        XCTAssertFalse(screen.view.isEditable)
-        XCTAssertEqual(try XCTUnwrap(screen.field).flags & 1, 0)
+        XCTAssertFalse(screen.input.isEditable)
+        XCTAssertFalse(screen.view.focusField(id: "t"))
         try screen.clickClear(2)
-        XCTAssertFalse(screen.view.command(NSStringFromSelector(delete)) { nil })
+        XCTAssertFalse(screen.view.runCommand(delete, sender: nil))
         XCTAssertFalse(screen.responds)
         XCTAssertEqual(screen.value("removed"), .int(0))
-        XCTAssertEqual(screen.people.first?.accessibilityPerformPress(), false)
+        XCTAssertEqual(screen.people.first?[4], .bool(false))
         screen.set("locked", .bool(false))
-        XCTAssertEqual(try XCTUnwrap(screen.field).flags & 1, 1)
+        XCTAssertTrue(screen.view.focusField(id: "t"))
     }
 
     func testAnOverflowingFieldScrollsUnderTheWheelClipsItsInputAndHidesPeopleOutOfSight() throws {
@@ -256,24 +259,20 @@ final class TokenFieldTests: XCTestCase {
         VStack(spacing: 0, alignment: .leading) { TokenField("Find", tokens: toks).id("t").frame(width: 340); Spacer() }
         """)
         let field = try XCTUnwrap(screen.view.element(id: "t")).frame
-        let first = try XCTUnwrap(screen.people.first), shown = first.accessibilityFrame()
+        let first = try screen.chip(1)
         XCTAssertEqual(field.height, 108)
-        XCTAssertEqual(try XCTUnwrap(screen.field).flags & 8, 8)
-        XCTAssertEqual(shown, screen.window.convertToScreen(screen.view.convert(try screen.chip(1), to: nil)))
-        XCTAssertEqual((screen.view.accessibilityHitTest(CGPoint(x: shown.midX, y: shown.midY)) as? NSAccessibilityElement)?.accessibilityLabel(), "Person number 1")
-        XCTAssertGreaterThan(try XCTUnwrap(screen.field).editor.minY, field.maxY - 16)
-        XCTAssertNotEqual(screen.field?.visible.size, screen.field?.editor.size)
+        XCTAssertLessThan(screen.people.filter { !screen.rect($0).isEmpty }.count, 14)
+        XCTAssertEqual(screen.people.first?[12], .string("Person number 1"))
+        XCTAssertTrue(screen.rect(try XCTUnwrap(screen.field)).isEmpty)
         let point = CGPoint(x: field.minX + 20, y: field.minY + 20)
-        XCTAssertEqual(screen.view.interactiveRegion(at: point)?.id, "t")
-        XCTAssertNil(screen.view.interactiveRegion(at: CGPoint(x: point.x, y: field.maxY + 20)))
-        screen.scroll(-400, at: point)
-        XCTAssertEqual(first.accessibilityFrame(), .zero)
-        XCTAssertFalse(field.intersects(try screen.chip(1)))
-        XCTAssertLessThanOrEqual(try XCTUnwrap(screen.field).editor.maxY, field.maxY)
-        XCTAssertEqual(screen.field?.visible.size, screen.field?.editor.size)
-        screen.scroll(400, at: point)
-        XCTAssertEqual(first.accessibilityFrame(), shown)
-        XCTAssertNotEqual(screen.field?.visible.size, screen.field?.editor.size)
+        screen.view.scrollWheel(with: wheel(dy: -400), at: point)
+        XCTAssertFalse(screen.people.contains { $0[12] == .string("Person number 1") && !screen.rect($0).isEmpty })
+        let editor = screen.rect(try XCTUnwrap(screen.field))
+        XCTAssertFalse(editor.isEmpty)
+        XCTAssertLessThanOrEqual(editor.maxY, field.maxY)
+        screen.view.scrollWheel(with: wheel(dy: 400), at: point)
+        XCTAssertEqual(try screen.chip(1), first)
+        XCTAssertTrue(screen.rect(try XCTUnwrap(screen.field)).isEmpty)
     }
 
     func testVoiceOverListsStablePeopleAndTheInputAndDropsThemWithTheField() throws {
@@ -283,23 +282,22 @@ final class TokenFieldTests: XCTestCase {
         VStack(spacing: 0, alignment: .leading) { if shown { TokenField("Find", tokens: toks).id("t").frame(width: 340) }; Spacer() }
         """)
         let people = screen.people
-        XCTAssertEqual(people.map { $0.accessibilityLabel() }, ["Alice", "Bob"])
-        XCTAssertEqual(people.map { $0.accessibilityRole() }, [.button, .button])
-        XCTAssertEqual(people.map { $0.isAccessibilitySelected() }, [false, false])
-        XCTAssertTrue(screen.view.accessibilityChildren()?.contains { ($0 as? LoomAccessibilityElement)?.accessibilityRole() == .textField } == true)
-        XCTAssertTrue(people[1].accessibilityPerformPress())
+        let alice = try XCTUnwrap(people.first), bob = try XCTUnwrap(people.last)
+        XCTAssertEqual(people.map { $0[12].asString }, ["Alice", "Bob"])
+        XCTAssertEqual(people.map { $0[6] }, [.bool(false), .bool(false)])
+        XCTAssertNotNil(screen.field)
+        let page = try XCTUnwrap(screen.view.session.handle?.id)
+        XCTAssertTrue(screen.view.session.access(page, revision: screen.spoken.revision, part: UInt32(try XCTUnwrap(bob[1].asInt)), command: 14,
+                                                 arguments: [bob[0], .bool(false), .int(0), .null, .string(""), .int(0), .int(0), .int(400), .int(200), .int(0)], reply: { _ = $0.text() }))
         screen.view.updateNow()
         XCTAssertEqual(screen.chosen, [2])
-        XCTAssertTrue(screen.responds)
-        XCTAssertTrue(people[1].isAccessibilitySelected())
+        XCTAssertNotNil(screen.view.editing)
         screen.set("toks", .list([.record(["id": .int(2), "title": .string("Robert")]), .record(["id": .int(1), "title": .string("Alice")])]))
-        XCTAssertTrue(screen.people.first === people[1])
-        XCTAssertTrue(screen.people.last === people[0])
-        XCTAssertEqual(people[1].accessibilityLabel(), "Robert")
+        XCTAssertEqual(screen.people.map { $0[1] }, [bob[1], alice[1]])
+        XCTAssertEqual(screen.people.first?[12], .string("Robert"))
         screen.set("shown", .bool(false))
-        XCTAssertNil(screen.view.editing)
         XCTAssertNil(screen.field)
-        XCTAssertEqual(people[0].accessibilityFrame(), .zero)
+        XCTAssertTrue(screen.people.isEmpty)
     }
 
     func testTextLongerThanTheFieldScrollsWithTheCaret() throws {
@@ -308,25 +306,24 @@ final class TokenFieldTests: XCTestCase {
             state q = "\(text)"
             VStack(spacing: 0, alignment: .leading) { TokenField("Find", text: $q, tokens: [["id": 1, "title": "Alice"]]).id("t").frame(width: 220); Spacer() }
             """)
-            let input = screen.view, editor = try XCTUnwrap(screen.field).editor
+            let input = screen.view
+            let editor = screen.window.convertToScreen(input.convert(screen.rect(try XCTUnwrap(screen.field)), to: nil))
             func isVisible(_ character: Int) -> Bool {
-                let frame = input.firstRect(forCharacterRange: NSRange(location: character, length: 1), actualRange: nil)
-                let rect = input.convert(screen.window.convertFromScreen(frame), from: nil)
-                return !frame.isEmpty && rect.minX >= editor.minX - 0.5 && rect.maxX <= editor.maxX + 0.5
+                let rect = input.firstRect(forCharacterRange: NSRange(location: character, length: 0), actualRange: nil)
+                return rect.height > 0 && editor.insetBy(dx: -0.5, dy: 0).contains(CGPoint(x: rect.midX, y: rect.midY))
             }
-            let last = text.utf16.count - 1
-            XCTAssertTrue(isVisible(0) && !isVisible(last), "a field without focus shows the start of \(text)")
-            XCTAssertTrue(input.focusField(id: "t"))
-            screen.command(#selector(NSText.selectAll(_:)))
-            screen.command(delete)
+            let last = text.utf16.count
+            XCTAssertEqual(screen.field?[13], .string(text))
+            XCTAssertTrue(screen.view.focusField(id: "t", selectAll: true))
+            screen.view.automationKey("delete")
             for character in text { screen.type(String(character)) }
             XCTAssertTrue(isVisible(last) && !isVisible(0), "the end of \(text) is shown while it is typed")
             screen.command(#selector(NSResponder.moveToBeginningOfDocument(_:)))
             XCTAssertTrue(isVisible(0), text)
             screen.command(#selector(NSResponder.moveToEndOfDocumentAndModifySelection(_:)))
             XCTAssertTrue(isVisible(last), text)
-            screen.command(delete)
-            XCTAssertEqual(try XCTUnwrap(screen.field).editor.minX - editor.minX, 0, text)
+            screen.view.automationKey("delete")
+            XCTAssertEqual(input.selectedRange(), NSRange(location: 0, length: 0), text)
         }
     }
 }

@@ -128,3 +128,32 @@ fn bytes_that_are_no_page_are_refused() {
     bytes[4] = u8::MAX;
     assert!(check("skin", &bytes).is_some());
 }
+
+#[test]
+fn duplicate_image_properties_on_media_must_all_be_skin_status() {
+    use loom_compiler::{Expr, Instr, Prop, PropValue};
+
+    let media_with = |props: Vec<Prop>| {
+        let mut document = page(vec![Node::new(NodeKind::Media, props, vec![])]);
+        document.state = vec![StateSlot { name: "s".into(), initial: Value::String("other".into()) }];
+        document.exprs = vec![Expr::new(vec![Instr::Push(Value::String("other".into()))])];
+        document.actions = vec![Action { ops: vec![], overlap: Overlap::default() }];
+        document
+    };
+    let status_prop = Prop::new(PropKey::Image, PropValue::Constant(Value::String("skin.status".into())));
+    for other in [
+        PropValue::Constant(Value::String("other".into())),
+        PropValue::Constant(Value::Int(1)),
+        PropValue::Constant(Value::Null),
+        PropValue::Expr(0),
+        PropValue::Binding(0),
+        PropValue::Action(0),
+    ] {
+        let other_prop = Prop::new(PropKey::Image, other);
+        let after = refusal("skin", &media_with(vec![status_prop.clone(), other_prop.clone()])).unwrap();
+        assert_eq!((after.place, after.reason.as_str()), (Place::Node(1), "A skin screen shows media only as skin.status"));
+        let before = refusal("skin", &media_with(vec![other_prop, status_prop.clone()])).unwrap();
+        assert_eq!((before.place, before.reason.as_str()), (Place::Node(1), "A skin screen shows media only as skin.status"));
+    }
+    assert_eq!(refusal("skin", &media_with(vec![status_prop.clone(), status_prop])), None);
+}

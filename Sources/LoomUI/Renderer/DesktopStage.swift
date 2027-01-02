@@ -161,7 +161,7 @@ extension Screen: LoomWordSurface {
         return paintingWindow.map { [$0] } ?? (view.window == nil ? RenderWindows.all : [])
     }
 
-    public var measuresMedia: LoomNativeControlMeasure? {
+    public var measuresMedia: ((Element, CGFloat) -> CGSize?)? {
         get { hostMeasure }
         set { (hostMeasure, type.measureChild) = (newValue, newValue.map { measure in { measure($0, $1.width) } }) }
     }
@@ -1172,11 +1172,13 @@ public final class DesktopStage: LoomWindowSystem {
 
     private func publish(_ input: LoomDocumentTextInput, of view: LoomView) {
         let caret = view.convert(input.rect(for: input.selection)?.rect ?? .zero, to: nil), selection = input.selection, marked = input.markedRange
-        let isComposing = marked.location != NSNotFound
-        RenderWindows.current.publish(RenderedField(session: session, text: input.string, anchor: UInt32(selection.location), caret: UInt32(NSMaxRange(selection)),
+        typedSecretly = view.isInSecureTextField || (input as? LoomTextEditor)?.isSecret == true
+        let isComposing = !typedSecretly && marked.location != NSNotFound
+        RenderWindows.current.publish(RenderedField(session: session, text: typedSecretly ? "" : input.string, isSecret: typedSecretly,
+                                                    anchor: typedSecretly ? 0 : UInt32(selection.location), caret: typedSecretly ? 0 : UInt32(NSMaxRange(selection)),
                                                     marked: isComposing ? UInt32(marked.location)..<UInt32(NSMaxRange(marked)) : nil, frame: caret, opensKeyboard: view.opensKeyboard))
         view.opensKeyboard? = false
-        onFieldSync?(input)
+        if !typedSecretly { onFieldSync?(input) }
     }
 
     public func index(_ asked: UInt32, _ point: CGPoint) -> Int? {

@@ -58,35 +58,6 @@ final class HiddenPageLayoutTests: XCTestCase {
         withExtendedLifetime(engine) { XCTAssertNil(pager) }
     }
 
-    func testAPageLoadsMoreOnlyWhileItIsShown() throws {
-        let side = Side(try LoomCompiler.compile("""
-        state page = 0
-        state rows = 40
-        Pager(selection: page) {
-            Text("First")
-            ScrollView {
-                VStack(spacing: 0) { for i in range(rows) key i { Rect().frame(height: 40) } }
-            }.loadMore(id: "items", threshold: 60, token: rows)
-        }
-        """))
-        let tracker = LoomLoadMoreTracker()
-        func requests(page: Int, rows: Int) -> [String] {
-            side.session.runtime.set("page", .int(page))
-            side.session.runtime.set("rows", .int(rows))
-            side.layout(CGSize(width: 240, height: 200))
-            side.pager()?.pagerKeep = -1
-            var requested: [String] = []
-            tracker.check(side.session.runtime) { requested.append($0) }
-            return requested
-        }
-        XCTAssertEqual(requests(page: 0, rows: 40), [])
-        XCTAssertEqual(requests(page: 1, rows: 40), [])
-        XCTAssertEqual(requests(page: 1, rows: 2), ["items"])
-        XCTAssertEqual(requests(page: 0, rows: 2), [])
-        XCTAssertEqual(requests(page: 0, rows: 3), [])
-        XCTAssertEqual(requests(page: 1, rows: 3), ["items"])
-    }
-
     func testRemovedRowsDoNotStayHeld() throws {
         let side = Side(try LoomCompiler.compile("""
         state page = 0

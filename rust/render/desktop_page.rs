@@ -381,10 +381,16 @@ impl NativePage {
             let image = if keyed {
                 let in_view = admit(&mut players.playback);
                 let size = media_pixels(requested, scale);
-                let image = players.frame_picture(player, layer.instance, &slot.source, size, emits, in_view);
+                let tinted = loom_render::motion::MediaSource::read(&slot.source)
+                    .is_some_and(|source| source.has("tint"));
+                let paint_tint = style.tint.shown()
+                    .or_else(|| style.foreground.shown().filter(|_| tinted))
+                    .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.));
+                let is_unseen = paint_tint.is_some_and(|color| color & 0xff == 0);
+                let loop_tint = paint_tint.filter(|color| color & 0xff != 0 && !(emits && tinted)).unwrap_or(0);
+                let image = players.frame_picture_tinted(player, layer.instance, &slot.source, size, emits, in_view, loop_tint);
                 if image.id == 0 && !media.held {
-                    let is_painted = style.tint.shown().is_some() && !loom_render::motion::MediaSource::read(&slot.source).is_some_and(|source| source.has("tint"));
-                    players.reserve_frame(player, &slot.source, size, scale, packed(snapshot.layout.theme.token("text"), 1.), emits || is_painted, in_view)
+                    players.reserve_frame_tinted(player, &slot.source, size, scale, packed(snapshot.layout.theme.token("text"), 1.), emits || is_unseen, in_view, loop_tint)
                 } else { image }
             } else {
                 pictures.slot(&slot.source, mode, requested.width, requested.height, scale, snapshot.seconds, current)
@@ -591,10 +597,12 @@ impl NativePage {
                 if let Some(play) = play {
                     let pixels = |side: f64| (side * f64::from(scale)).round().max(1.) as u32;
                     let size = [pixels(reel.frame.width), pixels(reel.frame.height)];
-                    let image = players.frame_picture(element, 0, &reel.name, size, false, play);
-                    let image = if image.id == 0 { players.reserve_frame(element, &reel.name, size, scale, reel.ink, false, play) } else { image };
-                    handle = image.id;
                     let tinted = loom_render::motion::MediaSource::read(&reel.name).is_some_and(|source| source.has("tint"));
+                    let loop_tint = if tinted && reel.ink & 0xff != 0 { reel.ink } else { 0 };
+                    let is_unseen = tinted && reel.ink & 0xff == 0;
+                    let image = players.frame_picture_tinted(element, 0, &reel.name, size, false, play, loop_tint);
+                    let image = if image.id == 0 { players.reserve_frame_tinted(element, &reel.name, size, scale, reel.ink, is_unseen, play, loop_tint) } else { image };
+                    handle = image.id;
                     tint = (image.id != 0 && tinted && !image.is_inked()).then_some(reel.ink);
                 }
                 text.set_attachment(reel.at, handle, tint);
@@ -1707,11 +1715,11 @@ impl DesktopPages {
                 }
                 if page.is_open() && split.holds == 0 && split.part == 0 {
                     let grouped = &page.presenter.grouped_images;
-                    let is_staged = |id| grouped.contains(&id) || super::stage(|stage| stage.holds_picture(before, id));
+                    let is_staged = |id, tint| grouped.contains(&id) || super::stage(|stage| stage.holds_picture(before, id, tint));
                     let mut play = |id, cycle, wait| !grouped.contains(&id) && super::stage(|stage| stage.put_loop(before, id, cycle, wait));
-                    page.root.players.retain_loops(is_staged, &mut play);
+                    page.root.players.retain_loops_tinted(is_staged, &mut play);
                     for (i, (_, _, child)) in page.children.iter_mut().enumerate() {
-                        if page.active_children.has(i) { child.players.retain_loops(is_staged, &mut play); }
+                        if page.active_children.has(i) { child.players.retain_loops_tinted(is_staged, &mut play); }
                     }
                 }
                 page.presented(handle);

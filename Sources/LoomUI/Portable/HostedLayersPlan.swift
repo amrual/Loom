@@ -16,7 +16,7 @@ public enum LoomHostedLayersPlan {
         next != current || (next && retriggersWhenPlaying)
     }
 
-    static func syncLayer(_ hosted: LoomHostedLayer, element: Element, bounds: CGRect, previousSize: CGSize?, scale: CGFloat,
+    static func syncLayer(_ hosted: LoomHostedLayer, element: LoomMediaSlot, bounds: CGRect, previousSize: CGSize?, scale: CGFloat,
                           space: LoomColorSpace, theme: LoomTheme, curve: () -> LoomCurve? = { nil }) {
         if let motion = hosted as? LoomHostedMotionLayer {
             if previousSize != bounds.size {

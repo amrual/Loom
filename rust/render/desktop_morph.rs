@@ -13,7 +13,7 @@ use loom_render::{
     drawing::TextMorph,
     list::TextLine,
     motion::letter_morph::{
-        Change, Letter, MAX_LETTERS, Morph, Part, Pose, Shown, band_groups, changed_lines, is_same_offset,
+        Change, Letter, MAX_LETTERS, Morph, Part, Pose, Shown, band_groups, changed_lines, is_same_offset, resting,
     },
     page_text::{Decorations, KeptText, TextBands, TextFastKey, TextOutput, TextPart, TextRequest},
     runtime::{Align, Rgba, packed},
@@ -388,18 +388,15 @@ fn kept_lines(old: &Run, new: &Run, changed: &[Range<usize>; 2], shift: [f64; 2]
     parts
 }
 
-fn resting(source: &Run, target: &Run, moves: bool) -> [f64; 2] {
-    let shift = [source.local.x - target.local.x, source.local.y - target.local.y];
-    let is_near = shift[0].abs() <= source.local.width.max(target.local.width)
-        && shift[1].abs() <= source.local.height.max(target.local.height);
-    if is_near && !moves { shift } else { [0.; 2] }
-}
-
 impl Moving {
     fn begin(last: Label, target: &Run, sample: TextMorph, moves: bool) -> Result<Self, Error> {
         let Label { target: source, moving, .. } = last;
         let change = Change {
-            shift: resting(&source, target, moves),
+            shift: resting(
+                [source.local.x, source.local.y, source.local.width, source.local.height],
+                [target.local.x, target.local.y, target.local.width, target.local.height],
+                moves,
+            ),
             curve: sample.curve,
             recolors: source.tint != target.tint,
         };

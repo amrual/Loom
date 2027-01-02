@@ -1,3 +1,4 @@
+use safer_ffi::prelude::derive_ReprC;
 use super::{super::derived_from_file, HostPicture, still};
 use loom_bridge::{PictureRect, VectorPlacement};
 use loom_render::{
@@ -5,7 +6,7 @@ use loom_render::{
     geometry::Affine,
     placement::Placement,
     runtime::Size,
-    text::{NamedPicture, PictureLook, PictureSource, PlateCorner},
+    text::{NamedPicture, PictureLook, PicturePlate, PictureSource, PlateCorner},
     vector::{VectorLimits, VectorPicture, fit},
 };
 use std::{cell::RefCell, collections::HashMap, path::PathBuf};
@@ -14,6 +15,51 @@ const LARGEST_SIDE: f64 = 4096.;
 const LARGEST_AREA: f64 = 8_388_608.;
 const ABSENT: u8 = 1;
 const FAILED: u8 = 2;
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VectorRequest {
+    pub width: f64,
+    pub height: f64,
+    pub scale: f64,
+    pub zoom: f64,
+    pub side: f64,
+    pub inset: f64,
+    pub tint: u64,
+    pub current: u32,
+    pub color: u32,
+    pub corner: u8,
+    pub flip: bool,
+    pub mirror: bool,
+}
+
+impl VectorRequest {
+    pub(in super::super) fn derive(&mut self, source: &[u8]) -> Option<still::DerivedImage> {
+        let plate = (self.side > 0.).then_some(PicturePlate {
+            corner: match self.corner {
+                2 => PlateCorner::Circle,
+                1 => PlateCorner::Round,
+                _ => PlateCorner::Square,
+            },
+            color: self.color,
+            inset: self.inset,
+            side: self.side,
+        });
+        let look = PictureLook {
+            plate,
+            tint: u32::try_from(self.tint).ok(),
+            is_flipped: self.flip,
+            is_mirrored: self.mirror,
+            zoom: Some(self.zoom),
+            ..PictureLook::default()
+        };
+        let asked = (Placement::default(), [self.width, self.height], self.scale, self.current);
+        let painted = paint(source, look, asked, true)?;
+        [self.width, self.height] = painted.natural;
+        Some(painted.image)
+    }
+}
 
 type Asked = (Placement, [f64; 2], f64, u32);
 
@@ -78,7 +124,7 @@ impl Own {
     fn vector(&self, name: &str, source: &[u8], look: PictureLook, asked: Asked) -> Option<HostPicture> {
         let mut vectors = self.vectors.borrow_mut();
         if vectors.get(name).is_none_or(|painted| painted.asked != asked) {
-            let next = paint(source, look, asked)?;
+            let next = paint(source, look, asked, false)?;
             if let Some(old) = vectors.insert(name.to_owned(), next) {
                 still::loom_image_close_derived(old.image);
             }
@@ -92,16 +138,17 @@ impl Own {
     }
 }
 
-fn paint(source: &[u8], look: PictureLook, asked: Asked) -> Option<Painted> {
+fn paint(source: &[u8], look: PictureLook, asked: Asked, fit_before_rounding: bool) -> Option<Painted> {
     let (mode, size, scale, current) = asked;
     let picture = VectorPicture::decode(source, &VectorLimits::APP).ok()?;
     let own = [picture.width, picture.height].map(f64::from);
     let natural = look.plate.map_or(own.map(|side| side * look.zoom.unwrap_or(1.)), |plate| [plate.side; 2]);
+    if !natural.iter().all(|side| side.is_finite() && *side > 0.) { return None; }
     let tint = look.plate.and(look.tint).map_or(u64::MAX, u64::from);
     if let Placement::Slice(_) = mode {
         let whole = Frame { width: natural[0] * scale, height: natural[1] * scale, ..Frame::default() };
-        let (pixels, width) = slices(placement(&picture, look, whole), source, natural, tint, asked)?;
-        let image = still::loom_image_derive(pixels.as_slice().into(), width);
+        let (pixels, width) = slices(placement(&picture, look, whole, None), source, natural, tint, asked)?;
+        let image = still::derived(std::borrow::Cow::Owned(pixels), width);
         return (image.id != 0).then_some(Painted { asked, image, natural: size });
     }
     let [w, h] = natural;
@@ -112,9 +159,10 @@ fn paint(source: &[u8], look: PictureLook, asked: Asked) -> Option<Painted> {
     }
     let [width, height] = natural.map(|side| (side * factor).round().max(1.));
     let whole = Frame { width, height, ..Frame::default() };
-    let pixels = placement(&picture, look, whole)
-        .vector(width as usize, height as usize, current, tint, source)?;
-    let image = still::loom_image_derive(pixels.as_slice().into(), width as u32);
+    let intrinsic = fit_before_rounding.then_some(Frame { width: own[0], height: own[1], ..Frame::default() });
+    let pixels = placement(&picture, look, whole, intrinsic)
+        .paint_vector(width as usize, height as usize, current, tint, || Some(picture))?;
+    let image = still::derived(std::borrow::Cow::Owned(pixels), width as u32);
     (image.id != 0).then_some(Painted { asked, image, natural })
 }
 
@@ -157,7 +205,7 @@ fn slices(whole: VectorPlacement, source: &[u8], [w, h]: [f64; 2], tint: u64, (m
     (parts.is_ok() && is_drawn).then_some((pixels, width as u32))
 }
 
-fn placement(picture: &VectorPicture<'_>, look: PictureLook, whole: Frame) -> VectorPlacement {
+fn placement(picture: &VectorPicture<'_>, look: PictureLook, whole: Frame, intrinsic: Option<Frame>) -> VectorPlacement {
     let mut placed = VectorPlacement::default();
     let mut frame = whole;
     if let Some(plate) = look.plate {
@@ -173,7 +221,17 @@ fn placement(picture: &VectorPicture<'_>, look: PictureLook, whole: Frame) -> Ve
         let [width, height] = [picture.width, picture.height].map(|side| f64::from(side) * k);
         frame = Frame { x: (whole.width - width) / 2., y: (whole.height - height) / 2., width, height };
     }
-    let inside = fit(picture, frame);
+    let inside = if let Some(size) = intrinsic {
+        fit(picture, size).then(Affine {
+            a: frame.width / size.width,
+            d: frame.height / size.height,
+            tx: frame.x,
+            ty: frame.y,
+            ..Affine::IDENTITY
+        })
+    } else {
+        fit(picture, frame)
+    };
     let turned = |is_turned, scale: f64, shift: f64, extent: f64| if is_turned { (-scale, extent - shift) } else { (scale, shift) };
     (placed.sx, placed.tx) = turned(look.is_mirrored, inside.a, inside.tx, whole.width);
     (placed.sy, placed.ty) = turned(look.is_flipped, inside.d, inside.ty, whole.height);

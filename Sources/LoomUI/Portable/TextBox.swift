@@ -78,7 +78,6 @@ package final class TextBox {
     var drawnColors: [LoomColor?] = []
     var truncationInk: ColorRef?
 
-    var ownsEveryColor: Bool { !inks.isEmpty && emojis.isEmpty && images.isEmpty && quotes.isEmpty && legacyStrikes.isEmpty && key.host == nil }
 
     private func colors(_ theme: LoomTheme) -> [LoomColor?] {
         usedInks.map { theme.color(inks[$0].ref, default: inks[$0].fallback) } + backgroundInks.map { theme.colorOrNil($0) }

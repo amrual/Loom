@@ -582,7 +582,7 @@ extern "C" fn loom_text_piece_clip(
 use crate::text_morph::{
     self, LoomTextMorphCell, LoomTextMorphChange, LoomTextMorphEdit, LoomTextMorphFill,
     LoomTextMorphLayer, LoomTextMorphLetter, LoomTextMorphLine, LoomTextMorphPlan,
-    LoomTextMorphRaster, LoomTextMorphSize,
+    LoomTextMorphRaster, LoomTextMorphRequest, LoomTextMorphSize,
 };
 
 numbers!(LoomTextMorphLine LoomTextMorphLetter LoomTextMorphCell LoomTextMorphFill LoomTextMorphLayer);
@@ -594,8 +594,10 @@ extern "C" fn loom_text_morph_edit(
     lines: *const LoomTextMorphLine,
     line_count: usize,
     size: LoomTextMorphSize,
+    request: LoomTextMorphRequest,
 ) -> LoomTextMorphEdit {
     guard(LoomTextMorphEdit::default(), || {
+        if units.is_null() && lines.is_null() && count == 0 && line_count == 0 { return request.plan(); }
         lend(units, count, |units| {
             lend(lines, line_count, |lines| text_morph::edit(units?, lines?, size))
         })
@@ -3194,8 +3196,11 @@ extern "C" fn loom_picture_context_render(packet: *const u8, length: usize) -> L
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_picture_layer_open(frame: crate::picture_layer::Rect, requested: f64, fit: bool) -> crate::picture_layer::Canvas {
-    guard(None, || crate::picture_layer::open(frame, fit.then_some(requested))).unwrap_or_default()
+extern "C" fn loom_picture_layer_open(frame: crate::picture_layer::Rect, requested: f64, fit: bool, target: Option<&mut crate::picture_layer::targets::Target>) -> crate::picture_layer::Canvas {
+    guard(None, || match target {
+        Some(target) => crate::picture_layer::targets::open(target, frame, requested),
+        None => crate::picture_layer::open(frame, fit.then_some(requested)),
+    }).unwrap_or_default()
 }
 
 
@@ -3439,8 +3444,12 @@ fn code_text<R>(text: *const u8, length: usize, failed: R, work: impl FnOnce(&st
 }
 
 control_calls! {
-    fn loom_document_validate(input:*const u8,len:usize,limits:loom_runtime::binary::ReadLimits,vectors:LoomVectorLimits,names:bool) -> crate::page::document::tables::Read = crate::page::document::tables::INVALID,
-        lend(input,len,|data|data.map_or(crate::page::document::tables::INVALID,|d|crate::page::document::tables::validate(d,limits,vectors,names)));
+    fn loom_document_validate(input:*const u8,len:usize,limits:loom_runtime::binary::ReadLimits,vectors:LoomVectorLimits,names:bool,edits:*const u8,edits_len:usize) -> crate::page::document::tables::Read = crate::page::document::tables::INVALID,
+        lend(input,len,|data|lend(readable_empty(edits,edits_len),edits_len,|edits|match (data,edits) {
+            (Some(data),Some([])) => crate::page::document::tables::validate(data,limits,vectors,names),
+            (Some(data),Some(edits)) => crate::page::document::tables::edited(data,limits,vectors,edits),
+            _ => crate::page::document::tables::INVALID,
+        }));
     fn loom_list_merge(matched:*mut isize,count:usize,removed:*mut isize,old:usize) -> usize = 0, {
         if overlaps(matched,count,removed,old) { return 0; }
         lend_written(matched,count,|m|lend_written(removed,old,|r|Some(crate::page::merge::merge(m?,r?)))).unwrap_or_default()
@@ -3463,6 +3472,10 @@ mod prelude;
 #[cfg(test)]
 mod sections;
 use crate::clock::ParsedCurve;
+use loom_motion::layer_motion::rows::{RowPart, RowTrack};
+
+use loom_motion::layer_motion::{GradientTrack, rows::{RowBatch, RowEvent}};
+numbers!(RowTrack RowPart RowBatch GradientTrack);
 
 control_calls! {
     fn loom_dust_words(state:dust_native::Update,words:*const DustWord,count:usize,rects:*const ControlRect,length:usize,rate:f64,clock:dust_native::Clock,out:*mut DustWord,capacity:usize) -> dust_native::Update = dust_native::Update { changed: false, ..state }, {
@@ -3473,8 +3486,36 @@ control_calls! {
             state.replace(prior, rects.iter().map(|r| [r.x,r.y,r.width,r.height]), rate, clock, out)
         })))
     };
-    fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        short_answer(lend(input, count, |input| crate::page::keyframes::tracks(input?, surface)), out, capacity)
+    fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize,
+                         row:*mut RowTrack,entries:*const isize,clipping:*const u8,parts:*mut RowPart,length:usize,
+                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if !gradient.is_null() {
+            lend_written(gradient, 1, |gradient| {
+                let Some([gradient]) = gradient else { return REFUSED_ANSWER };
+                gradient.plan();
+                LoomBridgeAnswer::empty(DONE)
+            })
+        } else if !batch.is_null() {
+            lend_written(batch, 1, |batch| {
+                let Some([batch]) = batch else { return REFUSED_ANSWER };
+                batch.update(event);
+                LoomBridgeAnswer::empty(DONE)
+            })
+        } else if row.is_null() {
+            short_answer(lend(input, count, |input| crate::page::keyframes::tracks(input?, surface)), out, capacity)
+        } else if overlaps(row, 1, parts, length) || overlaps(entries, 128, row, 1) || overlaps(clipping, 32, row, 1)
+            || overlaps(entries, 128, parts, length) || overlaps(clipping, 32, parts, length) {
+            REFUSED_ANSWER
+        } else {
+            lend_written(row, 1, |row| lend(entries, 128, |entries| lend(clipping, 32, |clipping| {
+                lend_written(parts, length, |parts| {
+                    let (Some([row]), Some(entries), Some(clipping)) = (row, entries, clipping) else { return REFUSED_ANSWER };
+                    let Some(parts) = parts.or_else(|| (length == 0).then_some(&mut [][..])) else { return REFUSED_ANSWER };
+                    row.plan(entries.try_into().unwrap(), clipping.try_into().unwrap(), parts);
+                    LoomBridgeAnswer::empty(DONE)
+                })
+            })))
+        }
     };
     fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
         short_answer(lend(input, count, |input| crate::page::keyframes::frames(input?)), out, capacity)
@@ -3670,14 +3711,6 @@ mod text_checking {
         assert_eq!(loom_typing_caret(10, [0, 3, 5, 10, 2, 9].as_ptr(), 2, 99, 0, 0), 19);
         assert!(crate::free(editor));
     }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_menu_size(width: f64, height: f64, min: f64, max: f64, screen_width: f64, screen_height: f64, limits: *const f64, count: usize) -> menu::Dimensions {
-    guard(menu::Dimensions::default(), || {
-        if count > 200_000 { return menu::Dimensions::default(); }
-        lend(limits, count, |data| menu::size(width, height, min, max, screen_width, screen_height, data.unwrap_or_default()))
-    })
 }
 
 mod menu_exports {
@@ -3978,8 +4011,9 @@ fn loom_label_open_refuses_missing_storage() {
 use crate::navigation as nav;
 
 control_calls! {
-    fn loom_editor_follow(positions:text_tools::EditorPositions,delta:isize,length:isize,original:isize,external:bool) -> text_tools::EditorPositions = positions,
-        positions.follow(delta,length,original,external);
+    fn loom_editor_follow(positions:text_tools::EditorPositions,operation:text_tools::EditorOp,range:loom_runtime::controls::text_checking::Span,clause:loom_runtime::controls::text_checking::Span,
+        count:isize,length:isize,original:isize,external:bool) -> text_tools::EditorPositions = positions,
+        positions.update(operation,range,clause,count,length,original,external);
 }
 
 use loom_render::text::{editor::{self, HOST}, line_fit};
@@ -4017,7 +4051,10 @@ numbers!(ControlRect DustWord);
 use loom_motion::menu as placement;
 
 control_calls! {
-    fn loom_menu_place(place:placement::Place) -> placement::Placed = placement::Placed::default(), place.placed();
+    fn loom_menu_place(place: placement::Place, min: f64, max: f64, screen_width: f64, screen_height: f64, overlay: bool, limits: *const f64, count: usize) -> placement::Placed = placement::Placed::default(), {
+        if count > 200_000 { return placement::Placed::default(); }
+        lend(limits, count, |data| menu::place(place, min, max, screen_width, screen_height, overlay, data.unwrap_or_default()))
+    };
 }
 
 control_calls! {
@@ -4030,8 +4067,9 @@ control_calls! {
 
 control_calls! {
     fn loom_editor_target(id:u64,name:*const c_char,length:usize,pose:crate::text_editor::Pose,moving:bool,height:f64,
-        windows:bool,mac:bool,start:isize,span:usize) -> crate::text_editor::Pose = Default::default(),
+        windows:bool,mac:bool,start:isize,span:usize,query:crate::text_editor::Query) -> crate::text_editor::Target = Default::default(),
         shown_string(name.cast(), length, |name| {
+            if query.request != loom_runtime::controls::history::request::TARGET { return Some(query.decide(id, name, pose)); }
             let words = if start < 0 {
                 loom_render::text::editor::Words::Dictionary(crate::page::interaction::field_rules(None).words)
             } else {
@@ -4039,10 +4077,11 @@ control_calls! {
                 loom_render::text::editor::Words::Edges(start..start.checked_add(span)?)
             };
             crate::text_editor::target(id, name, pose, moving.then_some(height), windows, mac, words)
+                .map(|pose| crate::text_editor::Target { pose, ..Default::default() })
         }).unwrap_or_default();
-    fn loom_editor_hit(id:u64,x:f64,y:f64) -> loom_render::text::editor::Hit = Default::default(), crate::text_editor::hit(id,x,y);
-    fn loom_editor_wheel(id:u64,offset:f64,limit:f64,delta:f64,phase:u64,momentum:u64,bouncing:bool) -> scroll::EditorScroll = Default::default(),
-        crate::text_editor::edit(id, |editor| editor.wheel.turn(offset,limit,delta,phase,momentum,bouncing));
+    fn loom_editor_hit(id:u64,x:f64,y:f64,touch:crate::text_editor::Touch) -> crate::text_editor::Pointed = Default::default(), crate::text_editor::hit(id,x,y,touch);
+    fn loom_editor_wheel(id:u64,event:scroll::EditorViewport) -> scroll::EditorScroll = Default::default(),
+        crate::text_editor::edit(id, |editor| editor.wheel.update(event));
 }
 
 numbers!(scroll::PathFrame);

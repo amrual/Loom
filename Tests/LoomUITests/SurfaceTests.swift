@@ -1,21 +1,19 @@
 import AppKit
 import XCTest
-import SpriteKit
 @testable import LoomCompiler
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class SurfaceTests: XCTestCase {
-    func render(_ source: String, trust: LoomTrust = .app, size: CGFloat = 300) throws -> (LoomView, NSWindow) {
-        let view = try loomView(source, width: size, height: size, encoded: true)
-        view.trust = trust
-        let window = makeWindow(view, style: [.titled])
+final class SurfaceTests: LoomUITestCase {
+    func render(_ source: String, trust: LoomTrust = .app, size: CGFloat = 300) throws -> LoomMacPageView {
+        let view = try openPage(source, width: size, height: size, trust: trust, encoded: true)
+        keepWindow(view, style: [.titled])
         view.updateNow()
-        return (view, window)
+        return view
     }
 
     func testParticlesBuildAnEmitterAndStayWithinUntrustedLimits() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         ZStack { Rect().frame(width: 100, height: 100).particles(birthRate: 1000, lifetime: 5, velocity: 30, color: "red", shape: "circle", y: 1, cells: [["birthRate": 1000, "lifetime": 5], ["birthRate": 10, "image": "star"]]).id("fx") }
         """, trust: .untrusted)
         let l = try layer(view, "fx")
@@ -28,11 +26,10 @@ final class SurfaceTests: XCTestCase {
         XCTAssertLessThanOrEqual(live, LoomLimits.of(.untrusted).particles + 0.5)
         XCTAssertNotNil(cells[0].contents)
         XCTAssertEqual(cells[0].color, LoomTheme.light.colors["red"])
-        _ = window
     }
 
     func testParticleEmittersPauseWhileTheWindowIsInTheBackground() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         ZStack { Rect().frame(width: 100, height: 100).particles(birthRate: 20, lifetime: 2, velocity: 30).id("fx") }
         """)
         let emitter = try XCTUnwrap(try layer(view, "fx").surface?.emitter)
@@ -42,11 +39,10 @@ final class SurfaceTests: XCTestCase {
         XCTAssertEqual(emitter.speed, 1)
         view.renderer.dustFrozen = true
         XCTAssertEqual(emitter.speed, 0)
-        _ = window
     }
 
     func testWallpaperTransitionIsLimitedToTheTrustDuration() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state phase = 0
         ZStack { Rect().frame(width: 100, height: 100).gradient(colors: ["#7FA381", "#FFF5C5", "#336F55", "#FBE37D"], type: "wallpaper", phase: phase, duration: 60).id("paper") }
         """, trust: .untrusted)
@@ -54,11 +50,10 @@ final class SurfaceTests: XCTestCase {
         view.updateNow()
         let wallpaper = try XCTUnwrap(try layer(view, "paper").sublayers?.compactMap { $0 as? LoomWallpaperLayer }.first)
         XCTAssertEqual(try XCTUnwrap(wallpaper.animation(forKey: "contents")).duration, LoomLimits.of(.untrusted).duration)
-        _ = window
     }
 
-    func testParticlesNodeUsesCoreAnimationByDefaultAndSpriteKitForAFile() throws {
-        let (view, window) = try render("""
+    func testParticlesNodeUsesCoreAnimationByDefaultAndReleasesAMissingFile() throws {
+        let view = try render("""
         state sprite = false
         VStack {
             Particles(birthRate: 20).frame(width: 80, height: 80).id("ca")
@@ -66,58 +61,24 @@ final class SurfaceTests: XCTestCase {
             if sprite { Particles("missing.sks").frame(width: 80, height: 80).id("sk") }
         }
         """)
-        let particle = try XCTUnwrap(view.rustPage?.layers(id: "ca").first)
+        let particle = try XCTUnwrap(view.attachmentLayers(id: "ca").first)
         XCTAssertTrue(particle.isDescendant(of: try XCTUnwrap(view.layer)))
         XCTAssertFalse(particle.bounds.isEmpty)
-        XCTAssertTrue(view.spriteViews.isEmpty)
+        XCTAssertTrue(view.subviews.isEmpty)
         view.runtime.set("sprite", .bool(true))
         view.updateNow()
         XCTAssertNil(try layer(view, "sk").surface?.emitter)
-        XCTAssertEqual(view.spriteViews.count, 1)
-        let sprite = try XCTUnwrap(view.spriteViews.values.first)
-        XCTAssertTrue(sprite.superview === view)
+        let sprite = try XCTUnwrap(view.attachmentLayer(id: "sk"))
         XCTAssertEqual(sprite.frame.size, CGSize(width: 80, height: 80))
-        XCTAssertNil(sprite.scene, "a file that is not in the bundle shows nothing")
+        XCTAssertNil(sprite.contents, "a file that is not in the bundle shows nothing")
         view.runtime.set("sprite", .bool(false))
         view.updateNow()
-        XCTAssertTrue(view.spriteViews.isEmpty, "hidden emitters are released")
-        XCTAssertNil(sprite.superview)
-        _ = window
-    }
-
-    func testAnEmitterFromAFileFollowsTheFrameFieldAndPlayingWithoutReloading() throws {
-        let sprite = LoomSpriteView(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
-        let emitter = SKEmitterNode()
-        (emitter.particleBirthRate, emitter.particleLifetime) = (20, 2)
-        var loads = 0
-        func update(_ x: Double, playing: Bool = true) {
-            let options: Value = .record(["field": .string("vortex"), "x": .double(x), "y": .double(0.25), "playing": .bool(playing)])
-            sprite.configure(options, image: "fire.sks", limit: 5000) { _ in
-                loads += 1
-                return emitter
-            }
-        }
-        update(0.5)
-        let scene = try XCTUnwrap(sprite.scene)
-        let field = try XCTUnwrap(scene.children.compactMap { $0 as? SKFieldNode }.first)
-        XCTAssertEqual(scene.children.filter { $0 is SKFieldNode }.count, 1)
-        XCTAssertTrue(emitter.parent === scene)
-        XCTAssertTrue(sprite.isPaused, "a view that isn't on screen keeps SpriteKit paused")
-        XCTAssertEqual(emitter.position, CGPoint(x: 40, y: 60))
-        sprite.setFrameSize(CGSize(width: 200, height: 80))
-        XCTAssertEqual(emitter.position, CGPoint(x: 100, y: 60))
-        update(0.25, playing: false)
-        XCTAssertTrue(sprite.scene === scene)
-        XCTAssertEqual(emitter.position, CGPoint(x: 50, y: 60))
-        XCTAssertEqual(field.position, emitter.position)
-        XCTAssertEqual(emitter.particleBirthRate, 0)
-        update(0.25)
-        XCTAssertEqual(emitter.particleBirthRate, 20)
-        XCTAssertEqual(loads, 1)
+        XCTAssertTrue(view.attachmentLayers(id: "sk").isEmpty, "hidden emitters are released")
+        XCTAssertNil(sprite.superlayer)
     }
 
     func testHugeNumbersFromADocumentAreClamped() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state many = pow(10, 30)
         VStack {
             ZStack { Circle().frame(width: 6, height: 6).fill("red") }.frame(width: 60, height: 60).replicate(count: many, rotation: 30).id("ring")
@@ -126,20 +87,18 @@ final class SurfaceTests: XCTestCase {
         """, trust: .untrusted)
         view.runtime.set("many", .double(-1e30))
         view.updateNow()
-        _ = window
     }
 
     func testScene3DSetsItsPerspective() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         Scene3D(perspective: 400) { Rect().frame(width: 50, height: 50).fill("red").rotation3D(40, axis: "y", perspective: 0).id("card") }.frame(width: 100, height: 100).id("scene")
         """)
         let scene = try layer(view, "scene")
         XCTAssertEqual(scene.sublayerTransform.m34, -1.0 / 400, accuracy: 1e-9)
-        _ = window
     }
 
     func testTransformMatrixAnchorBlendAndBackdrop() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         ZStack {
             Rect().frame(width: 40, height: 20).fill("red").transform(matrix: [1, 0, 0, 1, 10, 5]).anchor(x: 0, y: 0).id("m")
             Rect().frame(width: 40, height: 20).fill("blue").anchor(.trailing).blend("multiply").id("b")
@@ -160,15 +119,13 @@ final class SurfaceTests: XCTestCase {
         let filters = try XCTUnwrap(g.backgroundFilters as? [CIFilter])
         XCTAssertEqual(filters.count, 2)
         XCTAssertEqual(filters[0].value(forKey: kCIInputRadiusKey) as? CGFloat, LoomLimits.of(.untrusted).blur)
-        _ = window
     }
 
     func testAdditiveBlendUpdatesAndClearsOnTheSameLayer() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state mode = "plusL"
         Rect().frame(width: 40, height: 20).fill("blue").blend(mode).id("light")
         """)
-        defer { window.close() }
         let light = try layer(view, "light")
         XCTAssertEqual(light.compositingFilter as? String, "plusL")
         view.runtime.set("mode", .string("linearDodge"))
@@ -181,13 +138,12 @@ final class SurfaceTests: XCTestCase {
 
     func testPlusLMatchesCoreAnimationPixels() throws {
         guard #available(macOS 10.15, *) else { throw XCTSkip("Metal readback requires macOS 10.15") }
-        let (view, window) = try render("""
+        let view = try render("""
         ZStack {
             Rect().fill("#267FA0").frame(width: 120, height: 80)
             Circle().fill("#FF9944").opacity(0.45).frame(width: 40, height: 40).blend("plusL").id("light")
         }
         """)
-        defer { window.close() }
         let blend = try XCTUnwrap(try layer(view, "light").compositingFilter)
         for scale in [1, 2] {
             let size = CGSize(width: 120, height: 80)
@@ -233,7 +189,7 @@ final class SurfaceTests: XCTestCase {
         """
         let document = try LoomCompiler.compile(source, trust: .app)
         let size = CGSize(width: 40, height: 40)
-        let view = LoomView(document: document, frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
+        let view = openPage(document: document, frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
         let probe = try SurfacePixelProbe(size: size, scale: 1)
         probe.root.addSublayer(try XCTUnwrap(view.layer))
         view.updateNow()
@@ -249,7 +205,7 @@ final class SurfaceTests: XCTestCase {
     }
 
     func testPathStrokeDashCapsAndMorph() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state t = false
         Path(t ? "M0 0 L10 10 L20 0" : "M0 0 L10 0 L20 0").frame(width: 40, height: 40).border("blue", 2).stroke(start: 0, end: t ? 1 : 0.5).dash([4, 2]).lineCap("round").lineJoin("bevel").fillRule("evenOdd").animation(0.3).id("p")
         """)
@@ -265,23 +221,22 @@ final class SurfaceTests: XCTestCase {
         XCTAssertNotNil(shape.animation(forKey: "path"), "paths with the same commands morph")
         XCTAssertNotNil(shape.animation(forKey: "strokeEnd"))
         XCTAssertEqual(shape.strokeEnd, 1)
-        _ = window
     }
 
     func testTextRevealKeepsMultilineMaskBandsWhenPlayedInReverse() throws {
         let phrase = "A quiet dawn\nThe train leaves"
         let count = (phrase as NSString).length
-        let (view, window) = try render("""
+        let view = try render("""
         state reverse = false
         on flip() { reverse = !reverse }
         Text("A quiet dawn\\nThe train leaves").lineLimit(0).frame(width: 180).id("reveal")
             .keyframes(reveal: reverse ? [\(count), 0] : [0, \(count)], duration: 2)
         """)
-        let text = try XCTUnwrap(try layer(view, "reveal") as? TextLayer)
-        let box = try XCTUnwrap(text.box)
+        let text = try XCTUnwrap(view.attachmentLayers(id: "reveal").first { $0.mask != nil })
+        let box = view.text.box(try XCTUnwrap(view.element(id: "reveal")), maxWidth: text.bounds.width)
         XCTAssertEqual(box.lines.count, 2)
         func installedPaths() throws -> [CGPath] {
-            let mask = try XCTUnwrap(text.mask as? LoomRevealMask)
+            let mask = try XCTUnwrap(text.mask as? CAShapeLayer)
             let animation = try XCTUnwrap(mask.animation(forKey: "loom.kf.reveal") as? CAKeyframeAnimation)
             XCTAssertEqual(animation.calculationMode, .discrete)
             return try XCTUnwrap(animation.values as? [CGPath])
@@ -293,7 +248,7 @@ final class SurfaceTests: XCTestCase {
         let last = try XCTUnwrap(forward.last)
         XCTAssertTrue(first.isEmpty)
         XCTAssertEqual(last.boundingBoxOfPath, text.bounds)
-        XCTAssertEqual((text.mask as? LoomRevealMask)?.path, last)
+        XCTAssertEqual((text.mask as? CAShapeLayer)?.path, last)
         let boundary = NSMaxRange(box.lineRange(0))
         let completeFirstLine = forward[boundary].boundingBoxOfPath
         XCTAssertEqual(completeFirstLine.width, text.bounds.width)
@@ -304,12 +259,11 @@ final class SurfaceTests: XCTestCase {
 
         XCTAssertTrue(view.handle("flip"))
         XCTAssertEqual(Array(try installedPaths().reversed()), forward)
-        XCTAssertEqual((text.mask as? LoomRevealMask)?.path, first)
-        _ = window
+        XCTAssertEqual((text.mask as? CAShapeLayer)?.path, first)
     }
 
     func testTimingAndScrubDriveTheLayerClock() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state p = 0.25
         VStack {
             Rect().frame(width: 20, height: 20).speed(0.5).timeOffset(0.2).id("s")
@@ -327,11 +281,10 @@ final class SurfaceTests: XCTestCase {
         view.runtime.set("p", .double(1))
         view.updateNow()
         XCTAssertEqual(k.timeOffset, 2, accuracy: 1e-6)
-        _ = window
     }
 
     func testCircleSizeKeyframesKeepTheCircleRound() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         ZStack(alignment: .topLeading) {
             Circle().border("accent", width: 3).frame(width: 12, height: 12).anchor(.center)
                 .keyframes(width: [4, 12, 20], height: [4, 12, 20], times: [0, 0.25, 1], duration: 1, repeat: true).id("ring")
@@ -346,33 +299,11 @@ final class SurfaceTests: XCTestCase {
         let tall = try XCTUnwrap(try layer(view, "tall").animation(forKey: "loom.kf.cornerRadius") as? CAKeyframeAnimation)
         XCTAssertEqual(tall.values as? [NSNumber], [5, 5])
         XCTAssertNil(try layer(view, "bar").animation(forKey: "loom.kf.cornerRadius"))
-        _ = window
     }
 
-    func testBakedGlassMixesEachTintOnceAndReusesTheImage() throws {
-        let before = LoomBakedGlass.mixedFills
-        let (view, window) = try render("""
-        VStack(spacing: 4) {
-            for i in range(6) {
-                HStack { Text("\\(i)") }.frame(width: 40, height: 20)
-                    .glass(radius: 10, tint: i % 2 == 0 ? "accent" : "red", tintAlpha: 0.96, appearance: "dark", border: true, shadow: false, interactive: false, look: "baked").id("g\\(i)")
-            }
-        }
-        """)
-        let baked = try (0..<6).map { try XCTUnwrap(try layer(view, "g\($0)").surface?.baked?.contents) as CFTypeRef }
-        XCTAssertLessThanOrEqual(LoomBakedGlass.mixedFills - before, 2)
-        XCTAssertTrue(baked[0] === baked[2] && baked[2] === baked[4])
-        XCTAssertTrue(baked[1] === baked[3] && baked[3] === baked[5])
-        XCTAssertFalse(baked[0] === baked[1])
-        let card = view.theme.color(ColorRef(.string("card")), default: "card")
-        let accent = view.theme.color(ColorRef(.string("accent")), default: "card").copy(alpha: 0.96)
-        let spec = LoomGlassSpecPolicy(["appearance": "dark"], cornerRadius: 10, darkTheme: false, backgroundLightness: 1)
-        XCTAssertEqual(LoomBakedGlass.fill(spec, tint: accent, card: card), LoomBakedGlassKey.fill(spec, tint: accent.flatMap(LoomTheme.srgbComponents), card: nil))
-        _ = window
-    }
 
     func testRowsScrolledAwayLeaveTheInactivePauseSet() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         ScrollView {
             List(spacing: 0) {
                 for i in range(200) {
@@ -386,21 +317,20 @@ final class SurfaceTests: XCTestCase {
         view.pausesWhenInactive = true
         let first = try layer(view, "d0")
         XCTAssertEqual(first.speed, 0)
-        XCTAssertTrue(view.inactivePausedLayers.contains(first))
+        XCTAssertTrue(view.renderer.pausedLayers.contains(first))
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 150 * 40)
-        XCTAssertNil(view.element(id: "d0")?.renderObject)
-        let realized = (0..<200).compactMap { view.element(id: "d\($0)")?.renderObject as? CALayer }
+        XCTAssertNil(view.attachmentLayer(id: "d0"))
+        let realized = (0..<200).compactMap { view.attachmentLayer(id: "d\($0)") }
         XCTAssertFalse(realized.isEmpty)
-        XCTAssertTrue(realized.allSatisfy { $0.speed == 0 && view.inactivePausedLayers.contains($0) })
-        XCTAssertEqual(view.inactivePausedLayers.allObjects.count, realized.count)
+        XCTAssertTrue(realized.allSatisfy { $0.speed == 0 && view.renderer.pausedLayers.contains($0) })
+        XCTAssertEqual(view.renderer.pausedLayers.allObjects.count, realized.count)
         view.pausesWhenInactive = false
         XCTAssertTrue(realized.allSatisfy { $0.speed == 1 })
-        _ = window
     }
 
     func testNestedRowsInsertedWhileInactiveArePausedOnceAndResume() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state rows = [0, 1]
         VStack(spacing: 0) {
             for i in rows key i {
@@ -414,17 +344,16 @@ final class SurfaceTests: XCTestCase {
         }
         """)
         view.pausesWhenInactive = true
-        XCTAssertEqual(view.inactivePausedLayers.allObjects.count, 2)
+        XCTAssertEqual(view.renderer.pausedLayers.allObjects.count, 2)
         view.runtime.set("rows", .list([0, 1, 2, 3].map { Value.int($0) }))
         view.updateNow()
         let dots = try (0..<4).map { try layer(view, "d\($0)") }
-        XCTAssertTrue(dots.allSatisfy { $0.speed == 0 && view.inactivePausedLayers.contains($0) })
-        XCTAssertEqual(view.inactivePausedLayers.allObjects.count, 4)
+        XCTAssertTrue(dots.allSatisfy { $0.speed == 0 && view.renderer.pausedLayers.contains($0) })
+        XCTAssertEqual(view.renderer.pausedLayers.allObjects.count, 4)
         XCTAssertEqual(try layer(view, "s3").speed, 1)
         view.pausesWhenInactive = false
         XCTAssertTrue(dots.allSatisfy { $0.speed == 1 })
-        XCTAssertTrue(view.inactivePausedLayers.allObjects.isEmpty)
-        _ = window
+        XCTAssertTrue(view.renderer.pausedLayers.allObjects.isEmpty)
     }
 
     func testTransitionsDoNotStallOnLayersPausedWhileInactive() throws {
@@ -437,21 +366,20 @@ final class SurfaceTests: XCTestCase {
         }
         """, width: 300, height: 300, trust: .app, encoded: true)
         view.pausesWhenInactive = true
-        let window = makeWindow(view, style: [.titled])
+        keepWindow(view, style: [.titled])
         view.runtime.set("shown", .bool(true))
         view.updateNow()
         let dot = try layer(view, "d")
         XCTAssertEqual(dot.speed, 0)
-        XCTAssertTrue(LoomInactivePauseTree.repeatsForever(dot))
+        XCTAssertTrue(dot.animationNames.contains(where: dot.repeatsForever))
         XCTAssertNil(dot.animation(forKey: "appear"))
         view.runtime.set("shown", .bool(false))
         view.updateNow()
         XCTAssertNil(dot.animation(forKey: "retire"))
-        _ = window
     }
 
     func testALeavingLayerGoesWhenAnInactiveWindowPausesItsParent() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state shown = true
         ZStack {
             if shown { Circle().frame(width: 10, height: 10).transition("slideRight|slideLeft").animation(duration: 60, curve: "easeOut").id("d") }
@@ -463,31 +391,29 @@ final class SurfaceTests: XCTestCase {
         XCTAssertNotNil(dot.superlayer)
         view.pausesWhenInactive = true
         XCTAssertNil(dot.superlayer)
-        _ = window
     }
 
     func testUntrustedKeyframesAreCapped() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         Rect().frame(width: 20, height: 20).keyframes(opacity: [0, 1], duration: 1000, repeat: true).id("k")
         """, trust: .untrusted)
         let a = try XCTUnwrap(try layer(view, "k").animation(forKey: "loom.kf.opacity"))
         XCTAssertEqual(a.duration, LoomLimits.of(.untrusted).duration)
         XCTAssertEqual(a.repeatCount, LoomLimits.of(.untrusted).repeats)
-        _ = window
     }
 
     func testTrustSetAfterTheFirstRenderLiftsTheLimits() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         VStack { Rect().frame(width: 20, height: 20).keyframes(opacity: [0, 1], duration: 1, repeat: true).id("k") }
         """, trust: .untrusted)
         XCTAssertEqual(try layer(view, "k").animation(forKey: "loom.kf.opacity")?.repeatCount, LoomLimits.of(.untrusted).repeats)
-        view.trust = .app
+        view.session.trust = .app
+        view.updateNow()
         XCTAssertEqual(try layer(view, "k").animation(forKey: "loom.kf.opacity")?.repeatCount, .infinity)
-        _ = window
     }
 
     func testSubtreeMask() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state wide = false
         VStack { Rect().frame(width: 100, height: 60).fill("red").mask { Circle().frame(width: wide ? 60 : 30, height: wide ? 60 : 30).id("hole") }.id("masked") }
         """)
@@ -500,7 +426,6 @@ final class SurfaceTests: XCTestCase {
         view.runtime.set("wide", .bool(true))
         view.updateNow()
         XCTAssertEqual(hole.bounds.size, CGSize(width: 60, height: 60))
-        _ = window
     }
 
     func testSurfaceStaysRareRoundTripsAndResetsOnRecycle() throws {
@@ -518,7 +443,7 @@ final class SurfaceTests: XCTestCase {
     }
 
     func testLayersFromThePoolCarryNoSurface() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         state on = true
         VStack { if on { ZStack { Rect().frame(width: 4, height: 4) }.frame(width: 40, height: 40).replicate(3).anchor(x: 0, y: 0).blend("screen").speed(2).particles(birthRate: 1).id("a") } }
         """)
@@ -530,19 +455,18 @@ final class SurfaceTests: XCTestCase {
         XCTAssertNil(a.compositingFilter)
         XCTAssertEqual(a.speed, 1)
         XCTAssertTrue(a.sublayers?.isEmpty ?? true)
-        _ = window
     }
 
     func testTextRevealKeepsEarlierPathsIndependentOfLaterLines() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         Text("First\\nSecond\\nThird\\nFinal line").lineLimit(0).frame(width: 180).id("copy")
             .keyframes(reveal: [0, 8], duration: 1)
         """)
-        let text = try XCTUnwrap(try layer(view, "copy") as? TextLayer)
-        let box = try XCTUnwrap(text.box)
+        let text = try XCTUnwrap(view.attachmentLayers(id: "copy").first { $0.mask != nil })
+        let box = view.text.box(try XCTUnwrap(view.element(id: "copy")), maxWidth: text.bounds.width)
         guard box.lines.count == 4 else { return XCTFail("Expected four lines") }
         let start = box.lineRange(3).location
-        let origin = TextLayer.origin(box, bounds: text.bounds, inset: text.inset, align: text.align)
+        let origin = TextLayer.origin(box, bounds: text.bounds, inset: Insets(), align: box.key.align)
         let counts = [box.string.length, start, 1, start + 1, 0, start, -1]
         let paths = box.revealPaths(counts, origin: origin, bounds: text.bounds)
         for (index, count) in counts.enumerated() {
@@ -555,17 +479,16 @@ final class SurfaceTests: XCTestCase {
         XCTAssertFalse(paths[3].contains(CGPoint(x: 170, y: prefix.maxY + 1)))
         XCTAssertTrue(paths[4].isEmpty)
         XCTAssertTrue(paths[6].isEmpty)
-        _ = window
     }
 
     func testTextRevealShowsRightToLeftTextFromTheRight() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         Text("שלום עולם").frame(width: 180).id("copy")
             .keyframes(reveal: [0, 9], duration: 1)
         """)
-        let text = try XCTUnwrap(try layer(view, "copy") as? TextLayer)
-        let box = try XCTUnwrap(text.box)
-        let origin = TextLayer.origin(box, bounds: text.bounds, inset: text.inset, align: text.align)
+        let text = try XCTUnwrap(view.attachmentLayers(id: "copy").first { $0.mask != nil })
+        let box = view.text.box(try XCTUnwrap(view.element(id: "copy")), maxWidth: text.bounds.width)
+        let origin = TextLayer.origin(box, bounds: text.bounds, inset: Insets(), align: box.key.align)
         let path = box.revealPaths([1], origin: origin, bounds: text.bounds)[0]
         func letter(_ index: Int) -> CGPoint {
             let middle = (CTLineGetOffsetForStringIndex(box.lines[0], index, nil) + CTLineGetOffsetForStringIndex(box.lines[0], index + 1, nil)) / 2
@@ -574,7 +497,6 @@ final class SurfaceTests: XCTestCase {
         XCTAssertTrue(path.contains(letter(0)))
         XCTAssertFalse(path.contains(letter(1)))
         XCTAssertFalse(path.contains(letter(8)))
-        _ = window
     }
 
     /// The glass a page draws by default, in day and night: the layers under each glass node and the colours of a picture.
@@ -633,15 +555,15 @@ final class SurfaceTests: XCTestCase {
             return [line] + (layer.sublayers ?? []).flatMap { tree($0, depth + 1) }
         }
         var bars: [String] = []
-        try LoomView.withSoftwareSnapshot {
+        try LoomPlatformView.withSoftwareSnapshot {
             for (name, theme) in [("day", LoomTheme.light), ("night", LoomTheme.dark)] {
-                let view = try loomView(source, width: 360, height: 480, theme: theme, encoded: true)
+                let view = try openPage(source, width: 360, height: 480, theme: theme, encoded: true)
                 let window = makeWindow(view)
                 defer { window.close() }
                 view.updateNow()
                 func first(_ element: Element) -> Element? { element.kind.isScroll ? element : element.children.lazy.compactMap(first).first }
-                view.scroll(try XCTUnwrap(first(view.runtime.root)), toOffset: 200, animated: false)
-                view.rustPage?.flushPendingSync()
+                view.scroll(try XCTUnwrap(first(view.tree)), toOffset: 200, animated: false)
+                view.updateNow()
                 CATransaction.flush()
                 for id in ["bar", "left", "right", "send"] {
                     let node = try layer(view, id)

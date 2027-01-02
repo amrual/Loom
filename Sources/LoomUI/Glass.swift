@@ -147,20 +147,7 @@ final class LoomRootLayer: CALayer {
     }
 }
 
-extension CALayer: GlassMountLayer {
-    func clearGlassClipping() {
-        mask = nil
-        cornerRadius = 0
-        masksToBounds = false
-    }
-}
-
 extension LoomGlassSpecPolicy {
-    init(_ v: Value, radius: CGFloat, theme: LoomTheme) {
-        self.init(v, cornerRadius: radius, darkTheme: theme.isDark,
-                  backgroundLightness: Self.lightness(theme.color(.token("background"), default: "background")))
-    }
-
     static func lightness(_ c: CGColor) -> CGFloat {
         guard let rgb = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, rgb.count >= 3 else { return 1 }
         return LoomGlassSpecPolicy.lightness(rgb)
@@ -168,22 +155,6 @@ extension LoomGlassSpecPolicy {
 }
 
 extension LoomPageLayers {
-    static func glassSpec(_ v: Value, radius: CGFloat, theme: LoomTheme) -> LoomGlassSpec {
-        let spec = LoomGlassSpecPolicy(v, radius: radius, theme: theme)
-        return LoomGlassSpec(radius: spec.radius, tint: glassTint(spec, theme: theme), tintAlpha: spec.tintAlpha, appearance: spec.appearance,
-                             shadow: spec.shadow, border: spec.border, forceBlur: spec.forceBlur, customTint: spec.customTint)
-    }
-
-    static func glassTint(_ spec: LoomGlassSpecPolicy, theme: LoomTheme) -> CGColor? {
-        guard let tint = spec.tint else { return nil }
-        let color: CGColor
-        switch LoomGlassSpecPolicy.glassTint(tint) {
-        case let .srgb(r, g, b, a): color = CGColor.loomSRGB(red: r, green: g, blue: b, alpha: a)
-        case let .themed(ref, token): color = theme.color(ref, default: token)
-        }
-        return spec.colorAlpha.flatMap { color.copy(alpha: $0) } ?? color
-    }
-
     func glassOutline(_ l: CALayer, _ data: String) -> CGPath? {
         guard !data.isEmpty, let path = LoomPathData.path(data) else { return nil }
         var fit = LoomEffectGeometry.fit(path.boundingBoxOfPath, in: l.bounds)
@@ -192,69 +163,56 @@ extension LoomPageLayers {
 }
 
 extension LoomPageLayers {
-    func applyHostedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ v: Value, factory: LoomGlassFactory) {
+    func applyHostedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, spec: LoomGlassSpec, factory: LoomGlassFactory,
+                          group: LoomHostedGlassGroupSlot?, flags: UInt32) {
         guard hostView?.hostLayer is LoomRootLayer else { return }
-        let size = l.bounds.size
-        let cornerRadius = s.cornerRadius
-        if let slot = l.surface?.hostedGlass,
-           LoomHostedGlassPoolPolicy.canSkip(blends: slot.group?.owner?.blends == true, sameGeneration: slot.generation == themeGeneration,
-                                             sameRadius: slot.cornerRadius == cornerRadius, sameBackdrop: slot.backdrop == v) {
-            slot.size = size
-            return
-        }
-        let spec = Self.glassSpec(v, radius: cornerRadius, theme: theme)
-        let key = LoomHostedGlassPoolPolicy.poolKey(appearance: spec.appearance, forceBlur: spec.forceBlur)
         let surface = l.surfaceIfNeeded()
-        guard let (slot, replaced) = hostedGlassPool.acquire(
-            current: surface.hostedGlass, key: key, backdrop: v,
-            blends: { $0.group?.owner?.blends == true },
-            matchesSpec: { $0.spec == spec }, matchesTint: { $0.spec?.tint == spec.tint },
-            retire: { old in
-                recycleHostedGlass(old)
-                surface.hostedGlass = nil
-            },
-            make: { factory(spec).map { LoomHostedGlassSlot($0, poolKey: key) } }
-        ) else { return }
-        if slot !== surface.hostedGlass { surface.hostedGlass = slot }
-        slot.backdrop = v
-        slot.cornerRadius = cornerRadius
-        placeHostedGlass(slot, on: l, style: s, spec: spec, replacing: replaced)
-    }
-
-    func placeHostedGlass(_ slot: LoomHostedGlassSlot, on l: LoomLayer, style s: LoomBackdropStyle, spec: LoomGlassSpec, replacing replaced: LoomHostedGlassSlot? = nil) {
+        let take = (flags >> 16) & 63
+        let park = (flags >> 22) & 63
+        let current = surface.hostedGlass
+        let keep = flags & (1 << 28) != 0
+        let replacing = flags & (1 << 30) != 0
+        if !keep && !replacing, let current {
+            recycleHostedGlass(current, park: park)
+            surface.hostedGlass = nil
+        }
+        let reused = keep ? current : take == 0 ? nil : hostedGlassPool.removeValue(forKey: take)
+        guard let slot = reused ?? factory(spec).map({ LoomHostedGlassSlot($0) }) else { return }
+        let pressed = replacing ? current?.pressTransform : nil
+        if replacing, let current { recycleHostedGlass(current, park: park) }
+        surface.hostedGlass = slot
         let size = l.bounds.size
-        let v = slot.backdrop
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
-        if let old = replaced, let tier = old.group { replaceBlendingGlass(old, with: slot, in: tier) }
-        if slot.group?.owner?.blends == true {
-            slot.owner = l
-            if LoomHostedGlassPoolPolicy.needsUpdate(blends: true, resized: slot.size != size, specChanged: slot.spec != spec,
-                                                     generationChanged: slot.generation != themeGeneration) {
+        let tier = glassTier(group, index: Int((flags >> 11) & 3))
+        let updates = flags & (1 << 29) == 0 || reused == nil || slot.group !== tier
+        if slot.group !== tier {
+            if let old = slot.group { leaveGlassGroup(slot, from: old) }
+            else { slot.unmount(from: hostView?.hostLayer as? LoomRootLayer) }
+            if let tier {
+                tier.group.add(slot.glass)
+                tier.members.append(slot)
+                tier.owner?.membershipDirty = true
+                slot.group = tier
+            }
+        }
+        if tier != nil {
+            if updates {
                 slot.glass.update(spec, size: size, transition: nil, layout: .deferred)
-                slot.spec = spec
-                slot.generation = themeGeneration
                 slot.refreshPlacement = true
             }
-            slot.size = size
+            if let pressed { slot.press(pressed, spring: nil) }
             return
         }
-        if let g = slot.group { leaveGlassGroup(slot, from: g) }
-        slot.owner = l
         guard let hl = slot.mount(in: self, owner: l) else { return }
-        let clip = LoomSurfaceValues.field(v, "clip")?.isTruthy == true
+        let clip = flags & 16 != 0
         if hl.masksToBounds != clip { hl.masksToBounds = clip }
         let radius = LoomHostedGlassPoolPolicy.clipRadius(spec.radius, size: size, clip: clip)
         if hl.cornerRadius != radius { hl.cornerRadius = radius }
         if clip, #available(macOS 10.15, *), hl.cornerCurve != .continuous { hl.cornerCurve = .continuous }
-        let resized = slot.size != size
-        if resized { slot.resizeWrapper(size) }
-        if LoomHostedGlassPoolPolicy.needsUpdate(blends: false, resized: resized, specChanged: slot.spec != spec,
-                                                 generationChanged: slot.generation != themeGeneration) {
+        if updates || hl.bounds.size != size {
+            slot.resizeWrapper(size)
             slot.glass.update(spec, size: size, transition: nil)
-            slot.spec = spec
-            slot.size = size
-            slot.generation = themeGeneration
         }
         switch LoomHostedGlassPoolPolicy.mask(s.mask, images: theme.images, hasPath: !s.pathData.isEmpty) {
         case let .image(image):
@@ -284,52 +242,43 @@ extension LoomPageLayers {
         if target.mask !== mask { target.mask = mask }
     }
 
-    func recycleHostedGlass(_ slot: LoomHostedGlassSlot) {
-        if let g = slot.group {
-            if g.owner?.blends == true { g.owner?.membershipDirty = true }
-            leaveGlassGroup(slot, from: g)
-        }
-        slot.owner = nil
+    func recycleHostedGlass(_ slot: LoomHostedGlassSlot, park: UInt32 = 0) {
+        if let tier = slot.group { leaveGlassGroup(slot, from: tier) }
         slot.unmount(from: hostView?.hostLayer as? LoomRootLayer)
-        slot.size = .zero
-        slot.generation = -1
-        hostedGlassPool.recycle(slot, backdrop: slot.backdrop)
+        if park != 0 { hostedGlassPool[park] = slot }
     }
 
-    func applyGlass(_ l: LoomLayer, _ s: LoomBackdropStyle) {
+    func applyGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, group: LoomHostedGlassGroupSlot?, flags: UInt32, radius: CGFloat, strength: CGFloat, tint color: CGColor?) {
         if l.pressTransform != nil, !LoomGlassTouchPlan.isInteractive(s.backdrop) {
             LoomGlassTouch.apply(l, nil, spring: nil)
         }
-        let v = s.backdrop
-        let mode = GlassSurfaceMode(glass: LoomSurfaceValues.field(v, "material")?.text == "glass", baked: MetalGlassLook.isBaked(v), hosted: glassFactory != nil)
-        mode.clearUnused { part in
-            switch part {
-            case .baked: dropBakedGlass(l)
-            case .legacy:
-                if let g = l.surface?.glass {
-                    recycleGlass(g)
-                    l.surface?.glass = nil
-                }
-            case .hosted:
-                if let h = l.surface?.hostedGlass {
-                    recycleHostedGlass(h)
-                    l.surface?.hostedGlass = nil
-                }
-            }
+        let glass = flags & (1 << 14) == 0
+        let hosted = flags & (1 << 15) != 0
+        let baked = flags & 256 != 0
+        let dark = flags & 1 != 0
+        if !baked { dropBakedGlass(l) }
+        if !glass || baked || hosted, let old = l.surface?.glass {
+            recycleGlass(old)
+            l.surface?.glass = nil
         }
-        switch mode {
-        case .none: return
-        case .baked: return applyBakedGlass(l, s, v)
-        case .hosted:
-            guard let factory = glassFactory else { return }
-            return applyHostedGlass(l, s, v, factory: factory)
-        case .legacy: break
+        if !hosted, let old = l.surface?.hostedGlass {
+            recycleHostedGlass(old, park: (flags >> 22) & 63)
+            l.surface?.hostedGlass = nil
         }
-        let spec = LoomGlassSpecPolicy(v, radius: s.cornerRadius, theme: theme)
-        let tint = Self.glassTint(spec, theme: theme) ?? LoomTheme.faded(theme.color(ColorRef(.string("card")), default: "card"), to: spec.tintAlpha)
-        let border = spec.dark ? LoomTheme.rgb(0xFFFFFF, 0.10) : LoomTheme.rgb(0x000000, 0.04)
+        guard glass else { return }
+        if baked, let fill = color?.components {
+            let key = LoomBakedGlassKey(dark: dark, fill: fill, radius: radius, scale: scale, shadow: flags & 64 == 0, border: flags & 128 == 0)
+            return applyBakedGlass(l, s, key)
+        }
+        if hosted, let factory = glassFactory {
+            let spec = LoomGlassSpec(radius: radius, tint: color, tintAlpha: strength, appearance: flags & 2 == 0 ? nil : dark ? "dark" : "light",
+                                     shadow: flags & 64 == 0, border: flags & 128 == 0, forceBlur: flags & 4 != 0, customTint: flags & 32 != 0)
+            return applyHostedGlass(l, s, spec: spec, factory: factory, group: group, flags: flags)
+        }
+        guard let tint = color else { return }
+        let border = dark ? LoomTheme.rgb(0xFFFFFF, 0.10) : LoomTheme.rgb(0x000000, 0.04)
         let rgba = (LoomTheme.srgbComponents(tint) ?? []).map { CGFloat(($0 * 1000).rounded() / 1000) }
-        let key = LoomGlassKey(dark: spec.dark, tint: rgba, shaped: !s.pathData.isEmpty)
+        let key = LoomGlassKey(dark: dark, tint: rgba, shaped: !s.pathData.isEmpty)
         let surface = l.surfaceIfNeeded()
         let g = surface.glass ?? glassPool[key]?.popLast() ?? LoomGlass()
         if surface.glass == nil {
@@ -338,7 +287,7 @@ extension LoomPageLayers {
         }
         if g.root.superlayer !== l { l.insertSublayer(g.root, at: 0) }
         g.configure(key: key, tint: tint, border: border)
-        g.layout(size: l.bounds.size, radius: spec.radius)
+        g.layout(size: l.bounds.size, radius: radius)
         shapeGlass(g.root, l, s.pathData)
         g.outline((g.root.mask as? LoomGlassOutlineMask)?.path, tint: tint)
     }
@@ -349,5 +298,3 @@ extension LoomPageLayers {
         glassPool[key, default: []].append(g)
     }
 }
-
-extension LoomHostedGlassSlot: LoomHostedGlassMember {}

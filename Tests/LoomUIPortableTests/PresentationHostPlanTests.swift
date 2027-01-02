@@ -4,8 +4,6 @@ import LoomGeometry
 
 final class PresentationHostPlanTests: XCTestCase {
     func testFramesAndLifecycles() {
-        let elementFrame = CGRect(x: 20, y: 30, width: 100, height: 50)
-        XCTAssertEqual(LoomPresentationHostPlan.originalFrame(elementFrame: elementFrame, offset: CGPoint(x: -5, y: 8)), CGRect(x: 15, y: 38, width: 100, height: 50))
         let snapshot = CGRect(x: 1, y: 2, width: 3, height: 4)
         let launch = CGRect(x: 5, y: 6, width: 7, height: 8)
         XCTAssertEqual(LoomPresentationHostPlan.parkedFrame(snapshotFrame: snapshot, launchFrame: launch), snapshot)

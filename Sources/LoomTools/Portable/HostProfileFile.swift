@@ -8,15 +8,13 @@ public struct LoomHostProfileFile {
         let name: String
         let prelude, preludeDocs, referencePrelude: String?
         let docs: [String: String]
-        let libraries: [LoomLibraryManifest]
         let icons: Data?
         let contracts: [String: LoomComponentContract]
     }
 
     public static func load(_ directory: URL) throws -> LoomHostProfile {
-        let data = try LoomToolRequest.run("hostProfile", ["path": directory.standardizedFile.path])
+        let (declared, data) = try LoomLibraryManifest.read("hostProfile", directory)
         let file = try JSONDecoder().decode(Contents.self, from: data)
-        let declared = try file.libraries.map { try $0.library() }
         var profile = LoomHostProfile(name: file.name, prelude: { file.prelude }, preludeDocs: { file.preludeDocs }, docs: file.docs.mapValues { text in { text } }, libraries: {
             LoomLibraries.standard.merged(with: LoomLibraries(declared))
         }, iconTable: file.icons)

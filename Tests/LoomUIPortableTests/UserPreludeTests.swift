@@ -399,6 +399,37 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(origin, .userPreludeFallback(componentsFile, "missing state: query"))
     }
 
+    func testInvalidSourcesAndCompiledBytesNeverReplaceTheBundledDocument() throws {
+        try writeComponents("let pageInset = 40")
+        let bytes = try bundled("settings.main").encoded()
+        let referenced = try LoomCompiler.compile(#"Text("pageInset")"#).encoded()
+        let store = LoomUserPrelude()
+        let resolver = install(store, cache: false, screens: { completion in
+            completion([
+                .init(id: "../outside") {
+                    XCTFail("read an invalid id")
+                    return nil
+                },
+                .init(id: "invalid") { Data([0xff]) },
+                .init(id: "oversized") { Data(repeating: 32, count: (1 << 20) + 1) },
+                .init(id: "compiled") { bytes },
+                .init(id: "referenced") { referenced }
+            ])
+        })
+        XCTAssertEqual(store.status(id: "../outside"), .inactive)
+        let original = try bundled("settings.rows")
+        for id in ["invalid", "oversized", "referenced"] {
+            let (page, origin) = resolver.resolve(id: id, bundled: original)
+            XCTAssertTrue(page.identityToken === original.identityToken)
+            guard case .userPreludeFallback = origin else { return XCTFail("\(id) origin \(origin)") }
+        }
+        let (unaffected, origin) = resolver.resolve(id: "compiled", bundled: original)
+        XCTAssertEqual(origin, .bundled)
+        XCTAssertTrue(unaffected.identityToken === original.identityToken)
+        XCTAssertEqual(store.counters.decodes, 0)
+        XCTAssertEqual(store.counters.reads, 0)
+    }
+
     func testAMissingSourceFallsBackWithTheReason() throws {
         try writeComponents("let pageInset = 40")
         let resolver = install(LoomUserPrelude(), cache: false, screens: { $0([LoomUserPrelude.Screen(id: "settings.main", source: { nil })]) })
@@ -530,7 +561,7 @@ final class UserPreludeTests: XCTestCase {
         }
         let data = Data(bytes)
         let before = LoomShape.of(sorted: ["zzProbeBefore"]).id
-        let functions = try LoomUserPrelude.prefixFunctions(of: data)
+        let functions = try LoomUserPrelude.prefixFunctions(of: bytes)
         XCTAssertEqual(LoomShape.of(sorted: ["zzProbeAfter"]).id, before + 1, "reading the header interns none of the document's record shapes")
         let decoded = try Document(data: data, limits: .bundled)
         XCTAssertEqual(LoomShape.of(sorted: ["zzProbeLast"]).id, before + 3, "a full decode interns them")

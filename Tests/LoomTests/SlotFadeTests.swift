@@ -45,12 +45,17 @@ final class SlotFadeTests: XCTestCase {
 
     func testAFadeMovesFromTheShownStopsAndStaysWhenNothingChanges() throws {
         let still = try XCTUnwrap(fade([0.25, 0.75])), moving = try XCTUnwrap(fade([0.25, 0.75], ["duration": .double(0.2)])), curve = try XCTUnwrap(moving.curve)
-        XCTAssertEqual(still.step(from: nil, shown: nil), .place)
-        XCTAssertEqual(still.step(from: [0, 0, 1, 1], shown: [0, 0.1, 1, 1]), .place)
-        XCTAssertEqual(moving.step(from: nil, shown: nil), .place)
-        XCTAssertEqual(moving.step(from: [0, 0, 1, 1], shown: nil), .move(from: [0, 0, 1, 1], curve))
-        XCTAssertEqual(moving.step(from: [0, 0, 1, 1], shown: [0, 0.1, 1, 1]), .move(from: [0, 0.1, 1, 1], curve))
-        XCTAssertEqual(moving.step(from: [0, 0.25, 0.75, 1], shown: [0, 0.1, 1, 1]), .stay)
+        let placed: [Double] = [0, 0, 1, 1], shown: [Double] = [0, 0.1, 1, 1]
+        let target: [Double] = [0, 0.25, 0.75, 1]
+        for step in [still.step(from: nil, shown: nil), still.step(from: placed, shown: shown), moving.step(from: nil, shown: nil)] {
+            XCTAssertEqual(step?.to, target)
+            XCTAssertNil(step?.from)
+        }
+        XCTAssertEqual(moving.step(from: placed, shown: nil)?.from, placed)
+        XCTAssertEqual(moving.step(from: placed, shown: shown)?.from, shown)
+        XCTAssertEqual(moving.step(from: placed, shown: shown)?.to, target)
+        XCTAssertEqual(curve.duration, 0.2)
+        XCTAssertNil(moving.step(from: target, shown: shown))
     }
 
     func testSlotSurfacePlanResolvesFallbackAndPerCornerGeometry() {

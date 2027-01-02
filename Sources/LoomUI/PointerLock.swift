@@ -268,7 +268,6 @@ extension LoomMacPageView: LoomPointerLockHost {
     package func hideInputCaptureHint() { captureHintPill?.hide() }
     package func releasePointerLock() { lockReleasePointerLock() }
     package func routeCapturedPointer(_ event: LoomInputEvent) -> Bool { lockRouteCapturedPointer(event) }
-    package func flushPointerLook() { lockFlushPointerLook() }
     package func capturesGesture(_ event: LoomInputEvent) -> Bool { lockCapturesGesture(event) }
     package func deliverCapturedGesture(_ event: LoomInputEvent) { lockDeliverCapturedGesture(event) }
 

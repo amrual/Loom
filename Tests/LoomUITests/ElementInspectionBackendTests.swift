@@ -37,7 +37,10 @@ final class ElementInspectionBackendTests: XCTestCase {
         state on = false
         state point = 0
         ScrollView { VStack(spacing: 0) {
-            for row in ["a", "b", "c"] key row { HStack { Text("Row \(row)") }.frame(width: 100, height: 20).id("row:\(row)").onTap { tapped = row } }
+            for row in ["a", "b", "c"] key row {
+                let title = "Row \(row)"
+                Group { if row != "" { HStack { Text(title).id(row) }.frame(width: 100, height: 20).id("row:\(row)").onTap { tapped = row } } }.hidden(row == "a")
+            }
             Toggle(isOn: $on).id("switch")
             Rect().frame(width: 40, height: 20).id("spot").onTap { point = x }
             Button("Off") { tapped = "off" }.id("off").disabled(true)
@@ -48,6 +51,21 @@ final class ElementInspectionBackendTests: XCTestCase {
         } }
         """#)
         func value(_ name: String) -> Value? { page.updateNow(); return page.value(of: name) }
+        let view: any LoomPageView = page
+        let labels = view.elements(where: { $0.style.text.hasPrefix("Row ") })
+        XCTAssertEqual(labels.map { $0.parent?.style.id }, ["row:b", "row:c"])
+        let label = try XCTUnwrap(view.element(withId: "b"))
+        XCTAssertEqual(sequence(first: label, next: \.parent).map(\.kind), [.text, .hstack, .conditional, .group, .bind, .group, .forEach, .vstack, .scroll])
+        XCTAssertEqual(view.agentTree(limit: 20).first { $0["id"] as? String == "b" }?["depth"] as? Int, 3)
+        XCTAssertEqual(view.agentTree(limit: 20, details: true).first { $0["id"] as? String == "a" }?["visible"] as? Bool, false)
+        let center = CGPoint(x: label.frame.midX, y: label.frame.midY)
+        XCTAssertEqual(view.deepestElement(at: center, where: { $0.style.id == "row:b" })?.parent?.kind, .conditional)
+        XCTAssertFalse(page.automationTap("row a"))
+        var target = view.findTappable("row b")
+        weak var enclosing = target?.parent
+        XCTAssertEqual(enclosing?.kind, .conditional)
+        target = nil
+        XCTAssertNil(enclosing)
         XCTAssertTrue(page.automationTap("row b"))
         XCTAssertEqual(value("tapped"), .string("b"))
         XCTAssertTrue(page.automationTap("row:c"))

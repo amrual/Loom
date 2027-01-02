@@ -9,7 +9,7 @@ final class HostedAndControlSlotsTests: XCTestCase {
     private final class PlainHostedLayer: LoomLayerProvider {
         let nativeContent: LoomHostLayer = SimpleLayer()
         var updates: [(CGSize, CGFloat)] = []
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
             updates.append((size, scale))
         }
     }
@@ -19,7 +19,7 @@ final class HostedAndControlSlotsTests: XCTestCase {
         var resizes: [(CGSize, LoomCurve?)] = []
         var updates: [CGSize] = []
         func resize(to size: CGSize, curve: LoomCurve?) { resizes.append((size, curve)) }
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) { updates.append(size) }
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) { updates.append(size) }
     }
 
     func testSlotSurfacePlanResolvesCornerMaskBits() {
@@ -48,7 +48,7 @@ final class HostedAndControlSlotsTests: XCTestCase {
         let element = try XCTUnwrap(runtime.root)
         let plain = PlainHostedLayer()
         let firstBounds = CGRect(x: 2, y: 3, width: 40, height: 20)
-        LoomHostedLayersPlan.syncLayer(plain, element: element, bounds: firstBounds, previousSize: nil, scale: 2, space: LoomRasterSpace.sRGB, theme: .light)
+        LoomHostedLayersPlan.syncLayer(plain, element: element.slot, bounds: firstBounds, previousSize: nil, scale: 2, space: LoomRasterSpace.sRGB, theme: .light)
         XCTAssertEqual(plain.nativeContent.frame, firstBounds)
         XCTAssertEqual(plain.updates.count, 1)
         XCTAssertEqual(plain.updates[0].0, firstBounds.size)
@@ -57,23 +57,23 @@ final class HostedAndControlSlotsTests: XCTestCase {
         let motion = MotionHostedLayer()
         let activeCurve = LoomCurve(kind: .timing("easeOut"), duration: 0.25, delay: 0)
         let zeroCurve = LoomCurve(kind: .timing("linear"), duration: 0, delay: 0)
-        LoomHostedLayersPlan.syncLayer(motion, element: element, bounds: firstBounds, previousSize: nil, scale: 1, space: LoomRasterSpace.sRGB, theme: .light) { activeCurve }
+        LoomHostedLayersPlan.syncLayer(motion, element: element.slot, bounds: firstBounds, previousSize: nil, scale: 1, space: LoomRasterSpace.sRGB, theme: .light) { activeCurve }
         XCTAssertEqual(motion.resizes.count, 1)
         XCTAssertEqual(motion.resizes[0].0, firstBounds.size)
         XCTAssertNil(motion.resizes[0].1)
 
-        LoomHostedLayersPlan.syncLayer(motion, element: element, bounds: firstBounds, previousSize: firstBounds.size, scale: 1, space: LoomRasterSpace.sRGB, theme: .light) { activeCurve }
+        LoomHostedLayersPlan.syncLayer(motion, element: element.slot, bounds: firstBounds, previousSize: firstBounds.size, scale: 1, space: LoomRasterSpace.sRGB, theme: .light) { activeCurve }
         XCTAssertEqual(motion.resizes.count, 1)
         XCTAssertEqual(motion.updates.count, 2)
 
         let grown = CGRect(x: 0, y: 0, width: 80, height: 30)
-        LoomHostedLayersPlan.syncLayer(motion, element: element, bounds: grown, previousSize: firstBounds.size, scale: 1, space: LoomRasterSpace.sRGB, theme: .light) { activeCurve }
+        LoomHostedLayersPlan.syncLayer(motion, element: element.slot, bounds: grown, previousSize: firstBounds.size, scale: 1, space: LoomRasterSpace.sRGB, theme: .light) { activeCurve }
         XCTAssertEqual(motion.resizes.count, 2)
         XCTAssertEqual(motion.resizes[1].0, grown.size)
         XCTAssertEqual(motion.resizes[1].1, activeCurve)
 
         let shrunk = CGRect(x: 0, y: 0, width: 50, height: 25)
-        LoomHostedLayersPlan.syncLayer(motion, element: element, bounds: shrunk, previousSize: grown.size, scale: 1, space: LoomRasterSpace.sRGB, theme: .light) { zeroCurve }
+        LoomHostedLayersPlan.syncLayer(motion, element: element.slot, bounds: shrunk, previousSize: grown.size, scale: 1, space: LoomRasterSpace.sRGB, theme: .light) { zeroCurve }
         XCTAssertEqual(motion.resizes.count, 3)
         XCTAssertEqual(motion.resizes[2].0, shrunk.size)
         XCTAssertNil(motion.resizes[2].1)

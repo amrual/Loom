@@ -38,12 +38,12 @@ final class HitPosePortableTests: XCTestCase {
         XCTAssertNotEqual(leaf.hitFlags & Host.hitPosed, 0)
         XCTAssertNotEqual(root.hitFlags & Host.hitPosedBelow, 0)
         XCTAssertNotEqual(box.hitFlags & Host.hitMovedChild, 0)
-        XCTAssertFalse(Host.escapesFrame(box))
+        XCTAssertEqual(box.hitFlags & Host.hitEscapes, 0)
 
         Host.poses["leaf"] = LoomTransform3D.identity.translatedBy(x: 100, y: 0, z: 0)
         Host.notePose(leaf, true)
-        XCTAssertTrue(Host.escapesFrame(box))
-        XCTAssertFalse(Host.escapesFrame(root))
+        XCTAssertNotEqual(box.hitFlags & Host.hitEscapes, 0)
+        XCTAssertEqual(root.hitFlags & Host.hitEscapes, 0)
         Host.notePose(leaf, false)
         XCTAssertEqual(leaf.hitFlags & Host.hitPosed, 0)
     }

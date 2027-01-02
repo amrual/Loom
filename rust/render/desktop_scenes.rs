@@ -1750,6 +1750,23 @@ ZStack(alignment: .topLeading) {{
     }
 
     #[cfg(feature = "capture")]
+    #[test]
+    fn particle_glyphs_and_rain_draw_in_the_scene_buffer() {
+        let _guard = exclusive();
+        text::tests::install_bundled();
+        let ink = |shot: &PanelShot| shot.scene().2.chunks_exact(4).filter(|pixel| pixel[0] > 40).count();
+        let [dot, star, full, circle] = [".", "*", "#", "●"].map(|glyph| {
+            let particles = format!(r#"Particles3D(count: 1, area: 0.1, life: 60, size: 3, lit: false, glyphs: "{glyph}")"#);
+            ink(&PanelShot::open(&in_scene(&particles)))
+        });
+        assert!(dot > 50 && star > dot * 2 && full > star && circle > dot, "{dot} {star} {full} {circle}");
+        let rain = in_scene("Light(.ambient, intensity: 1); weather.Rain(intensity: 0.5)");
+        let shot = PanelShot::open(&format!("import weather from \"loom:weather\"\n{rain}"));
+        assert!(ink(&shot) > 100);
+        assert!(shot.bytes() > 200 * 200 * 4);
+    }
+
+    #[cfg(feature = "capture")]
     fn in_panel(views: &str, look: &str) -> String {
         format!("Panel3D(.texture, width: 2) {{ {views} }}.frame(width: 100, height: 100){look}")
     }
@@ -1864,6 +1881,40 @@ ZStack(alignment: .topLeading) {{
         for (x, y, red) in [(64, 82, 255), (100, 100, 255), (134, 118, 255), (84, 118, 0), (116, 82, 0)] {
             assert_eq!(shot.pixel(x, y)[0], red, "{x} {y}");
         }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_still_ascii_scene_repeats_real_glyphs_and_returns_to_plain_pixels() {
+        let _guard = exclusive();
+        text::install(text::tests::bundled());
+        let mut shot = PanelShot::open(r##"
+            state effect = true
+            on clear() { effect = false }
+            ZStack(alignment: .topLeading) {
+                Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), paused: true) {
+                    Mesh(.box).size([12, 12, 1]).material(.unlit("#ff0000"))
+                }.ascii(effect, cell: [12, 16], ramp: "#", edges: false, crisp: true).frame(width: 117, height: 79)
+            }.fillWidth().fillHeight()
+        "##);
+        let (width, height, image) = shot.scene();
+        assert_eq!((width, height, image.len()), (117, 79, 117 * 79 * 4));
+        assert!(!shot.moving());
+        let mut coverage = std::collections::BTreeSet::new();
+        for row in image.as_chunks::<4>().0.chunks_exact(width).take(16) {
+            for (pixel, next) in row[..12].iter().zip(&row[12..]) {
+                assert_eq!(pixel[0], next[0]);
+                assert_eq!(pixel[3], 255);
+                coverage.insert(pixel[0]);
+            }
+        }
+        assert!(coverage.len() > 2);
+        shot.send("clear", 0.05);
+        shot.draw(0.05);
+        let plain = shot.scene().2;
+        assert!(plain != image);
+        assert_eq!(&plain[..4], &[255, 0, 0, 255]);
+        assert!(!shot.moving());
     }
 
     #[cfg(feature = "capture")]

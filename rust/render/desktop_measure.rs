@@ -71,7 +71,16 @@ pub(super) fn page_text(host: &loom_bridge::Hosted, instance: u32, width: f64, s
                 request.text.push('\u{200b}');
             }
             let unknown = |_: &str, _: &str| Err(super::Error::Resource);
-            let laid = desktop_rows::lay(paragraphs, flow, &request, theme, None, |_| Err(super::Error::Resource), unknown);
+            let laid = desktop_rows::measure(
+                paragraphs,
+                flow,
+                &request,
+                theme,
+                None,
+                |_| Err(super::Error::Resource),
+                unknown,
+                page.is_some() && !empty,
+            );
             let mut laid = laid.ok()?;
             let size = if let Some(quotes) = &laid.quotes {
                 quotes.size
@@ -247,7 +256,16 @@ pub(super) fn page_field(item: TextItem<'_>, width: f64, session: &Session<'_>, 
     let height = measuring(|paragraphs, theme| {
         requested(session, item.instance, props, item.text.to_owned(), Value::Null, place(width), |request| {
             let unknown = |_: &str, _: &str| Err(super::Error::Resource);
-            let laid = desktop_rows::lay(paragraphs, Flow::Drawn, &request, theme, Some(lines), |_| Err(super::Error::Resource), unknown);
+            let laid = desktop_rows::measure(
+                paragraphs,
+                Flow::Drawn,
+                &request,
+                theme,
+                Some(lines),
+                |_| Err(super::Error::Resource),
+                unknown,
+                false,
+            );
             laid.ok().map(|laid| laid.rows.len().max(1) as f64 * laid.grid.advance())
         }).ok()?
     })?;

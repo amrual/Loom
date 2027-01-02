@@ -47,12 +47,15 @@ pub(crate) struct Picture<'a> {
     scale: Point,
     spots: Vec<Spot>,
     is_whole: bool,
+    all_whole: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Mixed {
     rows: [Option<usize>; 2],
     lines: [Vec<Colors>; 2],
+    level_row: Option<(usize, i64, usize)>,
+    levels: Vec<Level>,
 }
 
 impl<'a> Picture<'a> {
@@ -68,16 +71,17 @@ impl<'a> Picture<'a> {
         };
         let scale = [look.image.width as f64 / look.size[0], look.image.height as f64 / look.size[1]];
         let area = coverage.area();
-        let mut result = Self { look, inverse, coverage, area, scale, spots: Vec::new(), is_whole: false };
+        let mut result =
+            Self { look, inverse, coverage, area, scale, spots: Vec::new(), is_whole: false, all_whole: false };
         if inverse.is_upright() {
             let spot = |column: i64| {
                 let at = result.place(inverse.center(column, 0)[0], 0);
                 Spot::new(at, look.image.width, look.is_nearest)
             };
             result.spots = result.area.columns.clone().map(spot).collect();
-            result.is_whole = look.tint.is_none()
-                && result.spots.iter().all(|spot| spot.blend == 0.0)
-                && result.spots.windows(2).all(|pair| pair[1].first == pair[0].first + 1);
+            result.all_whole = look.tint.is_none() && result.spots.iter().all(|spot| spot.blend == 0.0);
+            result.is_whole =
+                result.all_whole && result.spots.windows(2).all(|pair| pair[1].first == pair[0].first + 1);
         }
         result
     }
@@ -98,13 +102,26 @@ impl<'a> Picture<'a> {
 
     pub fn paint(&self, state: &mut Mixed, row: i64, first: i64, out: &mut [Level]) {
         let (image, runs) = (&self.look.image, self.coverage.row(row));
+        if runs.is_empty() {
+            return;
+        }
         if !self.inverse.is_upright() {
             return over_runs(out, first, runs, |index| self.turned(first + index as i64, row));
         }
         let down = Spot::new(self.place(self.inverse.center(0, row)[1], 1), image.height, self.look.is_nearest);
         let spots = &self.spots[(first - self.area.columns.start) as usize..][..out.len()];
-        if self.is_whole && down.blend == 0.0 && !spots.is_empty() {
-            return over_levels(out, first, runs, &image.row(down.first)[spots[0].first..]);
+        if self.all_whole && down.blend == 0.0 && !spots.is_empty() {
+            if self.is_whole {
+                return over_levels(out, first, runs, &image.row(down.first)[spots[0].first..]);
+            }
+            let key = (down.first, first, out.len());
+            if state.level_row != Some(key) {
+                let row_levels = image.row(down.first);
+                state.levels.clear();
+                state.levels.extend(spots.iter().map(|spot| row_levels[spot.first]));
+                state.level_row = Some(key);
+            }
+            return over_levels(out, first, runs, &state.levels);
         }
         for row in [down.first, down.second] {
             if state.rows[row % 2] != Some(row) {
@@ -322,7 +339,7 @@ impl Canvas {
         } else {
             Vec::new()
         };
-        let across_f32: Vec<f32> = if gradient.spread == Spread::Conic && by_parts {
+        let across_f32: Vec<f32> = if matches!(gradient.spread, Spread::Conic | Spread::Radial) && by_parts {
             across.iter().map(|&x| x as f32).collect()
         } else {
             Vec::new()
@@ -383,17 +400,18 @@ impl Canvas {
                         );
                     }
                     Spread::Radial => {
-                        if safe_across && down.abs() < 1e100 {
-                            let down_sq = down * down;
-                            over_table(out, value, &table, precomputed, all_opaque, Some(lut), |at| {
-                                let a = row_across[at];
-                                step((a * a + down_sq).sqrt())
-                            });
-                        } else {
-                            over_table(out, value, &table, precomputed, all_opaque, Some(lut), |at| {
-                                step(row_across[at].hypot(down))
-                            });
-                        }
+                        crate::canvas::over_table_radial(
+                            out,
+                            value,
+                            &table,
+                            precomputed,
+                            all_opaque,
+                            Some(lut),
+                            &across_f32[base..base + out.len()],
+                            row_across,
+                            down,
+                            safe_across,
+                        );
                     }
                     Spread::Conic => {
                         let turn_turns = (turn * (1.0 / (2.0 * PI))).rem_euclid(1.0) as f32;
@@ -1051,6 +1069,139 @@ mod tests {
             got.fill_gradient_masked(&gradient, &inverse, &cov, &mask);
             want.fill_gradient(&gradient, &inverse, combined.clone());
             assert_eq!(got.bytes(), want.bytes(), "gradient masked mismatch for {spread:?}");
+        }
+    }
+
+    #[test]
+    fn whole_picture_fast_path_matches_float_path_across_edges() {
+        let (sw, sh) = (37usize, 29usize);
+        let mut src = vec![0u8; sw * sh * 4];
+        let mut rng = TestRng(0xfeed_face_cafe_0001);
+        for (i, px) in src.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let a = match i % 11 {
+                0 => 0u8,
+                1 | 2 | 3 => 255u8,
+                _ => (1 + (rng.u64() % 254)) as u8,
+            };
+            let c = |v: u64| (v % (u64::from(a) + 1)) as u8;
+            *px = [c(rng.u64()), c(rng.u64()), c(rng.u64()), a];
+        }
+        let image = Image::new(&src, sw, sh, sw * 4).unwrap();
+        let bg: Vec<u8> = (0..80 * 64 * 4).map(|i| ((i * 31 + 17) % 251) as u8).collect();
+        let cases: &[(Place, [f64; 2], bool, Option<[f32; 4]>, f64, Area)] = &[
+            (
+                Place { a: -1.0, b: 0.0, c: 0.0, d: 1.0, tx: 37.0, ty: 0.0 },
+                [37.0, 29.0],
+                false,
+                None,
+                0.0,
+                Area { columns: 0..37, rows: 0..29 },
+            ),
+            (
+                Place { a: -1.0, b: 0.0, c: 0.0, d: -1.0, tx: 37.0, ty: 29.0 },
+                [37.0, 29.0],
+                false,
+                None,
+                6.5,
+                Area { columns: -5..45, rows: -4..35 },
+            ),
+            (
+                Place { a: 0.5, b: 0.0, c: 0.0, d: 0.5, tx: 0.0, ty: 0.0 },
+                [37.0, 29.0],
+                true,
+                None,
+                8.0,
+                Area { columns: 0..80, rows: 0..64 },
+            ),
+            (
+                Place { a: 2.0, b: 0.0, c: 0.0, d: 2.0, tx: 1.0, ty: 0.0 },
+                [37.0, 29.0],
+                true,
+                None,
+                0.0,
+                Area { columns: 0..24, rows: 0..18 },
+            ),
+            (
+                Place { a: 0.37, b: 0.0, c: 0.0, d: 0.43, tx: -3.0, ty: -2.0 },
+                [37.0, 29.0],
+                true,
+                None,
+                5.25,
+                Area { columns: 0..72, rows: 0..56 },
+            ),
+            (
+                Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: -8.0, ty: -6.0 },
+                [37.0, 29.0],
+                false,
+                None,
+                4.0,
+                Area { columns: 0..53, rows: 0..41 },
+            ),
+            (
+                Place { a: -1.0, b: 0.0, c: 0.0, d: 1.0, tx: 37.0, ty: 0.0 },
+                [37.0, 29.0],
+                true,
+                Some([0.9, 0.2, 0.3, 0.8]),
+                3.0,
+                Area { columns: 0..37, rows: 0..29 },
+            ),
+            (
+                Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: f64::NAN, ty: 0.0 },
+                [37.0, 29.0],
+                true,
+                None,
+                0.0,
+                Area { columns: 0..16, rows: 0..12 },
+            ),
+            (
+                Place { a: f64::INFINITY, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 },
+                [37.0, 29.0],
+                true,
+                None,
+                0.0,
+                Area { columns: 0..16, rows: 0..12 },
+            ),
+            (
+                Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 },
+                [0.0, 29.0],
+                true,
+                None,
+                0.0,
+                Area { columns: 0..16, rows: 0..12 },
+            ),
+            (
+                Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 },
+                [f64::NAN, 29.0],
+                true,
+                None,
+                0.0,
+                Area { columns: 0..16, rows: 0..12 },
+            ),
+        ];
+        for (idx, (inverse, size, is_nearest, tint, radius, area)) in cases.iter().enumerate() {
+            let look = Look { image, corner: [0.0, 0.0], size: *size, is_nearest: *is_nearest, tint: *tint };
+            let frame = Round {
+                middle: [size[0] * 0.5, size[1] * 0.5],
+                size: *size,
+                radius: *radius,
+                corners: [true, idx % 2 == 0, true, idx % 3 != 0],
+                unit: 1.0,
+                continuous: idx % 2 == 0,
+            };
+            let w = (area.columns.end - area.columns.start) as usize;
+            let h = (area.rows.end - area.rows.start) as usize;
+            let mut got = Canvas::new(area.columns.start, area.rows.start, w, h).unwrap();
+            let mut want = Canvas::new(area.columns.start, area.rows.start, w, h).unwrap();
+            if idx % 2 == 0 {
+                let slice: Vec<u8> = bg.iter().copied().cycle().take(w * h * 4).collect();
+                got.replace_bytes(&slice);
+                want.replace_bytes(&slice);
+            }
+            let pic = Picture::new(&look, area, inverse, &frame, None);
+            got.change_with(pic.area(), 4, |state, row, first, line| pic.paint(state, row, first, line));
+            let slow = Picture { is_whole: false, all_whole: false, ..Picture::new(&look, area, inverse, &frame, None) };
+            want.change_with(slow.area(), 4, |state, row, first, line| slow.paint(state, row, first, line));
+            assert_eq!(got.bytes(), want.bytes(), "whole picture mismatch on case {idx}");
         }
     }
 }

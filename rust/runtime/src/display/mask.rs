@@ -17,6 +17,7 @@ pub enum MaskOperand {
         name: Arc<str>,
         slice: Option<Arc<str>>,
         asset_scale: Option<f64>,
+        flip_owner: bool,
         fallback: Option<MaskKind>,
     },
     Sweep {

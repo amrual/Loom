@@ -24,35 +24,6 @@ pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Optio
     Some(())
 }
 
-fn mount(s: &Snapshot<'_, '_>, at: usize, out: &mut Writer) -> Option<()> {
-    let items = s.session.instances();
-    let mut steps = Vec::new();
-    let mut index = at;
-    while let Some(parent) = items[index].parent {
-        steps.push(index);
-        index = parent as usize;
-    }
-    out.u32(items[index].node.0)?;
-    out.count(steps.len())?;
-    for index in steps.into_iter().rev() {
-        let item = &items[index];
-        out.u32(item.node.0)?;
-        if let Some(key) = item.row_key {
-            out.u32(u32::MAX)?;
-            out.value(s.session.values(), key, 0)?;
-        } else {
-            let parent = item.parent? as usize;
-            out.count(
-                items[parent + 1..index]
-                    .iter()
-                    .filter(|sibling| sibling.parent == item.parent && sibling.node == item.node)
-                    .count(),
-            )?;
-        }
-    }
-    Some(())
-}
-
 pub(super) fn source(s: &Snapshot<'_, '_>, name: &str, mounted: bool, out: &mut Writer) -> Option<()> {
     let found = rt::find_source(s, name)?;
     write_route(s, found.instance as usize, found.frame, mounted, out)?;
@@ -75,7 +46,7 @@ fn write_route(s: &Snapshot<'_, '_>, at: usize, frame: Frame, mounted: bool, out
     }
     out.floats(&[frame.x, frame.y, frame.width, frame.height])?;
     if mounted {
-        mount(s, at, out)?;
+        out.u64(items[at].identity.0)?;
     }
     Some(())
 }

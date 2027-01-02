@@ -1,6 +1,7 @@
-use super::{motion_tests::test_document, pointer_tests::{Host, Pointer, at}};
+use super::{stage::Stage, motion_tests::test_document, pointer_tests::{Host, Pointer, at}};
 use loom_runtime::{
-    controls::{Point, batch::{Input as Touch, PagerInput}, wheel::Phase},
+    controls::{Point, actions::Tap, batch::{Input as Touch, PagerInput, TimedInput}, wheel::Phase},
+    identity::InstanceId,
     layout::{box_model::Size, page::PageLayout, request::{Aim, ScrollRequest}, style::flag, tree::{Kind, Tree}},
     model::{Frame, SlotId, Trust},
     page::Scroll,
@@ -91,6 +92,11 @@ impl Pointer {
         let layout = self.page.snapshot().unwrap().layout;
         let (_, index, y) = layout.held_row_in_view(layout.element(scroll as usize).unwrap(), 0.).unwrap();
         (index, y)
+    }
+
+    fn identity(&self, name: &str) -> InstanceId {
+        let (layout, scroll) = (self.page.snapshot().unwrap().layout, self.named(name));
+        layout.identity(layout.element(scroll as usize).unwrap())
     }
 
     fn hold_at(&mut self, scroll: u32, key: i64, offset: f64) {
@@ -254,6 +260,157 @@ fn a_hold_on_one_scroll_view_leaves_the_other_free() {
     assert_eq!(holds(&view), [false, false]);
     view.hold_at(view.page.scroll_instance(None).unwrap(), 1, 50.);
     assert_eq!(holds(&view), [true, false]);
+}
+
+fn column() -> Pointer {
+    let mut view = Pointer::sized(r#"
+        state rows = []
+        ScrollView { List(spacing: 0) { for r in rows key r { Rect().frame(width: 200, height: 40).id("r" + str(r)) } }.padding(top: 10) }.fillWidth().fillHeight().id("list")
+    "#, 200., 200.);
+    view.write_rows(&[("rows", 1..31)]);
+    view.move_to("list", 210.);
+    view
+}
+
+#[test]
+fn a_held_row_stays_in_place_when_rows_above_it_go_and_rows_come_in_below() {
+    let mut view = column();
+    assert_eq!(view.drawn("r7").y, 40.);
+    view.hold_at(view.named("list"), 7, 60.);
+    for rows in [5..31, 5..61] {
+        view.write_rows(&[("rows", rows)]);
+        assert_eq!((view.offset("list").y, view.drawn("r7").y), (30., 60.));
+    }
+}
+
+#[test]
+fn a_held_row_that_cannot_reach_its_place_is_held_where_it_came_to_rest() {
+    for (key, end) in [(29, 1010.), (2, 0.)] {
+        let mut view = column();
+        view.hold_at(view.named("list"), key, 90.);
+        view.step(&[], &[]);
+        assert_eq!(view.offset("list").y, end);
+        if key == 2 {
+            assert_eq!(view.drawn("r2").y, 50.);
+            view.write_rows(&[("rows", -9..31)]);
+            assert_eq!((view.offset("list").y, view.drawn("r2").y), (400., 50.));
+        }
+    }
+}
+
+#[test]
+fn a_hold_on_a_row_that_is_not_there_moves_nothing() {
+    let mut view = column();
+    view.hold_at(view.named("list"), 31, 0.);
+    view.step(&[], &[]);
+    assert_eq!(view.offset("list").y, 210.);
+}
+
+#[test]
+fn a_held_row_is_looked_for_in_every_list_of_its_scroll_view_and_in_no_other() {
+    let source = r#"
+        HStack(alignment: .top, spacing: 0) {
+            ScrollView { List(spacing: 0) { for r in range(20) key r { Rect().frame(width: 60, height: 40) } } }.frame(width: 60, height: 200).id("other")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Rect().frame(width: 60, height: 30)
+                    List(spacing: 0) { for r in range(5) key r { Rect().frame(width: 60, height: 20) } }.padding(top: 8)
+                    ScrollView(.horizontal) { HList(spacing: 0) { for r in range(20, 25) key r { Rect().frame(width: 60, height: 20) } } }.frame(width: 60, height: 20)
+                    HList(spacing: 0) { for r in range(50, 52) key r { Rect().frame(width: 30, height: 20) } }.frame(width: 60, height: 20)
+                    ScrollView(.horizontal) { List(spacing: 0) { for r in range(30, 35) key r { Rect().frame(width: 60, height: 20) } } }.frame(width: 60, height: 100)
+                    List(spacing: 0) { for r in range(10, 20) key r { Rect().frame(width: 60, height: 40) } }.padding(top: 3)
+                }.padding(top: 7)
+            }.frame(width: 60, height: 200).id("own")
+            List(spacing: 0) { for r in range(40, 43) key r { Rect().frame(width: 60, height: 20) } }.frame(width: 60)
+        }
+    "#;
+    for (name, key, offset) in [("own", 3, 105.), ("other", 3, 120.), ("own", 12, 368.), ("own", 22, 9.), ("own", 41, 9.), ("own", 51, 9.)] {
+        let mut view = Pointer::sized(source, 200., 200.);
+        view.move_to(name, 9.);
+        view.hold_at(view.named(name), key, 0.);
+        view.step(&[], &[]);
+        assert_eq!(view.offset(name).y, offset, "{name} {key}");
+    }
+}
+
+fn growing() -> Pointer {
+    Pointer::sized(r#"
+        state first = 0
+        ScrollView { List(spacing: 0) { for row in range(first, 40) key row { Rect().frame(width: 50, height: 20) } } }.frame(height: 100).id("list")
+    "#, 100., 100.)
+}
+
+#[test]
+fn a_row_held_once_is_let_go_after_one_update() {
+    let mut view = growing();
+    let list = view.named("list");
+    view.page.hold_row(Some(list), Some(Input::Int(0)), 0., true).unwrap();
+    for (first, offset) in [(-3, 60.), (-6, 0.)] {
+        view.write(&[("first", Input::Int(first))]);
+        assert_eq!(view.offset("list").y, offset);
+        view.move_to("list", 0.);
+    }
+}
+
+fn jump_to_200(view: &mut Pointer, list: InstanceId) {
+    let curve = [0., 0., 1., 1.].map(Input::Double);
+    let jump = [Input::Double(200.), Input::Double(0.4), Input::Double(1.), Input::List(&curve), Input::Null];
+    assert_eq!(super::navigation::fly(1, &mut view.page, list, &jump), Some(vec![1]));
+}
+
+#[test]
+fn a_scroll_by_the_user_or_the_app_lets_the_held_row_go() {
+    type Way = fn(&mut Pointer, InstanceId);
+    let ways: [(&str, Way, [f64; 2]); 8] = [
+        ("nothing", |_, _| (), [80., 140.]),
+        ("wheel", |view, _| view.roll(at(10., 50.)), [280., 340.]),
+        ("wheel with new rows", |view, _| {
+            let rows = Event::Set(SlotId(view.slot("first") as u32), Input::Int(-3));
+            let event = Touch::Wheel { point: at(10., 50.), dx: 0., dy: -120., phase: Phase::Began, momentum: Phase::None, precise: true, modifiers: 0, inverted: false };
+            let time = view.surface.now;
+            view.page.step_inputs(&[rows], &[TimedInput { time, event }], view.surface, &mut Host, |_, _, _| Tap::default()).unwrap();
+        }, [260., 260.]),
+        ("step", |view, list| view.page.scroll_by_key(list, 120., false).unwrap(), [200., 260.]),
+        ("glide", |view, list| view.page.scroll_by_key(list, 120., true).unwrap(), [200., 260.]),
+        ("jump", jump_to_200, [200., 260.]),
+        ("the same jump twice", |view, list| {
+            jump_to_200(view, list);
+            view.hold_at(view.named("list"), 4, 0.);
+            jump_to_200(view, list);
+        }, [200., 260.]),
+        ("stop", |view, list| {
+            view.page.interrupt_scroll(list, false).unwrap();
+            view.move_to("list", 95.);
+        }, [95., 155.]),
+    ];
+    for (way, scroll, places) in ways {
+        let mut view = growing();
+        let list = view.named("list");
+        view.hold_at(list, 4, 0.);
+        view.step(&[], &[]);
+        assert_eq!(view.offset("list").y, 80., "{way}");
+        let id = view.identity("list");
+        scroll(&mut view, id);
+        for _ in 0..3 {
+            view.surface.now += 1.;
+            view.step(&[], &[]);
+        }
+        let moved = view.offset("list").y;
+        view.write(&[("first", Input::Int(-3))]);
+        assert_eq!([moved, view.offset("list").y], places, "{way}");
+    }
+}
+
+#[test]
+fn a_scroll_lets_go_only_of_the_row_its_own_list_holds() {
+    for (name, places) in [("a", [480., 400.]), ("b", [400., 480.])] {
+        let mut view = two_lists();
+        view.hold_at(view.named("a"), 1, 50.);
+        view.hold_at(view.named("b"), 101, 0.);
+        view.page.scroll_by_key(view.identity(name), 80., false).unwrap();
+        view.write_rows(&[("rowsA", -9..31), ("rowsB", 91..131)]);
+        assert_eq!(["a", "b"].map(|name| view.offset(name).y), places, "{name}");
+    }
 }
 
 #[test]
@@ -714,6 +871,31 @@ fn a_revealed_row_starts_the_gap_under_the_top_inset() {
 }
 
 #[test]
+fn a_manual_step_on_the_folder_strip_starts_where_the_tabs_are_drawn() {
+    for animated in [true, false] {
+        let mut view = Pointer::sized(r#"
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) { for i in range(10) { Rect().frame(width: 80, height: 36) } }
+            }.frame(width: 180, height: 36).id("folderStrip")
+        "#, 180., 36.);
+        let request = |aim, animated| ScrollRequest { id: "folderStrip".into(), aim, animated, duration: None };
+        view.page.request_scroll(request(Aim::Offset(400.), true));
+        view.step(&[], &[]);
+        view.surface.now += 0.06;
+        view.step(&[], &[]);
+        let shown = view.offset("folderStrip").x;
+        assert!(shown > 20. && shown < 380., "{shown}");
+        view.page.request_scroll(request(Aim::By(-20.), animated));
+        view.step(&[], &[]);
+        let expected = if animated { 380. } else { shown - 20. };
+        if !animated { assert_eq!(view.offset("folderStrip").x, expected); }
+        view.surface.now += 1.;
+        view.step(&[], &[]);
+        assert_eq!(view.offset("folderStrip").x, expected);
+    }
+}
+
+#[test]
 fn far_rows_are_let_go_except_the_nearest_ones_with_a_scrolled_strip() {
     for moves_strips in [false, true] {
         let mut view = Pointer::sized(r#"
@@ -941,6 +1123,29 @@ fn only_the_alternative_that_fits_appears() {
 }
 
 #[test]
+fn a_nearest_request_keeps_the_chosen_event_on_screen_during_a_page_step() {
+    use loom_runtime::layout::request::Anchor;
+    for (distance, end) in [(-20., 80.), (-100., 100.), (100., 100.)] {
+        let mut view = Pointer::sized(r#"
+            ScrollView { VStack(spacing: 0) {
+                Rect().frame(height: 140)
+                Rect().frame(height: 20).id("event")
+                Rect().frame(height: 200)
+            } }.id("history")
+        "#, 240., 100.);
+        view.move_to("history", 100.);
+        view.page.scroll_by_key(view.identity("history"), distance, true).unwrap();
+        view.step(&[], &[]);
+        assert_eq!(view.offset("history").y, 100.);
+        view.page.request_scroll(ScrollRequest { id: "event".into(), aim: Aim::Anchor(Anchor::Nearest, 0.), animated: false, duration: None });
+        view.step(&[], &[]);
+        view.surface.now += 1.;
+        view.step(&[], &[]);
+        assert_eq!(view.offset("history").y, end, "step {distance}");
+    }
+}
+
+#[test]
 fn an_instant_scroll_puts_an_unbuilt_row_where_it_was_asked() {
     use loom_runtime::layout::request::Anchor;
     let source = |sticky| format!(r#"
@@ -1063,4 +1268,282 @@ fn newly_realized_rows_publish_their_geometry() {
     let seen = view.numbers("seen");
     assert!(seen.contains(&150));
     assert!(seen.iter().any(|&id| id != 150));
+}
+
+#[test]
+fn lazy_loop_handlers_precede_their_rows() {
+    let mut view = Pointer::sized(r#"
+        state rows = [1, 2]
+        state shown = true
+        state log = []
+        component Rows() { for row in rows key row {
+            Text(row).onAppear { log.append(row + " in") }.onDisappear { log.append(row + " out") }
+        } }
+        ScrollView { List { if shown {
+            Rows().onAppear { log.append("in") }.onDisappear { log.append("out") }
+        } } }
+    "#, 100., 200.);
+    assert_eq!(view.read("log"), "[in, 1 in, 2 in]");
+    view.write_rows(&[("rows", 1..4)]);
+    assert_eq!(view.read("log"), "[in, 1 in, 2 in, 3 in]");
+    view.write(&[("shown", Input::Bool(false))]);
+    assert_eq!(view.read("log"), "[in, 1 in, 2 in, 3 in, out, 1 out, 2 out, 3 out]");
+}
+
+#[test]
+fn leaving_lazy_rows_and_their_conditional_children_report_the_original_item() {
+    let mut view = Pointer::sized(r#"
+        state items = map(range(200), i => ["id": i])
+        state playing = 3
+        state shown = []
+        state gone = []
+        state stopped = []
+        ScrollView { List { for it in items key it.id { VStack(spacing: 0) {
+            Rect().frame(height: 40).onAppear { shown.append(it.id) }.onDisappear { gone.append(it.id) }
+            if playing == it.id { Rect().frame(height: 4).onDisappear { stopped.append(it.id) } }
+        } } } }.id("feed")
+    "#, 100., 200.);
+    let mut first = view.numbers("shown");
+    assert!(first.contains(&3));
+    let scroll = Scroll { instance: view.named("feed"), distance: 4000. };
+    view.step(&[Event::Set(SlotId(view.slot("playing") as u32), Input::Null)], &[scroll]);
+    assert!(view.numbers("shown").len() > first.len());
+    let mut gone = view.numbers("gone");
+    first.sort_unstable();
+    gone.sort_unstable();
+    assert_eq!(gone, first);
+    assert_eq!(view.numbers("stopped"), [3]);
+}
+
+#[test]
+fn eager_and_lazy_rows_leave_in_document_order() {
+    for (name, value, kept) in [("shown", Input::Bool(false), 0), ("rows", Input::List(&[Input::Int(3)]), 3)] {
+        let mut view = Pointer::sized(r#"
+            state rows = [1, 2, 3, 4, 5, 6]
+            state shown = true
+            state gone = []
+            VStack { if shown {
+                for row in rows key row { Text("a").onDisappear { gone.append("a" + row) } }
+                ScrollView { List { for row in rows key row { Text("b").onDisappear { gone.append("b" + row) } } } }.frame(height: 200)
+                for row in rows key row { Text("c").onDisappear { gone.append("c" + row) } }
+            } }
+        "#, 100., 600.);
+        view.write(&[(name, value)]);
+        let rows = ["a", "b", "c"].into_iter().flat_map(|prefix| {
+            (1..=6).filter(|&i| i != kept).map(move |i| format!("{prefix}{i}"))
+        }).collect::<Vec<_>>();
+        assert_eq!(view.read("gone"), format!("[{}]", rows.join(", ")), "{name}");
+    }
+}
+
+const CHAT: &str = r#"
+    import scroll
+    state rows = map(range(300), i => ["id": i + 1])
+    VStack(spacing: 0) {
+        ScrollView(anchor: .bottom) {
+            List { for r in rows key r.id { Text("Row \(r.id)").frame(height: 30).fillWidth().id("r-\(r.id)") } }
+        }.grow().id("s")
+    }
+    on add() { rows.append(["id": count(rows) + 1]); scroll.to("s", "bottom", false) }
+    on top() { scroll.to("s", "top", false) }
+    on row(id, anchor) { scroll.to("r-\(id)", anchor, false) }
+    on offset(y) { scroll.toOffset("s", y, false) }
+    on shifted(id, shift) { scroll.to("r-\(id)", "top", false, shift) }
+    on by(delta) { scroll.by("s", delta, false) }
+"#;
+
+fn scroll_page(source: &str) -> Stage {
+    let mut page = Stage::open_document(source, super::motion_tests::compiled(source), 0);
+    page.size = [400., 600.];
+    page.draw(1., &[]);
+    page.draw(1., &[]);
+    page
+}
+
+fn handle(page: &mut Stage, name: &str, args: &[Input<'_>]) {
+    use Input::{Double, Int, List, Text};
+    page.ask(&[Text("send"), Double(page.time), List(&[Int(1), Text(name), List(args)])]);
+    page.draw(page.time + 0.01, &[]);
+}
+
+fn maximum(page: &Stage) -> f64 {
+    let scroll = page.element("s");
+    page.page(|live| live.page.snapshot().unwrap().layout.layout.tree.max_offset(scroll))
+}
+
+#[test]
+fn scroll_to_edges_after_appending_a_row() {
+    let mut page = scroll_page(CHAT);
+    page.scroll("s", 1000.);
+    page.draw(2., &[]);
+    assert!(!page.sticks("s"));
+    handle(&mut page, "add", &[]);
+    assert_eq!(page.offset("s"), maximum(&page));
+    assert!(page.sticks("s"));
+    page.instance("r-301");
+    handle(&mut page, "top", &[]);
+    assert_eq!(page.offset("s"), 0.);
+    handle(&mut page, "offset", &[Input::Int(450)]);
+    assert_eq!(page.offset("s"), 450.);
+}
+
+#[test]
+fn scroll_to_rows_inside_content_insets() {
+    let mut page = scroll_page(&CHAT.replace(".grow()", ".contentInsets(top: 100, bottom: 50).grow()"));
+    for (row, anchor, offset) in [
+        (50, "top", 49. * 30.),
+        (100, "bottom", 100. + 100. * 30. + 50. - 600.),
+        (150, "center", 149. * 30. - (600. - 150. - 30.) / 2.),
+    ] {
+        handle(&mut page, "row", &[Input::Int(row), Input::Text(anchor)]);
+        assert_eq!(page.offset("s"), offset, "{anchor}");
+    }
+}
+
+#[test]
+fn scroll_to_unbuilt_rows_and_keep_a_visible_row_in_place() {
+    let mut page = scroll_page(CHAT);
+    assert!(page.page(|live| live.page.named_instance("r-5")).is_none());
+    for (row, anchor, offset) in [
+        (5, "top", 120.),
+        (100, "center", 99. * 30. - (600. - 30.) / 2.),
+        (150, "bottom", 150. * 30. - 600.),
+        (148, "", 150. * 30. - 600.),
+    ] {
+        handle(&mut page, "row", &[Input::Int(row), Input::Text(anchor)]);
+        assert_eq!(page.offset("s"), offset, "{anchor}");
+    }
+}
+
+#[test]
+fn scroll_to_shifted_rows_and_clamp_relative_moves() {
+    use Input::Int;
+    let mut page = scroll_page(CHAT);
+    assert!(page.page(|live| live.page.named_instance("r-50")).is_none());
+    handle(&mut page, "shifted", &[Int(50), Int(-10)]);
+    assert_eq!(page.offset("s"), 49. * 30. - 10.);
+    handle(&mut page, "shifted", &[Int(1), Int(-10)]);
+    assert_eq!(page.offset("s"), 0.);
+    for (delta, offset) in [(75, 75.), (-50, 25.), (100000, maximum(&page))] {
+        handle(&mut page, "by", &[Int(delta)]);
+        assert_eq!(page.offset("s"), offset, "{delta}");
+    }
+}
+
+#[test]
+fn scroll_to_unknown_id_does_nothing() {
+    let mut page = scroll_page(CHAT);
+    let before = page.offset("s");
+    handle(&mut page, "row", &[Input::Int(9999), Input::Text("top")]);
+    assert_eq!(page.offset("s"), before);
+}
+
+fn built_rows(page: &Stage) -> usize {
+    page.page(|live| {
+        let shown = live.page.snapshot().unwrap();
+        let tree = &shown.layout.layout.tree;
+        let mut lists = shown.session.instances().iter().enumerate()
+            .filter(|(_, item)| shown.session.lazy_rows(item.identity).is_some())
+            .map(|(at, _)| tree.children(shown.layout.element(at).unwrap()).len());
+        lists.next().unwrap() + lists.sum::<usize>()
+    })
+}
+
+fn top_of(page: &Stage, name: &str) -> f64 {
+    let at = page.instance(name);
+    page.page(|live| live.page.inspected_frame(at).unwrap().y)
+}
+
+#[test]
+fn scroll_to_rows_after_replacing_and_growing_the_list() {
+    let mut page = scroll_page(r#"
+        import scroll
+        state rows = [["id": 1, "h": 2600], ["id": 28, "h": 400]]
+        ScrollView {
+            List(spacing: 0) { for r in rows key r.id { Rect().frame(height: r.h).fillWidth().id("r-\(r.id)") } }
+        }.fillWidth().fillHeight().id("s")
+        on row(id) { scroll.to("r-\(id)", "top", false) }
+        on replace() { rows = [["id": 2, "h": 2600], ["id": 29, "h": 400]] }
+        on grow() { rows = map(range(300), i => ["id": i + 100, "h": 40]) }
+    "#);
+    assert!(page.page(|live| live.page.named_instance("r-28")).is_none());
+    handle(&mut page, "row", &[Input::Int(28)]);
+    page.instance("r-28");
+    assert_eq!(page.offset("s"), maximum(&page));
+    for (name, id) in [("replace", 2), ("grow", 250)] {
+        page.ask(&[Input::Text("send"), Input::Double(page.time), Input::List(&[Input::Int(1), Input::Text(name), Input::List(&[])])]);
+        handle(&mut page, "row", &[Input::Int(id)]);
+        if id == 2 {
+            page.instance("r-2");
+            assert_eq!(page.offset("s"), 0.);
+        } else {
+            assert_eq!(top_of(&page, "r-250"), top_of(&page, "s"));
+            assert!(built_rows(&page) < 80);
+        }
+    }
+}
+
+#[test]
+fn scroll_to_a_message_in_an_unbuilt_day() {
+    let mut page = scroll_page(r#"
+        import scroll
+        state days = map(range(80), d => ["id": d, "messages": map(range(5), m => ["id": d * 5 + m])])
+        ScrollView {
+            List(spacing: 0) {
+                for day in days key day.id {
+                    VStack(spacing: 0) {
+                        Text("Day \(day.id)").frame(height: 20).fillWidth()
+                        for m in day.messages key m.id { Rect().frame(height: 40).fillWidth().id("m-\(m.id)") }
+                    }
+                }
+            }
+        }.fillWidth().fillHeight().id("s")
+        on show(id) { scroll.to("m-\(id)", "top", false) }
+    "#);
+    assert!(page.page(|live| live.page.named_instance("m-302")).is_none());
+    handle(&mut page, "show", &[Input::Int(302)]);
+    assert_eq!(page.offset("s"), 60. * 220. + 20. + 2. * 40.);
+    assert_eq!(top_of(&page, "m-302"), top_of(&page, "s"));
+}
+
+#[test]
+fn scroll_to_a_tile_in_an_unbuilt_strip() {
+    let mut page = scroll_page(r#"
+        import scroll
+        state shelves = map(range(80), s => ["id": s, "books": map(range(60), b => ["id": s * 100 + b])])
+        ScrollView {
+            List(spacing: 0) {
+                for shelf in shelves key shelf.id {
+                    ScrollView(.horizontal) {
+                        List(.horizontal, spacing: 0) { for b in shelf.books key b.id { Rect().frame(width: 60, height: 40).id("b-\(b.id)") } }
+                    }.frame(height: 40).fillWidth().id("shelf-\(shelf.id)")
+                }
+            }
+        }.fillWidth().fillHeight().id("s")
+        on show(id) { scroll.to("b-\(id)", "leading", false) }
+    "#);
+    handle(&mut page, "show", &[Input::Int(7030)]);
+    assert_eq!(page.offset("shelf-70"), 30. * 60.);
+    page.instance("b-7030");
+}
+
+#[test]
+fn scroll_to_an_unchosen_alternative_builds_only_one_row() {
+    let mut page = scroll_page(r#"
+        import scroll
+        ScrollView {
+            List(spacing: 0) {
+                for row in range(400) key row {
+                    ViewThatFits {
+                        Rect().frame(height: 40).fillWidth()
+                        Rect().frame(height: 40).fillWidth().id("spare")
+                    }
+                }
+            }
+        }.fillWidth().fillHeight()
+        on show() { scroll.to("spare", "top", false) }
+    "#);
+    let created = built_rows(&page);
+    handle(&mut page, "show", &[]);
+    assert_eq!(built_rows(&page), created + 1);
 }

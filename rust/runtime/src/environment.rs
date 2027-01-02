@@ -122,6 +122,7 @@ impl Translations {
 #[derive(Default)]
 pub struct Environment<'a> {
     pub eager_rows: bool,
+    pub still: bool,
     pub root_without: &'static [u16],
     pub(crate) element_limit: Option<usize>,
     pub(crate) palette: HashMap<String, crate::display::Rgba>,

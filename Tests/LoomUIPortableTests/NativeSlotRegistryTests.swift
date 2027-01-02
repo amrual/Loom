@@ -12,7 +12,7 @@ final class NativeSlotRegistryTests: XCTestCase {
         var onPlacement: (() -> Void)?
         var isDark: Bool?
 
-        override func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+        override func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
             isDark = theme.isDark
             onUpdate?(self)
         }
@@ -85,7 +85,7 @@ final class NativeSlotRegistryTests: XCTestCase {
         var replace: (() -> Void)?
         let registry = LoomNativeSlotRegistry(host: parent, factory: { element, change in
             let control = HostedControl(child)
-            if element === first {
+            if element.image == first.style.image {
                 replace = { change(.null) }
             } else if removeFirst {
                 control.onUpdate = { control in
@@ -123,8 +123,8 @@ final class NativeSlotRegistryTests: XCTestCase {
         weak var host: LoomHost?
         var source = ""
         func attached(to host: LoomHost?) { self.host = host }
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
-            source = element.style.image
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
+            source = element.image
             nativeContent.frame.size = size
         }
     }
@@ -135,11 +135,11 @@ final class NativeSlotRegistryTests: XCTestCase {
         let element = try XCTUnwrap(runtime.root.children.first)
         let artwork = Artwork(), host = Host()
         let factory: LoomHostedLayerFactory = { $0.kind == .media ? artwork : nil }
-        let layer = try XCTUnwrap(factory(element))
+        let layer = try XCTUnwrap(factory(element.slot))
         let size = CGSize(width: 48, height: 24)
         let space = try XCTUnwrap(LoomColorSpace(name: LoomColorSpace.sRGB))
         layer.mount(in: host)
-        layer.update(element, size: size, scale: 2, space: space, theme: .light)
+        layer.update(element.slot, size: size, scale: 2, space: space, theme: .light)
         let content: LoomNativeContentProvider = artwork
         XCTAssertTrue(layer.mountLayer === content.nativeContent)
         XCTAssertTrue(artwork.host === host)
@@ -168,11 +168,11 @@ final class NativeSlotRegistryTests: XCTestCase {
         let parent = Host(), child = Host(), theme = LoomTheme.light
         let slot = LoomViewSlot(child)
         var updates: [String] = []
-        slot.onUpdate = { updates.append($0.style.image) }
+        slot.onUpdate = { updates.append($0.image) }
         var creations = 0, attachments = 0
         var changed: ((Value) -> Void)?
         let registry = LoomNativeSlotRegistry(host: parent, factory: { element, callback in
-            XCTAssertTrue(element === first)
+            XCTAssertEqual(element.id, first.style.id)
             creations += 1
             changed = callback
             return slot
@@ -242,7 +242,7 @@ final class NativeSlotRegistryTests: XCTestCase {
         var updates = [0, 0]
         let registry = LoomNativeSlotRegistry(host: host, factory: { element, _ in
             let control = HostedControl(Host())
-            control.onUpdate = { _ in updates[element === elements[0] ? 0 : 1] += 1 }
+            control.onUpdate = { _ in updates[element.kind == .media ? 0 : 1] += 1 }
             return control
         }, attach: { _, child in (child as? Host).map(host.addSubview) }, onChange: { _, _ in })
         func mount(_ frame: CGRect, _ theme: LoomTheme) -> [Int] {

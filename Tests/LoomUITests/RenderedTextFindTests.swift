@@ -33,36 +33,6 @@ final class RenderedTextFindTests: XCTestCase {
         try view("VStack(alignment: .leading) { \(source) }")
     }
 
-    private func assertFind(_ view: LoomMacPageView, _ expected: [String: Int], segments: [String]? = nil, source: String? = nil, limit: Int = 262_144, omitted: UInt8 = 0, truncated: Bool = false, file: StaticString = #filePath, line: UInt = #line) throws {
-        let page = try XCTUnwrap(view.session.handle)
-        _ = view.readElements()
-        var leaves = try XCTUnwrap(page.observe([.string("findTexts"), .list([]), .bool(true)]))
-        var ink: [Value] = []
-        while let key = leaves.integer(8) {
-            let text = try XCTUnwrap(view.read.elements[UInt64(truncatingIfNeeded: key)])
-            ink.append(view.text.foundInk(text.storedStyle, font: text.effectiveFont, foreground: text.effectiveForeground, size: text.frame.size, revealed: false))
-        }
-        var shown = try XCTUnwrap(page.observe([.string("findGlyphs"), .null, .int(limit), .list(ink)]))
-        let generation = try XCTUnwrap(shown.count())
-        XCTAssertEqual(shown.byte(), omitted, file: file, line: line)
-        let parts = try (0..<XCTUnwrap(shown.count())).map { _ in (try XCTUnwrap(shown.count()), try XCTUnwrap(shown.text())) }
-        if let segments { XCTAssertEqual(parts.map(\.1), segments, file: file, line: line) }
-        if truncated {
-            XCTAssertLessThan(parts.reduce(0) { $0 + $1.1.utf16.count }, 33, file: file, line: line)
-            XCTAssertTrue(parts.allSatisfy { !$0.1.contains("hidden") }, file: file, line: line)
-        }
-        for (query, count) in expected {
-            var matches = try XCTUnwrap(page.observe([.string("findMatches"), .int(generation), .string(query)]))
-            var ranges: [NSRange] = []
-            while let index = matches.count() {
-                let start = try XCTUnwrap(matches.count()), length = try XCTUnwrap(matches.count())
-                ranges.append(NSRange(location: parts[index].0 + start, length: length))
-            }
-            XCTAssertEqual(ranges.count, count, query, file: file, line: line)
-            if let source, count == 1 { XCTAssertEqual(ranges.first, (source as NSString).range(of: query), file: file, line: line) }
-        }
-    }
-
     func testLigaturesCombiningMarksAndWrappedRanges() throws {
         let view = try text("Text(\"office é 😀 first second third fourth\").font(size: 18).frame(width: 115).selectable()")
         try assertFind(view, ["f": 4, "é": 1, "😀": 1, "first second third": 1])
@@ -223,5 +193,35 @@ final class RenderedTextFindTests: XCTestCase {
         Text(spans: [["text": "ab"], ["text": "cd", "color": "#ff0000"]]).selectable()
         """)
         try assertFind(styled, [:], segments: ["ab"], limit: 2, omitted: 4)
+    }
+}
+func assertFind(_ view: LoomMacPageView, _ expected: [String: Int], segments: [String]? = nil, lastStart: Int? = nil, source: String? = nil, limit: Int = 262_144, omitted: UInt8 = 0, truncated: Bool = false, file: StaticString = #filePath, line: UInt = #line) throws {
+    let page = try XCTUnwrap(view.session.handle)
+    _ = view.readElements()
+    var leaves = try XCTUnwrap(page.observe([.string("findTexts"), .list([]), .bool(true)]))
+    var ink: [Value] = []
+    while let key = leaves.integer(8) {
+        let text = try XCTUnwrap(view.read.elements[UInt64(truncatingIfNeeded: key)])
+        ink.append(view.text.foundInk(text.storedStyle, font: text.effectiveFont, foreground: text.effectiveForeground, size: text.frame.size, revealed: false))
+    }
+    var shown = try XCTUnwrap(page.observe([.string("findGlyphs"), .null, .int(limit), .list(ink)]))
+    let generation = try XCTUnwrap(shown.count())
+    XCTAssertEqual(shown.byte(), omitted, file: file, line: line)
+    let parts = try (0..<XCTUnwrap(shown.count())).map { _ in (try XCTUnwrap(shown.count()), try XCTUnwrap(shown.text())) }
+    if let segments { XCTAssertEqual(parts.map(\.1), segments, file: file, line: line) }
+    if let lastStart { XCTAssertEqual(parts.last?.0, lastStart, file: file, line: line) }
+    if truncated {
+        XCTAssertLessThan(parts.reduce(0) { $0 + $1.1.utf16.count }, 33, file: file, line: line)
+        XCTAssertTrue(parts.allSatisfy { !$0.1.contains("hidden") }, file: file, line: line)
+    }
+    for (query, count) in expected {
+        var matches = try XCTUnwrap(page.observe([.string("findMatches"), .int(generation), .string(query)]))
+        var ranges: [NSRange] = []
+        while let index = matches.count() {
+            let start = try XCTUnwrap(matches.count()), length = try XCTUnwrap(matches.count())
+            ranges.append(NSRange(location: parts[index].0 + start, length: length))
+        }
+        XCTAssertEqual(ranges.count, count, query, file: file, line: line)
+        if let source, count == 1 { XCTAssertEqual(ranges.first, (source as NSString).range(of: query), file: file, line: line) }
     }
 }

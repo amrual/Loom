@@ -70,6 +70,18 @@ pub struct ShapedText {
 }
 
 impl ShapedText {
+    pub(super) fn unshaped(rows: &[Row]) -> Result<Self, Error> {
+        if rows.len() > super::MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        Ok(Self {
+            handle: 0,
+            rows: rows.len(),
+            truncated: rows.iter().any(|row| row.cut.is_some()),
+            owner: PhantomData,
+        })
+    }
+
     pub fn prepare(
         source: &str,
         base: Face<'_>,

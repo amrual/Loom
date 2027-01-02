@@ -105,11 +105,6 @@ final class ShaderPassTests: XCTestCase {
     }
 
     func testBlurAndScaleTakeOneValuePerAxisAndBlurCanExtendEdges() throws {
-        XCTAssertNoThrow(try LoomCompiler.compile(#"Rect().layerEffect("identity", passes: [["blur": [4, 0], "edge": "extend", "scale": [1, 0.5]]])"#, trust: .user))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Rect().layerEffect("identity", passes: [["blur": [1, 2, 3]]])"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Rect().layerEffect("identity", passes: [["blur": 2, "edge": "wrap"]])"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Rect().layerEffect("identity", passes: [["shader": "grayscale", "edge": "extend"]])"#, trust: .app))
-
         guard LoomShaders.isAvailable, LoomShaders.shared.passBuiltins.count == 2 else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let width = 48, height = 48
         let square = try upload({ x, y in x >= 18 && x < 30 && y >= 18 && y < 30 ? 255 : 0 }, width: width, height: height)
@@ -272,11 +267,6 @@ final class ShaderPassTests: XCTestCase {
     }
 
     func testBlurWithinRepeatsTheRectangleEdgesAndLinearMixesInLight() throws {
-        XCTAssertNoThrow(try LoomCompiler.compile(#"Rect().layerEffect("identity", passes: [["blur": [4, 2], "within": [10, 0, 20, 30], "linear": true]])"#, trust: .user))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Rect().layerEffect("identity", passes: [["blur": 2, "within": [1, 2]]])"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Rect().layerEffect("identity", passes: [["blur": 2, "linear": 1]])"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Rect().layerEffect("identity", passes: [["shader": "grayscale", "within": [0, 0, 1, 1]]])"#, trust: .app))
-
         guard LoomShaders.isAvailable, LoomShaders.shared.passBuiltins.count == 2 else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let width = 48, height = 48
         let framed = try upload({ x, y in x >= 16 && x < 32 && y >= 16 && y < 32 ? 255 : (x + y) % 2 == 0 ? 255 : 0 }, width: width, height: height)

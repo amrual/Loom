@@ -159,6 +159,24 @@ fn the_width_chooses_how_many_panes_are_shown() {
 }
 
 #[test]
+fn resizing_then_hiding_the_list_clears_automatic_collapse() {
+    let mut scene = Scene::new(1000.);
+    scene.split.set_range(Mode::Dual, Proportion { min: 650., max: 1250. });
+    triple(&mut scene);
+    for (width, hidden, mode, automatic) in [
+        (1000., false, Mode::Dual, false),
+        (1400., false, Mode::Triple, false),
+        (500., false, Mode::Minimized, true),
+        (500., true, Mode::Single, false),
+    ] {
+        scene.host.size.width = width;
+        scene.host.hides_list = hidden;
+        scene.layout();
+        assert_eq!((scene.split.mode(), scene.split.is_automatic()), (mode, automatic));
+    }
+}
+
+#[test]
 fn a_collapse_by_width_is_reported_once_and_undone_with_the_width() {
     assert_eq!(next(500., Mode::Dual, |_| {}).1, Some(true));
     assert_eq!(next(500., Mode::Minimized, |_| {}).1, None);

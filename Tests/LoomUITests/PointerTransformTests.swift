@@ -92,7 +92,7 @@ final class PointerTransformTests: XCTestCase {
         }.frame(width: 200, height: 120).id("card")
         """
         let view = try rustView(source, size: CGSize(width: 200, height: 120))
-        view.media = { element, _ in element.style.image == "probe" ? probe : nil }
+        view.media = { element, _ in element.image == "probe" ? probe : nil }
         let clock = view.frameClock
         clock.useManualTime(period: 1.0 / 120)
         view.updateNow()
@@ -152,7 +152,7 @@ final class PointerTransformTests: XCTestCase {
         """
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
-        view.media = { element, _ in element.style.image == "probe" ? probe : nil }
+        view.media = { element, _ in element.image == "probe" ? probe : nil }
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
@@ -171,7 +171,7 @@ final class PointerTransformTests: XCTestCase {
             let view = NSView()
             var radius: CGFloat = 20
             var followsAncestorTransforms: Bool { true }
-            func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+            func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
                 view.wantsLayer = true
                 view.layer?.cornerRadius = radius
                 view.layer?.masksToBounds = true
@@ -190,7 +190,7 @@ final class PointerTransformTests: XCTestCase {
             probe.radius = radius
             let document = try Document(data: LoomCompiler.compile(source).encoded())
             let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
-            view.media = { element, _ in element.style.image == "probe" ? probe : nil }
+            view.media = { element, _ in element.image == "probe" ? probe : nil }
             let window = makeWindow(view)
             view.updateNow()
             let probeLayer = try XCTUnwrap(probe.view.layer)

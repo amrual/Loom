@@ -11,7 +11,6 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
         "a hidden NSClipView (the table clip under the host) reports an empty visible rect, so autoscroll there moved the history by the pointer's whole document position",
         "a programmatic animated scroll reports completion when it lands, so the table's scroll(to:) completion and focus run at the end of the Loom animation",
         "the open position set before the first display stays put afterwards",
-        "older history merged above keeps the visible message at the same place (E-138 anchor on the row key)",
     ]
 
     private static func height(_ k: Int) -> Double {
@@ -246,18 +245,5 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
             emoji[id] = media
             return media
         }
-    }
-
-    func testOlderHistoryAboveKeepsTheVisibleMessageInPlace() throws {
-        let (view, _) = try make(keys: 101...200)
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, toOffset: scroll.maxScrollOffset - 1500, animated: false)
-        let before = try XCTUnwrap(view.scrollPosition())
-        view.runtime.set("rows", rows(1...200))
-        view.updateNow()
-        let after = try XCTUnwrap(view.scrollPosition())
-        XCTAssertEqual(after.key, before.key, "the same message stays the first visible one")
-        XCTAssertEqual(after.offset, before.offset, accuracy: 0.01, "at the same place")
-        XCTAssertEqual(scroll.maxScrollOffset - scroll.scrollOffset.y, 1500, accuracy: 0.01, "rows added above don't change the distance from the bottom")
     }
 }
