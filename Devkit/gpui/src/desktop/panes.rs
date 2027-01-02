@@ -1156,6 +1156,7 @@ mod tests {
         static KINDS: RefCell<Vec<(u64, u8)>> = RefCell::default();
         static HITS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static ASKED_HITS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
+        static ON_HIT: Cell<Option<u64>> = const { Cell::new(None) };
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static PLANES: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
@@ -1180,6 +1181,12 @@ mod tests {
                 }
             }
             if about[0] == 8 {
+                if let Some(page) = ON_HIT.take() {
+                    let hide = [Input::Int(loom_bridge::commands::SET), Input::Int(3), Input::Bool(false)];
+                    assert!(loom_bridge::command_page(page, &[Input::Text("send"), Input::Double(0.), Input::List(&hide), Input::Bool(false)]).is_some());
+                    let surface = [Input::Int(200), Input::Int(100), Input::Double(0.), Input::Int(1), Input::Int(1), Input::Int(0), Input::Int(0), Input::Int(0)];
+                    assert!(loom_bridge::command_page(page, &[Input::Text("render"), Input::List(&surface), Input::List(&[])]).is_some());
+                }
                 if let Some(answer) = HITS.with_borrow(|hits| hits.iter().find(|(at, _)| *at == host).map(|(_, answer)| answer.clone())) {
                     loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
                 }
@@ -2799,6 +2806,94 @@ mod tests {
         let (taken, asked) = heard(&[0], &[1]);
         assert_eq!(taken, PAGE_HEARS);
         assert!(asked.iter().all(|(host, _)| *host == 7));
+    }
+
+    fn photo_stage(page_source: &str, test: impl FnOnce(&mut VisualTestContext, [u64; 2]) + 'static) {
+        let documents = [format!("{HEARS}{page_source}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
+        two(move |cx, _, _| {
+            let pages = [page_of(7, &documents[0]), page_of(8, &documents[1])];
+            HELD.set(vec![(7, "photo", pages[1])]);
+            KINDS.set(vec![(7, 18)]);
+            HITS.set(vec![(7, vec![1])]);
+            open_pages(cx, &[(7, pages[0])]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            draw(cx, window);
+            ASKED_HITS.take();
+            test(&mut VisualTestContext::from_window(window, cx), pages);
+            HELD.take();
+            KINDS.take();
+            HITS.take();
+            assert!(pages.into_iter().rev().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    fn taps_of(page: u64) -> String {
+        loom_bridge::with_page_snapshot(page, |page| format!("{:?}", page.session.state()[0])).unwrap()
+    }
+
+    #[test]
+    fn a_held_page_keeps_the_press_it_took_without_being_asked_again() {
+        photo_stage(SCROLLS, |cx, [page, photo]| {
+            let before = [page, photo].map(taps_of);
+            cx.simulate_mouse_down(point(px(100.), px(50.)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            let asked = ASKED_HITS.take().len();
+            assert!(asked > 0);
+            HITS.set(vec![(7, vec![0])]);
+            cx.simulate_mouse_move(point(px(101.), px(50.)), Some(MouseButton::Left), Default::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            assert_eq!(ASKED_HITS.take(), []);
+            cx.simulate_mouse_up(point(px(101.), px(50.)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            assert_eq!(taps_of(page), before[0]);
+            assert_ne!(taps_of(photo), before[1]);
+        });
+    }
+
+    #[test]
+    fn a_held_page_is_asked_anew_at_every_event_and_not_while_the_pointer_rests() {
+        photo_stage(SCROLLS, |cx, [page, photo]| {
+            let click = |cx: &mut VisualTestContext| {
+                cx.simulate_click(point(px(100.), px(50.)), Default::default());
+                cx.run_until_parked();
+            };
+            click(cx);
+            let tapped = [page, photo].map(taps_of);
+            ASKED_HITS.take();
+            HITS.set(vec![(7, vec![0])]);
+            click(cx);
+            assert_ne!(taps_of(page), tapped[0]);
+            assert_eq!(taps_of(photo), tapped[1]);
+            HITS.set(vec![(7, vec![1])]);
+            cx.simulate_mouse_move(point(px(100.), px(50.)), None, Default::default());
+            cx.run_until_parked();
+            assert_eq!(ASKED_HITS.take().len(), 1);
+            for _ in 0..3 {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                cx.run_until_parked();
+            }
+            assert_eq!(ASKED_HITS.take(), []);
+        });
+    }
+
+    const HIDES: &str = "state shown = true\nScrollView { VStack(spacing: 0) { ZStack { if shown { Media(\"photo\").fillWidth().fillHeight() } }.fillWidth().frame(height: 300).onTap { taps = taps + 1 } } }.fillWidth().fillHeight()";
+
+    #[test]
+    fn a_held_page_whose_view_is_gone_when_its_host_has_answered_takes_nothing() {
+        photo_stage(HIDES, |cx, [page, photo]| {
+            let before = [page, photo].map(taps_of);
+            ON_HIT.set(Some(page));
+            cx.simulate_click(point(px(100.), px(50.)), Default::default());
+            cx.run_until_parked();
+            assert!(ON_HIT.get().is_none());
+            assert_eq!(taps_of(photo), before[1]);
+            assert_ne!(taps_of(page), before[0]);
+        });
     }
 
     const PAIR: &str = "state spare = 0\nVStack(spacing: 0) { Media(\"high\").frame(width: 200, height: 50)\nMedia(\"low\").frame(width: 200, height: 50) }";

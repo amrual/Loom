@@ -146,6 +146,13 @@ struct Timer {
     work: Work,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    Pointer,
+    Wheel,
+    Drag,
+}
+
 struct Embedded {
     slot: String,
     passes_through: bool,
@@ -371,6 +378,31 @@ impl Page {
         Some(Held { passes_through, ..held })
     }
 
+    fn hear(&self, at: Point, event: Asks) {
+        if self.0.inner.borrow().is_empty() {
+            return;
+        }
+        let heard = self.0.holder.borrow().heard();
+        let heard = loom_bridge::ask_hits(self.0.id, at, heard, |slot, at| {
+            let held = self.held_in(slot)?;
+            if held.passes_through && let Some(page) = self.held(held.page) {
+                page.hear(at, event);
+            }
+            match event {
+                Asks::Pointer => self.held_at(slot, at),
+                Asks::Wheel => Some(held),
+                Asks::Drag => Some(Held { passes_through: false, ..held }),
+            }
+        }, |held| event == Asks::Pointer || event == Asks::Wheel && !held.passes_through);
+        self.0.holder.borrow_mut().hear(heard);
+    }
+
+    fn forget_heard(&self) {
+        if !self.0.is_inner {
+            self.tree().iter().for_each(|page| page.0.holder.borrow_mut().hear(Vec::new()));
+        }
+    }
+
     fn rests_at(&self, step: &Step) -> bool {
         let at = step.at.map(|at| [at.x, at.y]);
         self.held(step.page).is_some_and(|page| page.0.hands.pointer.get() == at)
@@ -444,6 +476,10 @@ impl Page {
             shown.extend(page.render_inner());
             let name = if self.0.is_inner { format!("\u{1f}{}:{}", self.0.id, slot.name) } else { slot.name.clone() };
             shown.push((name, page));
+        }
+        let settles = self.0.holder.borrow().settles();
+        if let Some(at) = settles {
+            self.hear(at, Asks::Pointer);
         }
         let under = self.0.holder.borrow().under();
         let mut steps = self.0.holder.borrow_mut().settle(|slot, at| self.held_at(slot, at));

@@ -45,6 +45,46 @@ pub struct Held {
 const HIT: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heard {
+    page: u64,
+    at: Point,
+    takes: bool,
+}
+
+fn under(page: u64, at: Point) -> Option<(Vec<(String, InstanceId, bool, Point)>, bool)> {
+    with(page, |page| {
+        let targets = pointer::targets(page, at, None, &[])?;
+        if targets.bar.is_some() { return None; }
+        let mut under = Vec::new();
+        let is_whole = pointer::inner_at(page, targets.children, |name, slot, local| {
+            under.push((name.to_owned(), slot.id, slot.blocks, local));
+            Some(None)
+        }).is_some();
+        Some((under, is_whole))
+    })
+}
+
+fn lets(held: Held, at: Point) -> Option<bool> {
+    Some(!held.passes_through || pointer::takes_pointer(held.page, at.x, at.y, 0)?)
+}
+
+pub fn ask_hits(page: u64, at: Point, mut heard: Vec<Heard>, inner: impl Fn(&str, Point) -> Option<Held>, stops: impl Fn(Held) -> bool) -> Vec<Heard> {
+    for (name, _, blocks, local) in under(page, at).map(|(under, _)| under).unwrap_or_default() {
+        if let Some(held) = inner(&name, local) && lets(held, local) == Some(true) {
+            let takes = !held.asks || heard.iter().find(|told| told.page == held.page && told.at == local).map_or_else(|| {
+                let told = [&[HIT][..], &local.x.to_le_bytes(), &local.y.to_le_bytes(), name.as_bytes()].concat();
+                let takes = crate::ask_children(page, told).as_deref() == Some(&[1]);
+                heard.push(Heard { page: held.page, at: local, takes });
+                takes
+            }, |told| told.takes);
+            if takes && stops(held) { break; }
+        }
+        if blocks { break; }
+    }
+    heard
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ground {
     Taken,
     Free,
@@ -112,6 +152,7 @@ pub struct Holder {
     keys_to: Option<u64>,
     gesture: wheel::Gesture,
     drag: drops::Drag,
+    heard: Vec<Heard>,
 }
 
 fn with<T>(page: u64, work: impl FnOnce(&mut Page<'static>) -> Option<T>) -> Option<T> {
@@ -153,7 +194,7 @@ pub fn holds_slot(page: u64, name: &str) -> bool {
 
 impl Holder {
     pub fn new(page: u64) -> Self {
-        Self { page, at: Point::default(), rests: false, under: None, press: None, began: Point::default(), right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default() }
+        Self { page, at: Point::default(), rests: false, under: None, press: None, began: Point::default(), right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default(), heard: Vec::new() }
     }
 
     pub fn under(&self) -> Option<u64> {
@@ -358,19 +399,11 @@ impl Holder {
     }
 
     fn pick(&self, at: Point, mut inner: impl FnMut(&str, Point) -> Option<Held>) -> Option<Option<(Inner, Point)>> {
-        let mut under = Vec::new();
-        let is_whole = with(self.page, |page| {
-            let targets = pointer::targets(page, at, None, &[])?;
-            if targets.bar.is_some() { return None; }
-            Some(pointer::inner_at(page, targets.children, |name, slot, local| {
-                under.push((name.to_owned(), slot.id, slot.blocks, local));
-                Some(None)
-            }).is_some())
-        })?;
+        let (under, is_whole) = under(self.page, at)?;
         for (name, media, blocks, local) in under {
             if let Some(held) = inner(&name, local)
-                && (!held.passes_through || pointer::takes_pointer(held.page, local.x, local.y, 0)?)
-                && (!held.asks || self.answers(&name, local))
+                && lets(held, local)?
+                && (!held.asks || self.heard.iter().any(|told| told.page == held.page && told.at == local && told.takes))
             {
                 return Some(Some((Inner { page: held.page, media }, local)));
             }
@@ -379,9 +412,20 @@ impl Holder {
         is_whole.then_some(None)
     }
 
-    fn answers(&self, name: &str, at: Point) -> bool {
-        let told = [&[HIT][..], &at.x.to_le_bytes(), &at.y.to_le_bytes(), name.as_bytes()].concat();
-        crate::ask_children(self.page, told).as_deref() == Some(&[1])
+    pub fn heard(&self) -> Vec<Heard> {
+        self.heard.clone()
+    }
+
+    pub fn hear(&mut self, heard: Vec<Heard>) {
+        self.heard = heard;
+    }
+
+    pub fn at(&self) -> Point {
+        self.at
+    }
+
+    pub fn settles(&self) -> Option<Point> {
+        (self.rests && self.press.is_none() && self.right.is_none()).then_some(self.at)
     }
 
     fn enter(&mut self, target: Option<Inner>, at: Point, steps: &mut Vec<Step>) {

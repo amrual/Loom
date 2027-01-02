@@ -1,4 +1,4 @@
-use super::{super::{drops, held_keys}, Input, Page, Point, input::{Reader, point}, running, waiting::Typed};
+use super::{super::{drops, held_keys}, Asks, Input, Page, Point, input::{Reader, point}, running, waiting::Typed};
 
 const FILES: i64 = 1;
 const IMAGE: i64 = 2;
@@ -34,6 +34,8 @@ impl Page {
             return self.give_drop("over", at, dropped, told);
         }
         let [x, y] = at;
+        self.forget_heard();
+        self.hear(Point { x, y }, Asks::Drag);
         let offers = self.0.holder.borrow_mut().drag(Point { x, y }, |slot| self.held_in(slot));
         let taker = offers.into_iter().find(|offer| {
             let at = [offer.at.x, offer.at.y];
