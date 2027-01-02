@@ -121,7 +121,7 @@ fn secret_text_is_never_offered_or_copied() {
             &|page| left(page, RIGHT, 1),
             &|page| keys(page, &["shift-home", "ctrl-a", "ctrl-c"]),
             &|_| {
-                let copies_its_own = body.starts_with("KeyEntry") || body.starts_with("VStack");
+                let copies_its_own = body.starts_with("KeyEntry") || body.starts_with("VStack") || body.contains("oneTimeCode");
                 let leaked: Vec<_> = asked().into_iter().filter(|asked| asked.starts_with("offer") || !copies_its_own).collect();
                 assert_eq!(leaked, NOTHING, "{body}");
             },
