@@ -477,7 +477,6 @@ extension Screen: LoomWordSurface {
             let hosts = sequence(first: view as LoomHostView, next: \.superview).filter { ($0 as? LoomView)?.hostAccessibilityHitTest != nil }
             return hosts.isEmpty ? nil : { point in hosts.allSatisfy { $0.accessibilityHitTest(window.convertPoint(toScreen: point)) != nil } }
         }
-        userScrolled = { [weak self] in self?.hostingView?.userScrolled() }
         holdingScreen = { [weak self] in
             guard let self, let view = self.hostingView else { return nil }
             return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
