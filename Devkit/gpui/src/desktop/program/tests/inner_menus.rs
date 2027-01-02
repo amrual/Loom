@@ -356,3 +356,26 @@ fn the_edit_menu_of_a_scaled_mirrored_or_scrolled_inner_field_opens_under_the_po
         });
     }
 }
+
+#[test]
+fn the_copy_menu_of_a_view_lower_than_itself_stays_whole_in_the_window_and_copies() {
+    let text = r#"VStack(spacing: 0) { Text("Copyable").onLink { }.id("text") }.fillWidth().fillHeight()"#;
+    let heard = Heard::default();
+    take_asked();
+    film(r#"ZStack(alignment: .topLeading) { Media("one").frame(width: 100, height: 18) }.frame(width: 420, height: 260, alignment: .topLeading)"#, [420., 260.], |index, page| {
+        match index {
+            0 => _ = put_inside(page, "one", text, &heard, "one"),
+            1 => right(page, [50., 9.]),
+            2 => {
+                assert_eq!(offered(page), ["Copy"]);
+                let frame = page.with(|page| page.edit_menus().open().map(|menu| menu.frame)).unwrap().unwrap();
+                assert!(frame.x >= 0. && frame.y >= 0. && frame.x + frame.width <= 420. && frame.y + frame.height <= 260. && frame.height > 18., "{frame:?}");
+                take_asked();
+                pick(page, "Copy");
+            }
+            3 => assert_eq!(take_asked(), ["copy Copyable"]),
+            _ => return false,
+        }
+        true
+    });
+}

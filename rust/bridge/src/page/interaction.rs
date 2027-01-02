@@ -8899,15 +8899,18 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         use Input::{Double, Int, Null};
         let id = field_under_a_menu("TextField(\"Name\", text: $name)");
         type_field(id, Typed::Select([0, 0]));
-        let click = Point { x: 40., y: 230. };
-        tell_menu(id, &[Int(30), Null, Double(click.x), Double(click.y), Null]);
-        let covered = crate::with_page_snapshot(id, |s| s.edit_menus[1].unwrap().menu.rows.iter().any(|row| {
-            let frame = row.frame;
-            row.enabled && (frame.x..frame.x + frame.width).contains(&click.x) && (frame.y..frame.y + frame.height).contains(&click.y)
-        })).unwrap();
-        assert!(covered);
-        assert_eq!(release_at(id, click), None);
-        assert!(is_open(id));
+        let mut covered = 0;
+        for y in (15..=235).step_by(10) {
+            let click = Point { x: 40., y: f64::from(y) };
+            tell_menu(id, &[Int(30), Null, Double(click.x), Double(click.y), Null]);
+            covered += crate::with_page_snapshot(id, |s| s.edit_menus[1].unwrap().menu.rows.iter().filter(|row| {
+                let frame = row.frame;
+                row.enabled && (frame.x..frame.x + frame.width).contains(&click.x) && (frame.y..frame.y + frame.height).contains(&click.y)
+            }).count()).unwrap();
+            assert_eq!(release_at(id, click), None, "{y}");
+            assert!(is_open(id), "{y}");
+        }
+        assert!(covered > 0);
         assert_eq!(field_state(id).0, "word");
         assert!(crate::free(id));
     }
