@@ -8166,6 +8166,39 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(held.text == "lab", "as a child")
     }
 
+    func testAFieldAnotherPageFocusesTakesTheKeysFromAFocusedField() throws {
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.declare(LoomLibrary(name: "ui", summary: "", functions: [LoomFunction("focus", ["id"], kind: .action, access: .app, summary: "")]))
+        libraries.implementAction("ui.focus") { args, call in
+            _ = (call.origin as? LoomView)?.focusField(id: args.first?.asString ?? "")
+        }
+        func page(_ body: String, height: CGFloat) throws -> LoomView {
+            let document = try LoomCompiler.compile("import ui\nstate query = \"\"\non appear() { ui.focus(\"query\") }\n\(body)", libraries: libraries)
+            return LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: height), trust: .app)
+        }
+        func type() {
+            sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
+            settle()
+        }
+        for sibling in [false, true] {
+            let composer = try page("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") TextField(text: $query).frame(width: 200, height: 30).id(\"query\") }", height: 80)
+            let search = try page("SearchField(\"Find\", text: $query).id(\"query\")", height: 40)
+            try XCTUnwrap(composer.surface as? Screen).embedded = { $0 == "slot" && !sibling ? search.surface as? Screen : nil }
+            try show(composer)
+            XCTAssertTrue(composer.handle("appear"))
+            XCTAssertNotNil(Desktop.main.lead())
+            settle()
+            type()
+            XCTAssertEqual(composer.runtime.value(of: "query"), .string("lab"), "composer, sibling \(sibling)")
+            if sibling { window.root.addSubview(search) } else { composer.addSubview(search) }
+            XCTAssertTrue(search.handle("appear"))
+            settle()
+            type()
+            XCTAssertEqual(search.runtime.value(of: "query"), .string("lab"), "search, sibling \(sibling)")
+            XCTAssertEqual(composer.runtime.value(of: "query"), .string("lab"), "composer after, sibling \(sibling)")
+        }
+    }
+
     func testAShownChildThatBecomesProtectedNoLongerStandsForARustPage() throws {
         hold(GlassHost.capturing, true) { GlassHost.capturing = $0 }
         let child = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 20, height: 20)"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
