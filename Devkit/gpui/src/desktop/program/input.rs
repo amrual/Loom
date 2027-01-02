@@ -500,7 +500,7 @@ impl Page {
         is_consumed
     }
 
-    fn roll(&self, roll: Roll, at: [f64; 2], by: [f64; 2], phases: [i64; 2], speed: Option<[f64; 2]>, modifiers: u32) -> bool {
+    pub(super) fn roll(&self, roll: Roll, at: [f64; 2], by: [f64; 2], phases: [i64; 2], speed: Option<[f64; 2]>, modifiers: u32) -> bool {
         let give = |page: &Self, at: [f64; 2]| {
             if let Some(speed) = speed {
                 let [x, y] = point(speed);
