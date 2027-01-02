@@ -327,6 +327,10 @@ final class DocumentMenuTests: DocumentMenuCase {
 final class DocumentMenuRowsTests: DocumentMenuCase {
     private func texts(_ level: Int = 0) -> [String] {
         var found: [String] = []
+        guard levels.indices.contains(level) else {
+            XCTFail("no menu level \(level)")
+            return found
+        }
         (levels[level].content as? LoomView)?.runtime.root.forEachDescendant { if $0.kind == .text { found.append($0.style.text) } }
         return found
     }
