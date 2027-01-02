@@ -71,12 +71,13 @@ fn lets(held: Held, at: Point) -> Option<bool> {
 pub fn ask_hits(page: u64, at: Point, mut heard: Vec<Heard>, inner: impl Fn(&str, Point) -> Option<Held>, stops: impl Fn(Held) -> bool) -> Vec<Heard> {
     for (name, _, blocks, local) in under(page, at).map(|(under, _)| under).unwrap_or_default() {
         if let Some(held) = inner(&name, local) && lets(held, local) == Some(true) {
-            let takes = !held.asks || heard.iter().find(|told| told.page == held.page && told.at == local).map_or_else(|| {
+            let known = heard.iter().find(|told| told.page == held.page && told.at == local).map(|told| told.takes);
+            let takes = !held.asks || known.unwrap_or_else(|| {
                 let told = [&[HIT][..], &local.x.to_le_bytes(), &local.y.to_le_bytes(), name.as_bytes()].concat();
                 let takes = crate::ask_children(page, told).as_deref() == Some(&[1]);
                 heard.push(Heard { page: held.page, at: local, takes });
                 takes
-            }, |told| told.takes);
+            });
             if takes && stops(held) { break; }
         }
         if blocks { break; }
