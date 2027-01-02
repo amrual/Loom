@@ -95,6 +95,24 @@ fn a_right_press_on_a_field_that_does_not_type_yet_keeps_its_menu() {
 }
 
 #[test]
+fn a_right_press_on_a_tappable_rect_above_a_search_field_opens_the_menu_of_the_field() {
+    let cover = r##"Rect().fill("#336699").frame(width: 200, height: 100).onTap { emit("button") }"##;
+    let mut seen = Vec::new();
+    for cover in [cover.to_owned(), format!("{cover}.aboveNatives()")] {
+        let source = format!("state text = \"\"\nZStack {{ SearchField(\"Find\").frame(width: 200, height: 100)\n{cover} }}");
+        film(&source, [300., 300.], |index, page| {
+            match index {
+                0 => button(page, MouseButton::Right, 150., 150.),
+                1 => seen.push((!offered(page).is_empty(), page.0.hands.editor().is_some())),
+                _ => return false,
+            }
+            true
+        });
+    }
+    assert_eq!(seen, [(true, true), (false, false)]);
+}
+
+#[test]
 fn a_double_press_on_a_field_under_selectable_text_selects_nothing() {
     for (field, takes) in [(r#"TextField("Name")"#, true), (r#"SearchField("Find")"#, true), (r#"SearchField("Find").disabled(true)"#, false)] {
         let source = format!(r#"ZStack {{
