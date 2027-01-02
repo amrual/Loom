@@ -122,13 +122,6 @@ public extension LoomView {
         scrolling.watched[index].offset = nil
     }
 
-    var observesLiveScroll: Bool { !scrollObservers.live.isEmpty }
-
-    func liveScrolled(_ element: Element, started: Bool, gesture: Bool = true) {
-        if started { releaseHeldPositionForNavigation(element) }
-        notifyGestureObservers(element, started: started, gesture: gesture)
-    }
-
     @_spi(LoomDesktop) var followsScroll: Bool {
         if !scrollReplies.entries.isEmpty { return false }
         if renderedTextState != nil || !mounted.isEmpty || !mountedLayers.isEmpty || !scrollObservers.entries.isEmpty { return true }
