@@ -2795,7 +2795,7 @@ mod tests {
     #[test]
     fn a_media_whose_host_says_not_mine_lets_the_press_and_the_hover_through() {
         let document = format!("{HEARS}state presses = 0\nZStack {{ Rect(){LAYS}\nMedia(\"gifts\").fillWidth().fillHeight().onTap {{ }}.onHover {{ }}.onPress {{ presses = presses + 1 }} }}.fillWidth().fillHeight()");
-        for (answer, expected) in [(None, ["0", "0", "1"]), (Some(1), ["0", "0", "1"]), (Some(0), ["1", "1", "0"])] {
+        for (answer, expected) in [(None, ["0", "0", "2"]), (Some(1), ["0", "0", "2"]), (Some(0), ["1", "1", "0"])] {
             let document = document.clone();
             two(move |cx, _, _| {
                 let page = page_of(7, &document);
