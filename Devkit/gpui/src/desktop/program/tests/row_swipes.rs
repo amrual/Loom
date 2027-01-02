@@ -4,6 +4,7 @@ use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
 const OPTIONS: &str = r#"leading: [["id": "read", "title": "Read"]], trailing: [["id": "pin", "title": "Pin"], ["id": "archive", "title": "Archive", "color": .red]]"#;
 
 fn turn(page: &Page, x: f32, dx: f32, touch_phase: TouchPhase) {
+    window::end_scroll_at_rest(false);
     page.input(PlatformInput::Scroll(ScrollEvent { position: at(x, 25.), delta: ScrollDelta::Pixels(at(dx, 0.)), touch_phase, ..Default::default() }));
 }
 

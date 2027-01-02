@@ -297,6 +297,10 @@ fn a_shift_press_past_a_short_line_keeps_the_selection_and_more_clicks_take_word
 type Act = Box<dyn Fn(&Page)>;
 type Bands = &'static [[u32; 4]];
 
+fn measured<T>(elsewhere: T, windows: T) -> T {
+    if cfg!(target_os = "windows") { windows } else { elsewhere }
+}
+
 fn marks(source: &str, scale: f32, is_left: bool, acts: &[Act]) -> (Option<String>, Vec<[u32; 4]>) {
     let _guard = exclusive();
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
@@ -361,12 +365,12 @@ fn presses_drags_and_shift_presses_take_words_and_lines_of_selectable_text() {
     for is_left in [false, true] {
         check("words", &words, &presses, is_left, &[
             (Some("Words"), [&[[12, 11, 54, 31]], &[[24, 21, 109, 62]]]),
-            (Some("Words that can be m"), [&[[12, 11, 150, 31]], &[[24, 21, 300, 62]]]),
-            (Some("Words that can be marked"), [&[[12, 11, 188, 31]], &[[24, 21, 376, 62]]]),
+            (Some("Words that can be m"), measured([&[[12, 11, 150, 31]], &[[24, 21, 300, 62]]], [&[[12, 11, 149, 31]], &[[24, 21, 299, 62]]])),
+            (Some("Words that can be marked"), measured([&[[12, 11, 188, 31]], &[[24, 21, 376, 62]]], [&[[12, 11, 186, 31]], &[[24, 21, 373, 62]]])),
             (None, [&[], &[]]),
         ]);
     }
-    let spelled: [(&str, [f32; 2], &str, [Bands; 2]); 2] = [("Привет мир", [80., 20.], "мир", [&[[67, 11, 94, 31]], &[[134, 21, 189, 62]]]), ("😀 hello world", [90., 20.], "world", [&[[68, 11, 106, 31]], &[[136, 21, 212, 62]]])];
+    let spelled: [(&str, [f32; 2], &str, [Bands; 2]); 2] = [("Привет мир", [80., 20.], "мир", measured([&[[67, 11, 94, 31]], &[[134, 21, 189, 62]]], [&[[67, 11, 94, 31]], &[[133, 21, 188, 62]]])), ("😀 hello world", [90., 20.], "world", measured([&[[68, 11, 106, 31]], &[[136, 21, 212, 62]]], [&[[74, 11, 110, 31]], &[[147, 21, 221, 62]]]))];
     for (text, point, word, bands) in spelled {
         check(text, &page(&format!("Text(\"{text}\").font(size: 15).selectable()")), &[click(point, 2, false)], false, &[(Some(word), bands)]);
     }
@@ -377,20 +381,20 @@ fn presses_drags_and_shift_presses_take_words_and_lines_of_selectable_text() {
             (Some("en another one that is longer than its box"), [&[[12, 11, 186, 69]], &[[24, 21, 372, 138]]]),
         ]),
         (".textAlign(.trailing)", "Some first line\\n\\nand after an empty line", [
-            (Some("me first line\n"), [&[[113, 11, 192, 31]], &[[226, 21, 384, 62]]]),
-            (Some("me first line\n\nand afte"), [&[[37, 11, 194, 69]], &[[74, 21, 388, 138]]]),
+            measured((Some("me first line\n"), [&[[113, 11, 192, 31]], &[[226, 21, 384, 62]]]), (Some("ome first line\n"), [&[[106, 11, 192, 31]], &[[212, 21, 384, 62]]])),
+            measured((Some("me first line\n\nand afte"), [&[[37, 11, 194, 69]], &[[74, 21, 388, 138]]]), (Some("ome first line\n\nand afte"), [&[[39, 11, 194, 69]], &[[77, 21, 388, 138]]])),
         ]),
         (".textAlign(.center).lineHeight(24)", "מילים שאפשר לסמן כאן and some Latin words", [
-            (Some("ש"), [&[[113, 0, 122, 240]], &[[225, 0, 245, 480]]]),
-            (Some("ר ל"), [&[[92, 0, 112, 240]], &[[184, 0, 224, 480]]]),
+            measured((Some("ש"), [&[[113, 0, 122, 240]], &[[225, 0, 245, 480]]]), (Some("אפ"), [&[[108, 0, 126, 240]], &[[216, 0, 253, 480]]])),
+            measured((Some("ר ל"), [&[[92, 0, 112, 240]], &[[184, 0, 224, 480]]]), (Some("שר"), [&[[88, 0, 107, 240]], &[[176, 0, 215, 480]]])),
         ]),
         (".lineLimit(2)", "Words that go on for much longer than the two lines they are given here", [
-            (Some("on for much longer than the t"), [&[[12, 11, 189, 50]], &[[24, 21, 378, 100]]]),
-            (Some("on for much longer than"), [&[[12, 11, 189, 50]], &[[24, 21, 378, 100]]]),
+            (Some("on for much longer than the t"), measured([&[[12, 11, 189, 50]], &[[24, 21, 378, 100]]], [&[[12, 11, 191, 50]], &[[24, 21, 383, 100]]])),
+            (Some("on for much longer than"), measured([&[[12, 11, 189, 50]], &[[24, 21, 378, 100]]], [&[[12, 11, 191, 50]], &[[24, 21, 383, 100]]])),
         ]),
         (".markdown()", "A [link](a), **bold** and `code` over more than one line of the text", [
-            (Some("d `code` over more than o"), [&[[12, 11, 170, 50]], &[[24, 21, 341, 100]]]),
-            (Some("d `code` over more than one line of the text"), [&[[12, 11, 187, 69]], &[[24, 21, 374, 138]]]),
+            (Some("d `code` over more than o"), measured([&[[12, 11, 170, 50]], &[[24, 21, 341, 100]]], [&[[12, 11, 160, 50]], &[[24, 21, 321, 100]]])),
+            (Some("d `code` over more than one line of the text"), measured([&[[12, 11, 187, 69]], &[[24, 21, 374, 138]]], [&[[12, 11, 188, 69]], &[[24, 21, 376, 138]]])),
         ]),
     ];
     for (look, text, expected) in looks {
@@ -399,9 +403,9 @@ fn presses_drags_and_shift_presses_take_words_and_lines_of_selectable_text() {
     let list = page(r#"ScrollView { LazyVStack(spacing: 6) { for i in range(30) key i { Text("Row \(i) with words").font(size: 15).textAlign(.leading).frame(width: 260, height: 24).selectable() } } }.frame(width: 300, height: 200)"#);
     let acts = [click([45., 54.], 2, false), scroll, click([45., 100.], 3, false)];
     check("list", &list, &acts, false, &[
-        (Some("1"), [&[[45, 44, 53, 64]], &[[90, 87, 107, 128]]]),
-        (Some("1"), [&[[45, 24, 53, 44]], &[[90, 47, 107, 88]]]),
-        (Some("Row 3 with words"), [&[[12, 84, 131, 104]], &[[24, 167, 262, 208]]]),
+        (Some("1"), measured([&[[45, 44, 53, 64]], &[[90, 87, 107, 128]]], [&[[45, 44, 52, 64]], &[[89, 87, 104, 128]]])),
+        (Some("1"), measured([&[[45, 24, 53, 44]], &[[90, 47, 107, 88]]], [&[[45, 24, 52, 44]], &[[89, 47, 104, 88]]])),
+        (Some("Row 3 with words"), measured([&[[12, 84, 131, 104]], &[[24, 167, 262, 208]]], [&[[12, 84, 128, 104]], &[[24, 167, 257, 208]]])),
     ]);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

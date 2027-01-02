@@ -6,7 +6,11 @@ type Act = Box<dyn Fn(&Page)>;
 const SIZE: [f32; 2] = [300., 400.];
 
 fn scrolled(y: f32, delta: ScrollDelta, touch_phase: TouchPhase) -> Act {
-    Box::new(move |page| page.input(PlatformInput::Scroll(ScrollEvent { position: at(150., y), delta, touch_phase, ..Default::default() })))
+    Box::new(move |page| {
+        window::end_scroll_at_rest(false);
+        window::glide_after_lift(true);
+        page.input(PlatformInput::Scroll(ScrollEvent { position: at(150., y), delta, touch_phase, ..Default::default() }))
+    })
 }
 
 fn wheel_at(y: f32, x: f32, dy: f32) -> Act {

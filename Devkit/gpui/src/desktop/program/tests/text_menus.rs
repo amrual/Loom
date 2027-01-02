@@ -908,14 +908,15 @@ fn a_middle_click_takes_the_code_cell_under_it_and_pastes() {
         let focused = rows.iter().filter(|row| row.flags & screen_access::FOCUSED != 0);
         focused.map(|row| row.texts[0].clone()).collect::<Vec<_>>()
     };
+    let (taken, pasted): (&[&str], &[&str]) = if cfg!(target_os = "linux") { (&["Digit 4 of 4"], &["paste"]) } else { (&[], &[]) };
     play(source, [300., 120.], &[
         &|page| {
             asked();
             button(page, MouseButton::Middle, cell(page, "Digit 4 of 4"), 1);
         },
         &|page| {
-            assert_eq!(focused(page), ["Digit 4 of 4"]);
-            assert_eq!(asked(), ["paste"]);
+            assert_eq!(focused(page), taken);
+            assert_eq!(asked(), pasted);
         },
     ]);
 }

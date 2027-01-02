@@ -2284,6 +2284,11 @@ pub(super) fn end_scroll_at_rest(enabled: bool) {
     ENDS_SCROLL_AT_REST.set(Some(enabled));
 }
 
+#[cfg(test)]
+pub(super) fn glide_after_lift(enabled: bool) {
+    GLIDES_AFTER_LIFT.set(Some(enabled));
+}
+
 pub(super) fn stop_fling(keeping_samples: bool) -> bool {
     let interrupted = contact::flight::stop_trackpad();
     let Some(at) = TRACKPAD_FLING.with_borrow_mut(|fling| fling.stop(keeping_samples)) else {
