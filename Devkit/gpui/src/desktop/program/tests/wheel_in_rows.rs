@@ -182,8 +182,8 @@ fn the_window_hears_a_step_of_a_scroll_before_the_page_inside() {
     let heard = one_list(HEARS, &[(0.02, first), (0.02, upper), (0.02, lower), (0.02, upper), (0.02, &|page| lift(page, 100., 20.))]);
     assert_eq!(heard, [
         "window scroll began true", "child window scroll began true", "child view began",
-        "window scroll changed true", "child window scroll changed false", "child view cancelled",
-        "window scroll changed true", "child window scroll changed true", "child view began",
+        "window scroll changed true", "child window scroll changed false", "child view changed",
+        "window scroll changed true", "child window scroll changed true", "child view changed",
         "window scroll ended true", "child window scroll ended true", "child view ended",
     ]);
 }

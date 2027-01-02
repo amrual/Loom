@@ -54,7 +54,7 @@ impl Holder {
             Roll::Momentum | Roll::Lift => true,
         };
         if !goes_on {
-            self.gesture = Gesture::default();
+            self.gesture = Gesture { touches: self.gesture.touches, ..Default::default() };
         }
         let outer = Offer { page: self.page, at };
         match roll {

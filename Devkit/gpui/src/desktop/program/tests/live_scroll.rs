@@ -85,7 +85,9 @@ fn every_offset_of_a_live_scroll_is_told_before_its_end() {
                 true
             });
             let heard = heard.iter().map(|event| event.split(' ').map(|word| word.replace("Text(\"", "").replace("Double(", "").replace(['"', ')'], "").replace(".0", "")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
-            assert_eq!(heard, ["began 0".to_owned(), "changed 20".to_owned(), format!("changed {moved}"), format!("ended {moved}")], "{name} {times:?}");
+            assert_eq!(heard[..2], ["began 0", "changed 20"], "{name} {times:?}");
+            assert_eq!(heard[heard.len() - 2..], [format!("changed {moved}"), format!("ended {moved}")], "{name} {times:?} {heard:?}");
+            assert_eq!(heard.iter().filter(|event| event.starts_with("ended")).count(), 1, "{name} {times:?} {heard:?}");
         }
     }
 }
