@@ -465,3 +465,23 @@ fn a_timer_first_started_while_the_window_is_hidden_runs_only_if_the_page_keeps_
         assert_eq!(heard.take().len(), 1 - unseen.len(), "{meta}");
     }
 }
+
+#[test]
+fn a_move_with_a_held_button_asks_for_a_frame() {
+    use crate::desktop::frame_log::{self, Work};
+    film(r#"Rect().frame(width: 200, height: 100)"#, [200., 100.], |index, page| {
+        match index {
+            0 => hold(page, 20., 20.),
+            1 => {
+                frame_log::system::open(true);
+                frame_log::moving(Work::Retained);
+                page.pointer(0, [21., 20.], 1, 0, 0);
+                let asked = frame_log::total(Work::Redraw);
+                frame_log::system::open(false);
+                assert!(asked > 0, "a held move draws what it changed");
+            }
+            _ => return false,
+        }
+        true
+    });
+}

@@ -4632,6 +4632,102 @@ mod tests {
     }
 
     #[test]
+    fn a_press_that_a_game_captures_does_not_carry_a_bare_window() {
+        for (modifier, carried) in [("", vec![0]), (".onLook { emit(\"look\", dx, dy, locked) }", Vec::new())] {
+            two(|cx, _, _| {
+                super::super::wm::make_borderless(7);
+                let (pages, window) = lock_over(cx, &format!("Rect().fillWidth().fillHeight(){modifier}"), false);
+                window::moves_asked();
+                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(30.)), MouseButton::Left, Default::default());
+                assert_eq!(trial::IS_LOCKED.get(), !modifier.is_empty());
+                assert_eq!(window::moves_asked(), carried, "{modifier}");
+                VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(30.)), MouseButton::Left, Default::default());
+                close_all(cx, window, &pages);
+            });
+        }
+    }
+
+    #[test]
+    fn a_turn_of_a_locked_pointer_goes_to_the_view_it_was_locked_over() {
+        const TURNS: &str = "VStack(spacing: 0) { Rect().frame(width: 200, height: 60).onLook { emit(\"look\", dx, dy, locked) }.onRotate { emit(\"turn\", \"by \\(degrees) at \\(x) \\(y)\") }\n\
+            Rect().frame(width: 200, height: 40).onRotate { emit(\"elsewhere\") } }";
+        for hosted in [false, true] {
+            two(|cx, _, _| {
+                let (pages, window) = lock_over(cx, TURNS, hosted);
+                click_at(cx, window, 30.);
+                assert!(trial::IS_LOCKED.get(), "{hosted}");
+                TOLD.take();
+                for (phase, degrees) in [(0, 4.), (1, -2.)] {
+                    perform(cx, window, || super::super::pinch::turn_for_test(phase, [100., 80.], degrees));
+                }
+                draw(cx, window);
+                let told = TOLD.take().into_iter().flat_map(|(_, told)| told).collect::<Vec<_>>();
+                for turn in ["by 4 at 100 30", "by -2 at 100 30"] {
+                    assert!(told.windows(turn.len()).any(|part| part == turn.as_bytes()), "{hosted} {turn}");
+                }
+                close_all(cx, window, &pages);
+            });
+        }
+    }
+
+    #[test]
+    fn a_locked_pointer_keeps_its_lock_for_other_keys_and_when_it_leaves_the_window() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            click_at(cx, window, 30.);
+            TOLD.take();
+            for key in ["left", "ctrl-left"] {
+                press_key(cx, window, key);
+                draw(cx, window);
+                assert!(trial::IS_LOCKED.get(), "{key}");
+                assert_eq!(emitted(&["key", "look"]), ["key"], "{key}");
+            }
+            let event = gpui::MouseExitEvent { position: point(px(100.), px(30.)), ..Default::default() };
+            VisualTestContext::from_window(window, cx).simulate_event(event);
+            draw(cx, window);
+            assert!(trial::IS_LOCKED.get(), "the pointer left");
+            assert!(looks().is_empty());
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn another_window_takes_no_lock_away_with_its_keys_its_frames_or_its_end() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, false);
+            let page = page_of(9, GAME);
+            loom_host_open_window(9, c"Other".into(), 200., 100., false, false, page);
+            cx.update(window::open_asked);
+            cx.run_until_parked();
+            let other = handle(9).unwrap();
+            click_at(cx, window, 30.);
+            TOLD.take();
+            press_key(cx, other, "escape");
+            draw(cx, other);
+            assert!(trial::IS_LOCKED.get(), "escape in another window");
+            close(cx, other);
+            draw(cx, window);
+            assert!(trial::IS_LOCKED.get(), "another window closed");
+            assert!(looks().is_empty());
+            assert!(loom_bridge::loom_bridge_free(page));
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn a_window_that_loses_the_keys_frees_the_pointer() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+            cx.run_until_parked();
+            trial::take_desk();
+            VisualTestContext::from_window(window, cx).deactivate_window();
+            assert!(!super::super::pointer_lock::loom_pointer_locked(), "a window behind others holds no pointer");
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
     fn a_control_above_the_game_takes_the_click() {
         const COVERED: &str = "ZStack(alignment: .topLeading) { Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }\n\
             Rect().frame(width: 200, height: 40).onTap { emit(\"button\") } }";
@@ -4687,6 +4783,16 @@ mod tests {
             wheel(cx);
             assert_eq!(emitted(&["wheel"]), ["wheel"]);
             assert!(places() == before, "the page under the pointer stands still");
+            press_key(cx, window, "escape");
+            draw(cx, window);
+            for touch_phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Moved] {
+                TOLD.take();
+                let event = gpui::ScrollWheelEvent { position: point(px(100.), px(90.)), delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))), touch_phase, ..Default::default() };
+                VisualTestContext::from_window(window, cx).simulate_event(event);
+                draw(cx, window);
+            }
+            assert!(places() != before, "a freed wheel scrolls the page again");
+            assert!(emitted(&["wheel"]).is_empty());
             close_all(cx, window, &pages);
         });
     }
