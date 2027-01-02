@@ -1633,12 +1633,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if question.first == 1 || question.first == 2 { answerReader(question) }
         if question == [3] { return Array((inputCaptureHint ?? "Press Esc to exit").utf8) }
         if question.first == 6 || question.first == 7 { return located?(question) }
+        if question.first == 8, question.count > 17 {
+            func number(_ at: Int) -> Double { Double(bitPattern: question[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
+            let slot = String(decoding: question.dropFirst(17), as: UTF8.self)
+            guard let view = (inLayers[slot] ?? embedded?(slot))?.hostingView else { return nil }
+            return [view.reachedHit(at: view.convert(CGPoint(x: number(1), y: number(9)), to: nil)) == nil ? 0 : 1]
+        }
         if question.first == 5 { return offered.map { let answer = $0(Array(question.dropFirst())); return [answer.flags] + (answer.cursor.map { [UInt8(CursorName.kind($0)), 0, 0, 0] } ?? []) } }
         guard question.first == 4, question.count == 33, !isAnswering else { return nil }
         isAnswering = true
         defer { isAnswering = false }
         follow(window: Array(question.dropFirst()))
-        var pages: [(slot: String, page: UInt64, passes: Bool)] = [], seated: [String: Screen] = [:], isShielded = painter.leavesOutProtected
+        var pages: [(slot: String, page: UInt64, kind: UInt8)] = [], seated: [String: Screen] = [:], isShielded = painter.leavesOutProtected
         for item in runtime.projectedMedia {
             let slot = Painter.source(item)
             guard !pages.contains(where: { $0.slot == slot }), let child = inLayers[slot] ?? embedded?(slot) else { continue }
@@ -1649,7 +1655,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             _ = child.updateHostedPage(child.size, scale: scale, time: clock.now)
             child.catchFlights()
             child.toldPage = child.hostedPage?.handle
-            if let page = child.toldPage { pages.append((slot, page, child.passesThroughNonInteractive)) }
+            if let page = child.toldPage { pages.append((slot, page, (child.passesThroughNonInteractive ? 3 : 2) | (child.hostingView == nil ? 0 : 16))) }
         }
         (nestedBefore, nested, slotRows) = ([:], seated, slotRows.filter { seated[$0.key] != nil })
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
@@ -1682,7 +1688,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if showsGuarded { isShielded = true }
         if awaitsAnswer { askAgain() }
-        return bytes(UInt32(pages.count)) + pages.flatMap { text($0.slot) + bytes($0.page) + [$0.passes ? 3 : 2] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)] + bytes(UInt32(planes.count)) + planes.flatMap { $0 }
+        return bytes(UInt32(pages.count)) + pages.flatMap { text($0.slot) + bytes($0.page) + [$0.kind] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)] + bytes(UInt32(planes.count)) + planes.flatMap { $0 }
     }
 
     func submitSecret(_ name: String, _ text: String) {

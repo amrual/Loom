@@ -146,9 +146,17 @@ struct Timer {
     work: Work,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    Pointer,
+    Wheel,
+    Drag,
+}
+
 struct Embedded {
     slot: String,
     passes_through: bool,
+    asks: bool,
     closes_with_slot: bool,
     is_read_by_host: bool,
     page: Page,
@@ -355,7 +363,7 @@ impl Page {
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
-        inner.push(Embedded { slot: slot.to_owned(), passes_through, closes_with_slot: false, is_read_by_host: false, page: page.clone() });
+        inner.push(Embedded { slot: slot.to_owned(), passes_through, asks: false, closes_with_slot: false, is_read_by_host: false, page: page.clone() });
         window::loom_host_redraw();
         Ok(page)
     }
@@ -369,7 +377,7 @@ impl Page {
 
     fn held_in(&self, slot: &str) -> Option<Held> {
         let inner = self.0.inner.borrow();
-        inner.iter().find(|held| held.slot == slot).map(|held| Held { page: held.page.0.id, passes_through: held.passes_through })
+        inner.iter().find(|held| held.slot == slot).map(|held| Held { page: held.page.0.id, passes_through: held.passes_through, asks: held.asks })
     }
 
     fn is_read_by_host(&self, slot: &str) -> bool {
@@ -380,6 +388,31 @@ impl Page {
         let held = self.held_in(slot)?;
         let passes_through = held.passes_through && !self.held(held.page)?.takes_within(at);
         Some(Held { passes_through, ..held })
+    }
+
+    fn ask_views(&self, at: Point, event: Asks) {
+        if self.0.inner.borrow().is_empty() {
+            return;
+        }
+        let heard = self.0.holder.borrow().heard();
+        let heard = loom_bridge::ask_hits(self.0.id, at, heard, |slot, at| {
+            let held = self.held_in(slot)?;
+            if held.passes_through && let Some(page) = self.held(held.page) {
+                page.ask_views(at, event);
+            }
+            match event {
+                Asks::Pointer => self.held_at(slot, at),
+                Asks::Wheel => Some(held),
+                Asks::Drag => Some(Held { passes_through: false, ..held }),
+            }
+        }, |held| event == Asks::Pointer || event == Asks::Wheel && !held.passes_through);
+        self.0.holder.borrow_mut().hear(heard);
+    }
+
+    fn forget_heard(&self) {
+        if !self.0.is_inner {
+            self.tree().iter().for_each(|page| page.0.holder.borrow_mut().hear(Vec::new()));
+        }
     }
 
     fn rests_at(&self, step: &Step) -> bool {
@@ -455,6 +488,10 @@ impl Page {
             shown.extend(page.render_inner());
             let name = if self.0.is_inner { format!("\u{1f}{}:{}", self.0.id, slot.name) } else { slot.name.clone() };
             shown.push((name, page));
+        }
+        let settles = self.0.holder.borrow().settles();
+        if let Some(at) = settles {
+            self.ask_views(at, Asks::Pointer);
         }
         let under = self.0.holder.borrow().under();
         let mut steps = self.0.holder.borrow_mut().settle(|slot, at| self.held_at(slot, at));

@@ -1,4 +1,4 @@
-use super::{super::{field, window}, Input, Note, Page, guest::{KeyTurn, Turn}, running, waiting::Typed};
+use super::{super::{field, window}, Asks, Input, Note, Page, guest::{KeyTurn, Turn}, running, waiting::Typed};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
 use loom_bridge::{Ground, InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
@@ -519,6 +519,10 @@ impl Page {
         }
         let now = self.0.view.get().now;
         let [x, y] = at;
+        self.forget_heard();
+        if matches!(roll, Roll::Notch | Roll::Finger) {
+            self.ask_views(Point { x, y }, Asks::Wheel);
+        }
         let offers = self.0.holder.borrow_mut().roll(roll, Point { x, y }, by, now, |slot| self.held_in(slot));
         let [mut is_consumed, mut gave_own] = [false; 2];
         for offer in offers {
@@ -538,6 +542,8 @@ impl Page {
             }
         }
         if matches!(roll, Roll::Notch | Roll::Finger) || self.0.hands.pointer.get().is_some() || self.0.holder.borrow().under().is_some() {
+            let rests = self.0.holder.borrow().at();
+            self.ask_views(rests, Asks::Pointer);
             let steps = self.0.holder.borrow_mut().rolled(gave_own, |slot, at| self.held_at(slot, at));
             self.give_steps(steps, 0, modifiers);
         }
@@ -645,6 +651,7 @@ impl Page {
         if self.has_popup() || self.shows_menu() {
             return false;
         }
+        self.ask_views(Point { x, y }, Asks::Pointer);
         let ground = self.0.holder.borrow().ground(Point { x, y }, self.0.has_views.get(), |slot, at| self.held_at(slot, at));
         match ground {
             Ground::Free => true,
@@ -658,6 +665,7 @@ impl Page {
             self.hand_on_press();
             loom_bridge::take_passed_press();
         }
+        self.forget_heard();
         let hands = &self.0.hands;
         if kind == 0 && hands.resting.get().is_some_and(|(rested, _)| rested != at) {
             self.end_scroll([0.; 2]);
@@ -699,6 +707,9 @@ impl Page {
         let [x, y] = at;
         if pointer == Pointer::Press {
             self.0.hands.pressed_with.set([clicks, modifiers]);
+        }
+        if !matches!(pointer, Pointer::Move { held: true } | Pointer::RightDrag) {
+            self.ask_views(Point { x, y }, Asks::Pointer);
         }
         let steps = self.0.holder.borrow_mut().pointer(pointer, Point { x, y }, |slot, at| self.held_at(slot, at));
         self.follow_steps(pointer, steps, at, clicks, modifiers)
