@@ -1043,6 +1043,9 @@ impl Page {
         {
             return;
         }
+        if name == "escape" && window.tree().iter().any(|page| page.0.hands.is_pressed.get() && page.touch([0.; 2], 0, &[Input::Int(control::KEY), Input::Text(name)])) {
+            return window.publish();
+        }
         let asks_first = editor.is_some() || host_types || name == "escape" || modifiers & (CONTROL | OPTION | PLATFORM) != 0;
         if asks_first && host_takes() {
             return;
