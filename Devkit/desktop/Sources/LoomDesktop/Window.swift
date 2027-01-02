@@ -74,6 +74,8 @@ enum Desktop {
         if let shot = options.shot {
             #if LOOM_CAPTURE
             problem = nil
+            if let page = main.lead() { loom_host_open_window(0, screen.title, width, height, false, false, page) }
+            else { Log.warn("the app draws this capture: its window leads no page") }
             let captured = loom_host_capture(shot, width, height, Float(options.scale), { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                                          scroll, { key($0, $1, $2) }, { index in
                 deliverReplies()

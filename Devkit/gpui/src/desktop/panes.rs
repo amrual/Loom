@@ -1569,6 +1569,19 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_no_picture_takes_does_not_stay_seated() {
+        two(|_, _, _| {
+            let page = page_of(7, TAPS);
+            loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+            captured_by_host([200., 100.], two_steps);
+            assert!(HOST_FRAMES.replace(0) > 0);
+            assert!(loom_bridge::seat_page(page).is_some());
+            loom_bridge::unseat_page(page);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_picture_without_a_page_is_still_drawn_by_the_host() {
         let _guard = media::tests::exclusive();
         captured_by_host([200., 101.], two_steps);
