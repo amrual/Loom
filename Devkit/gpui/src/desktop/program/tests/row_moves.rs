@@ -80,7 +80,6 @@ fn a_press_on_a_movable_row_that_lifts_nothing_keeps_the_field_and_its_selection
 }
 
 #[test]
-#[ignore = "the led page does not do this yet"]
 fn dragging_another_row_ends_the_editing_and_keeps_the_text() {
     for hold in [false, true] {
         let text = Cell::new(None);
@@ -139,7 +138,6 @@ fn a_field_inside_a_movable_row_owns_its_clicks_and_selection_drags() {
 }
 
 #[test]
-#[ignore = "the led page does not do this yet"]
 fn a_field_of_an_inner_page_keeps_editing_until_the_row_lifts() {
     let child = r#"
         state rows = ["a", "b", "c", "d"]

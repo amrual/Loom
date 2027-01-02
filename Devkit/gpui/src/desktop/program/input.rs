@@ -129,6 +129,7 @@ pub(super) struct Hands {
     pub(super) is_pressed: Cell<bool>,
     pub(super) is_uncovered: Cell<bool>,
     took_press: Cell<bool>,
+    lifted: Cell<bool>,
     pub(super) turns: Cell<bool>,
     sweeps: Cell<bool>,
     begins: Cell<bool>,
@@ -425,6 +426,10 @@ impl Page {
         let is_turning = hands.turns.get();
         self.roll_frame();
         self.check_hold();
+        let lifted = self.with(|page| page.lifted_row_hole()).flatten().is_some();
+        if !hands.lifted.replace(lifted) && lifted {
+            self.rest();
+        }
         let stamp = self.read(|page| [page.session.revision(), page.session.evaluations()]);
         let is_stirred = hands.looked.replace(stamp).is_some_and(|looked| Some(looked) != stamp) || is_turning || self.deadline() <= self.0.view.get().now;
         if let Some(at) = hands.pointer.get().filter(|_| !self.0.holder.borrow().presses_inner()) {
