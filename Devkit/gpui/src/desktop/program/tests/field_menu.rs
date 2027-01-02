@@ -208,13 +208,12 @@ fn a_right_press_on_a_view_above_natives_opens_no_menu_of_the_field_under_it() {
         film(&source, [200., 100.], |index, page| {
             match index {
                 0 => right_click(page, 100., 50.),
-                1 => shown = Some(menu_and_selection(page)),
+                1 => shown = Some(page.with(|page| [page.edit_menus().open().is_some(), page.field_edit().is_some()]).unwrap()),
                 _ => return false,
             }
             true
         });
-        let (rows, selection) = shown.unwrap();
-        assert_eq!([!rows.is_empty(), selection.is_some()], [opens, opens], "{above}");
+        assert_eq!(shown, Some([opens, opens]), "{above}");
     }
 }
 

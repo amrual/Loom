@@ -391,7 +391,7 @@ fn an_open_menu_of_an_inner_page_takes_the_keys_before_its_focused_control() {
     film(r#"Media("one").fillWidth().fillHeight()"#, [300., 300.], |index, page| {
         match index {
             0 => inside = Some(put_inside(page, "one", CHILD, &heard, "one")),
-            1 => press(page, "tab"),
+            1 => press(inside.as_ref().unwrap(), "tab"),
             2 => {
                 button_focus = focused(&inside);
                 assert!(button_focus.is_some());
