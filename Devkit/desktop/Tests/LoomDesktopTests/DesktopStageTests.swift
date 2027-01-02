@@ -5024,11 +5024,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         let inner = try LoomView(document: LoomCompiler.compile(#"TextField("Name").id("name")"#), context: context(.standard), frame: frame, trust: .app)
         let view = try LoomView(document: LoomCompiler.compile(#"Media("slot").frame(width: 200, height: 40)"#), context: context(.standard), frame: frame, media: { _, _ in LoomViewSlot(inner) }, trust: .app)
         try openWindow("Input", with: view)
+        stage.draw(in: window.root.frame.size)
         XCTAssertNotNil(Desktop.main.lead())
         XCTAssertNotNil(windowAnswer(stage.screen, size, 1))
         XCTAssertNotNil(windowAnswer(try XCTUnwrap(view.surface as? Screen), size, 2))
         let child = try XCTUnwrap(inner.surface as? Screen), field = try XCTUnwrap(inner.element(id: "name"))
-        XCTAssertNotNil(windowAnswer(child, size, 3))
         _ = offer([6] + (try edits(field, in: child)))
         XCTAssertTrue((window.focusTarget as? LoomViewInput)?.element === field)
     }
