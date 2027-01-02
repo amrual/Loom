@@ -68,6 +68,7 @@ struct Chat {
     page: Box<Page<'static>>,
     size: Size,
     later: bool,
+    rests: bool,
     now: f64,
 }
 
@@ -107,7 +108,7 @@ impl Chat {
             &mut Words,
         )
         .unwrap();
-        let mut chat = Self { page, size, later, now: 0.0 };
+        let mut chat = Self { page, size, later, rests: false, now: 0.0 };
         chat.settle();
         chat
     }
@@ -153,6 +154,10 @@ impl Chat {
     fn frame(&mut self, frame: usize) {
         self.now = frame as f64 / 60.0;
         self.settle();
+        if self.rests {
+            self.page.hover_moves(Point { x: 955.0, y: 700.0 }, None).unwrap();
+            self.step(&[]);
+        }
     }
 
     fn settle(&mut self) {
@@ -186,7 +191,7 @@ impl Chat {
                 Step::Open => chat.send(Event::Set(SlotId(1), Input::Bool(true))),
                 Step::Wait => {}
                 Step::Rest => {
-                    chat.page.pointer_look(Point { x: 955.0, y: 700.0 }).unwrap();
+                    chat.rests = true;
                 }
                 Step::Scroll(distance) => chat.scroll(*distance),
                 Step::Replace => {
