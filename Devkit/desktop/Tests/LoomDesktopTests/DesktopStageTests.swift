@@ -1475,7 +1475,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testWindowKeysLeaveMarkedTextAndMenusToTheField() throws {
         var heard: [String] = []
         let (_, screen, compose) = try composingField("on key(name) { emit(\"got\", name) }\nTextField(\"Name\").id(\"field\").frame(width: 200, height: 40)", keys: ["down", "enter"]) { name, args in heard.append(args.first?.text ?? name) }
-        ledSteps(compose + keys(["down"]) + [
+        var steps = compose + keys(["down"])
+        steps += [
             { XCTAssertEqual(heard, []) },
             { loom_host_send_text(2, "", .max, .max) },
             {
@@ -1484,7 +1485,10 @@ final class DesktopStageTests: LayerWindowTestCase {
                 for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), true, 1) }
             },
             { XCTAssertTrue(self.stage.screen.showsMenu) },
-        ] + keys(["down"]) + [{ XCTAssertEqual(heard, []) }] + keys(["escape"]) + [{ XCTAssertFalse(self.stage.screen.showsMenu) }] + keys(["enter"]) + [{ XCTAssertEqual(heard, ["return"]) }])
+        ]
+        steps += keys(["down"]) + [{ XCTAssertEqual(heard, []) }]
+        steps += keys(["escape"]) + [{ XCTAssertFalse(self.stage.screen.showsMenu) }]
+        ledSteps(steps + keys(["enter"]) + [{ XCTAssertEqual(heard, ["return"]) }])
     }
 
     func testWindowKeysWithoutAHandlerStayInTheFocusedView() throws {
