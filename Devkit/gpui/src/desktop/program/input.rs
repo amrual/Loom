@@ -503,7 +503,7 @@ impl Page {
         is_consumed
     }
 
-    fn roll(&self, roll: Roll, at: [f64; 2], by: [f64; 2], phases: [i64; 2], speed: Option<[f64; 2]>, modifiers: u32) -> bool {
+    pub(super) fn roll(&self, roll: Roll, at: [f64; 2], by: [f64; 2], phases: [i64; 2], speed: Option<[f64; 2]>, modifiers: u32) -> bool {
         let give = |page: &Self, at: [f64; 2]| {
             if let Some(speed) = speed {
                 let [x, y] = point(speed);
@@ -635,12 +635,13 @@ impl Page {
         !self.is_looking() && (self.host_takes_wheel(Turn::Ended, [0.; 2], velocity, true, 0) || self.lift(velocity))
     }
 
-    fn begin_sweep(&self, is_started: bool, is_finger: bool) {
+    pub(super) fn begin_sweep(&self, is_started: bool, is_finger: bool) {
         self.0.hands.resting.set(None);
         self.0.hands.is_finger.set(is_finger);
         self.0.hands.begins.set(is_started);
         self.0.hands.is_swept.set(is_started);
         self.0.hands.is_unphased.set(false);
+        self.0.holder.borrow_mut().touch_rolling(is_started && is_finger);
     }
 
     fn lift(&self, velocity: [f64; 2]) -> bool {

@@ -281,3 +281,20 @@ fn visible(snapshot: &Snapshot<'_, '_>) -> String {
     rows.sort();
     rows.join(" ")
 }
+
+#[test]
+fn a_lifted_or_cancelled_wheel_can_take_another_direction() {
+    let source = "ScrollView { VStack(spacing: 0) { \
+        ScrollView(.horizontal, wheel: \"horizontal\") { HStack(spacing: 0) { for j in range(12) key j { Rect().frame(width: 60, height: 60).background(.red) } } }.frame(width: 300, height: 60); \
+        for i in range(20) key i { Rect().frame(width: 300, height: 40).background(.red) } } }.frame(width: 300, height: 400)";
+    let across = (1., wheel([150., 30., -47., 0.], true));
+    let down = (1.1, wheel([150., 30., 0., -33.], true));
+    let end = |phase| (1.05, Input::Wheel { point: Point { x: 150., y: 30. }, dx: 0., dy: 0., phase, momentum: Phase::None, precise: true, modifiers: 0, inverted: false });
+    let sideways = settled(source, std::slice::from_ref(&across));
+    let held = settled(source, &[across.clone(), down.clone()]);
+    let lifted = settled(source, &[across.clone(), end(Phase::Ended), down.clone()]);
+    let cancelled = settled(source, &[across, (1.05, Input::CancelScroll), down]);
+    assert_eq!(held, sideways);
+    assert_ne!(lifted, sideways);
+    assert_eq!(lifted, cancelled);
+}

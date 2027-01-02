@@ -196,7 +196,7 @@ fn a_wheel_that_enters_an_inner_page_leaves_the_outer_one_first() {
             w.wheel(10., 20., 5.);
         },
         &|w| {
-            assert_eq!(w.take(), ["child hover false 10 -15", "window hover true 10 20"]);
+            assert_eq!(w.take(), ["child hover false 10 -20", "window hover true 10 20"]);
             w.wheel(20., 60., 5.);
         },
         &|w| assert_eq!(w.take(), ["window hover false 20 60", "child hover true 20 20"]),

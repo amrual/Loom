@@ -20,18 +20,14 @@ final class SegmentsTests: ScreenTestCase {
     func testASwipeThatTurnsThePageGoesOnOverTheTitles() throws {
         let size = CGSize(width: 300, height: 100)
         let (screen, segments) = try open("state folder = 0\nstate page = 0\nZStack { Pager(selection: $page) { Rect(); \(Self.folders) }.frame(width: 300, height: 100) }", size)
-        for step in 1...8 {
-            screen.scroll(CGPoint(x: 280, y: 50), dx: -20, dy: 0, precise: true)
-            screen.frame(size, scale: 1, time: Double(step) / 60)
-        }
+        _ = try pictureData(screen, steps: Array(repeating: .scroll(280, 50, -20, 0), count: 8))
         XCTAssertEqual(screen.segmentFrames(of: segments).first?.minX, 3)
-        screen.frame(size, scale: 1, time: 5)
+        _ = try pictureData(screen, steps: [.swipe(280, 50, 0), .wait(5)])
         XCTAssertEqual(screen.runtime.value(of: "page"), .int(1))
         XCTAssertTrue(screen.scrollsTitles(segments))
         let rest = screen.segmentFrames(of: segments)
         XCTAssertEqual(rest.first?.minX, 3)
-        screen.scroll(CGPoint(x: 280, y: 50), dx: -20, dy: 0, precise: true)
-        screen.frame(size, scale: 1, time: 5.1)
+        _ = try pictureData(screen, steps: [.scroll(280, 50, -20, 0)])
         XCTAssertEqual(screen.segmentFrames(of: segments), rest.map { $0.offsetBy(dx: -20, dy: 0) })
     }
 }
